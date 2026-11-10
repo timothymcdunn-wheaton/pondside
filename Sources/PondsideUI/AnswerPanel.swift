@@ -209,9 +209,9 @@ final class AnswerPanel: NSPanel, NSTextFieldDelegate {
     }
 }
 
-/// The small Markdown an answer uses, set as prose: paragraphs justified
-/// with hyphenation (list items ragged, so code in them doesn't stretch the
-/// spaces), ### headings, bulleted and numbered lists, quotes,
+/// The small Markdown an answer uses, set flush right with a ragged left
+/// edge (code blocks stay flush left, so indentation reads): ### headings,
+/// bulleted and numbered lists, quotes,
 /// fenced code, and **bold**, *italic*, `code` and links inline.
 @MainActor
 enum AnswerMarkdown {
@@ -330,7 +330,7 @@ enum AnswerMarkdown {
 
     private static func prose() -> NSParagraphStyle {
         let p = NSMutableParagraphStyle()
-        p.alignment = .justified
+        p.alignment = .right
         p.hyphenationFactor = 0.3
         p.lineHeightMultiple = 1.28
         p.paragraphSpacing = 11
@@ -339,6 +339,7 @@ enum AnswerMarkdown {
 
     private static func headingStyle() -> NSParagraphStyle {
         let p = NSMutableParagraphStyle()
+        p.alignment = .right
         p.paragraphSpacingBefore = 6
         p.paragraphSpacing = 6
         return p
@@ -346,6 +347,7 @@ enum AnswerMarkdown {
 
     private static func listStyle() -> NSParagraphStyle {
         let p = NSMutableParagraphStyle()
+        p.alignment = .right
         p.hyphenationFactor = 0.3
         p.lineHeightMultiple = 1.25
         p.tabStops = [NSTextTab(textAlignment: .left, location: 20)]
@@ -357,7 +359,7 @@ enum AnswerMarkdown {
 
     private static func quoteStyle() -> NSParagraphStyle {
         let p = NSMutableParagraphStyle()
-        p.alignment = .justified
+        p.alignment = .right
         p.lineHeightMultiple = 1.25
         p.tabStops = [NSTextTab(textAlignment: .left, location: 16)]
         p.headIndent = 16
