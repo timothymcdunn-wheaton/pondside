@@ -942,6 +942,11 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     /// The engraved positions currently highlighted (the selection's glyphs).
     private var highlighted = Set<SourcePosition>()
 
+    /// The earliest of the selection's engraved positions (where it starts on the page).
+    private func firstHighlighted() -> SourcePosition? {
+        highlighted.min { ($0.line, $0.character) < ($1.line, $1.character) }
+    }
+
     /// Whether this source selection is a graphic's `\start…` command (the
     /// cursor for source navigation), which never draws a shape outline.
     private func isGraphicCommandSelection(_ range: Range<Int>, in text: String) -> Bool {
@@ -1085,11 +1090,17 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         let tempo = selectedTempo()
         guard copyNotation() else { return }
         enteringNotes = false
+        // The ghost: what was cut leaves the page at once, as ⌫ does.
+        let gone = highlighted, path = activeFile.url.path, before = activeFile.text
         if let tempo {
             apply(ScoreEditor(tree).removeTempo(at: tempo.lowerBound), collection: true)
-            return
+        } else {
+            apply(ScoreEditor(tree).delete(events: targets().events))
         }
-        apply(ScoreEditor(tree).delete(events: targets().events))
+        if activeFile.text != before {
+            canvas.provisionalDelete(gone, path: path)
+            refreshHighlight(reveal: false)
+        }
     }
 
     private func pasteNotation() {
@@ -1104,7 +1115,11 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         if let tempo = ScoreEditor.tempoCommand(in: text) {
             guard let first = targets().events.min() else { NSSound.beep(); return }
             enteringNotes = false
+            let ghostAt = firstHighlighted(), path = activeFile.url.path, before = activeFile.text
             apply(ScoreEditor(tree).insertCommand(tempo, before: first, name: "Paste Tempo"), collection: true)
+            if activeFile.text != before, let ghostAt {
+                canvas.provisionalBadge([ghostAt], path: path, text: String(tempo.dropFirst("\\tempo ".count)))
+            }
             return
         }
         if SyntaxTree(text).collections.count == 1 {
@@ -1125,7 +1140,20 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
             return
         }
         enteringNotes = false
+        let engraved = isEngraved(anchor)
+        let anchorPositions = engraved ? highlighted : []
+        let anchorDiatonic = engraved ? tree.events[anchor].notes.first.map { tree.notes[$0].absolute.diatonicIndex } : nil
+        let before = activeFile.text
         apply(edit)
+        // The ghost: the pasted notes after the anchor, chained, until LilyPond answers.
+        guard activeFile.text != before, next == nil, anchorDiatonic != nil else { return }
+        var first = true
+        for e in targets().events.sorted() {
+            guard let n = tree.events[e].notes.first else { continue }
+            canvas.provisionalInsert(after: first ? anchorPositions : [], path: activeFile.url.path,
+                                     anchorDiatonic: first ? anchorDiatonic : nil, diatonic: tree.notes[n].absolute.diatonicIndex)
+            first = false
+        }
     }
 
     private func repeatSelection() {
@@ -5786,8 +5814,11 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
             return
         }
         let changes = placed.edits.map { StructuralEditing.Change(file: files[$0.key].url.path, edits: $0.value) }
+        // The ghost: the new cue's number over the music it starts at, until the engraving shows the box.
+        let ghostPath = activeFile.url.path, ghostAt = firstHighlighted()
         if destination !== activeFile { showFile(destination) }
         guard applyStructural(changes, name: "Add Cue \(label)") else { return }
+        if let ghostAt { canvas.provisionalBadge([ghostAt], path: ghostPath, text: "cue \(label)") }
         enteringNotes = false
         if let made = tree.cues.first(where: { $0.label == label }) {
             selectCue(made, name: "Cue \(label) on \\\(placed.voiceName)\(placed.snapped ? " where the note there ends" : "")")
