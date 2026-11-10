@@ -972,7 +972,17 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
 
     /// Applies a score edit as one undoable change, then selects its result.
     private func apply(_ edit: ScoreEdit?, collection: Bool = false) {
-        guard let edit, !edit.isEmpty else { NSSound.beep(); return }
+        guard var edit, !edit.isEmpty else { NSSound.beep(); return }
+        // An edit inside an evaluated layout voice keeps its anchors in step.
+        if tree.text.contains("\\pondsideLayout") {
+            let edited = SyntaxTree(edit.edits.apply(to: tree.text))
+            let anchors = StructuralEditing.layoutAnchorEdits(before: tree, after: edited, root: score.root.tree)
+            if !anchors.isEmpty, (edit.edits + anchors).normalized.isNonOverlapping {
+                let moved = StructuralEditing.layoutAnchorEditsInAfter(before: tree, after: edited, root: score.root.tree)
+                edit = ScoreEdit(name: edit.name, edits: edit.edits + anchors,
+                                 selectionAnchors: edit.selectionAnchors.map { moved.mapOffset($0) })
+            }
+        }
         // A collection is zero-length music: it never grows the unmetered
         // bar, so its edits apply directly, as in metered entry.
         if unmeteredStart != nil, !collection, !selectionInCollection {
@@ -4127,6 +4137,14 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
                 }
                 after[url] = change.edits.apply(to: text)
                 if url == activeFile.url { selection = selection.map { change.edits.mapOffset($0) } }
+            }
+            // A cue or mark added to an evaluated layout voice: its anchors follow.
+            for (url, text) in after where before[url] != text && text.contains("\\pondsideLayout") {
+                guard let old = before[url] else { continue }
+                let anchors = StructuralEditing.layoutAnchorEditsInAfter(before: SyntaxTree(old), after: SyntaxTree(text), root: score.root.tree)
+                guard !anchors.isEmpty else { continue }
+                after[url] = anchors.apply(to: text)
+                if url == activeFile.url { selection = selection.map { anchors.mapOffset($0) } }
             }
             let replacements = after.filter { before[$0.key] != $0.value }
             lastStructuralCommit = nil
