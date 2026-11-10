@@ -73,6 +73,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     /// The agent conversation for requests from the lens, kept between them.
     private var requestSession: AgentSession?
     private var requestRunning = false
+    /// The pause after typing in the patch before the mix renders again.
+    private var patchMixDebounce: Task<Void, Never>?
     /// Requests made while an agent worked, oldest first: each runs when the
     /// one before it is done, with the selection it was asked about.
     private var queuedRequests: [(label: String, run: () -> Void)] = []
@@ -6068,6 +6070,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
     private func makeSuperColliderPane() -> SuperColliderPane {
         let pane = SuperColliderPane(score: score.url, cues: score.cueSheet)
         pane.flash = { [weak self] message in self?.statusBar.flash(message) }
+        pane.onSave = { [weak self] url, text in self?.patchSaved(url, text: text) }
         help.register(pane.bootButton, "sc.boot")
         help.register(pane.stopButton, "sc.stop")
         help.register(pane.ideButton, "sc.openInIDE")
@@ -6082,6 +6085,23 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
     }
 
     func flushSuperCollider() { scPane?.flushSave() }
+
+    /// Typing in the patch (or a file it loads) renders the mix again once
+    /// the typing pauses, unless the code is plainly unfinished (a bracket or
+    /// string still open); a render that fails keeps the last mix.
+    private func patchSaved(_ url: URL, text: String) {
+        guard let patch = score.patchURL else { return }
+        let folder = patch.deletingLastPathComponent().standardizedFileURL.path + "/"
+        guard url.standardizedFileURL == patch.standardizedFileURL || url.standardizedFileURL.path.hasPrefix(folder) else { return }
+        patchMixDebounce?.cancel()
+        patchMixDebounce = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled, let self else { return }
+            let current = (try? String(contentsOf: url, encoding: .utf8)) ?? text
+            guard !SCBalance.isUnfinished(current) else { return }
+            self.score.renderMix()
+        }
+    }
 
     /// The SuperCollider file in the pane (else the patch) in the SuperCollider
     /// IDE, by launching the IDE itself: while Pondside's own sclang runs,

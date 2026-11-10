@@ -15,4 +15,13 @@ final class SCIndentTests: XCTestCase {
         XCTAssertEqual(SCIndent.reindent(text), "f = {\n\tx = \"a\nb\";\n\ty\n};\n")
         XCTAssertEqual(SCIndent.reindent("{\nx\ny\n}\n", lines: 1...1), "{\n    x\ny\n}\n")
     }
+
+    func testUnfinishedCodeSkipsTheMix() {
+        XCTAssertFalse(SCBalance.isUnfinished("(\n~a = { |x| x + [1, 2] };\n\"done\".postln; // fine\n)\n"))
+        XCTAssertTrue(SCBalance.isUnfinished("~a = { |x| x + 1;"))
+        XCTAssertTrue(SCBalance.isUnfinished("~a = [1, 2);"))
+        XCTAssertTrue(SCBalance.isUnfinished("\"half a string"))
+        XCTAssertTrue(SCBalance.isUnfinished("/* comment"))
+        XCTAssertFalse(SCBalance.isUnfinished("x = \\sym; y = 'q'; z = \"a \\\" b\";"))
+    }
 }

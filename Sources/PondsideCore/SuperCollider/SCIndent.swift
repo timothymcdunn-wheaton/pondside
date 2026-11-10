@@ -80,3 +80,35 @@ public enum SCIndent {
         return String(decoding: out, as: UTF16.self)
     }
 }
+
+/// Whether SuperCollider code is plainly unfinished: a bracket left open or
+/// closed by the wrong kind, or a string, symbol or comment that never ends.
+/// Cheap (the lexer only), for skipping a mix render while someone types; a
+/// subtler syntax error still reaches sclang, which keeps the last mix.
+public enum SCBalance {
+    public static func isUnfinished(_ text: String) -> Bool {
+        let u = Array(text.utf16)
+        var stack: [SCTokenKind] = []
+        for t in SCLexer.tokenize(u) {
+            switch t.kind {
+            case .openParen, .openBracket, .openBrace: stack.append(t.kind)
+            case .closeParen, .closeBracket, .closeBrace:
+                let open: SCTokenKind = t.kind == .closeParen ? .openParen : t.kind == .closeBracket ? .openBracket : .openBrace
+                guard stack.popLast() == open else { return true }
+            case .string, .symbol:
+                // Quoted ones end with their quote (`\name` symbols have none).
+                let q = u[t.range.lowerBound]
+                if q == 0x22 || q == 0x27 {
+                    guard t.range.count >= 2, u[t.range.upperBound - 1] == q else { return true }
+                    var slashes = 0, i = t.range.upperBound - 2
+                    while i > t.range.lowerBound, u[i] == 0x5C { slashes += 1; i -= 1 }
+                    if slashes % 2 == 1 { return true }
+                }
+            case .comment:
+                if u[t.range.lowerBound + 1] == 0x2A, !(t.range.count >= 4 && u[t.range.upperBound - 2] == 0x2A && u[t.range.upperBound - 1] == 0x2F) { return true }
+            default: break
+            }
+        }
+        return !stack.isEmpty
+    }
+}

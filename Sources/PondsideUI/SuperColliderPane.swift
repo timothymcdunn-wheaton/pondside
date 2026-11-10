@@ -42,6 +42,8 @@ final class SuperColliderPane: NSView, NSTextViewDelegate {
     private var loading = false
     /// Messages for the window's status bar.
     var flash: ((String) -> Void)?
+    /// After each save of the file in the pane (as you type).
+    var onSave: ((URL, String) -> Void)?
 
     /// `cues`: the score's latest cue sheet, for the stubs of a new patch.
     init(score: URL, cues: CueSheet? = nil) {
@@ -206,6 +208,7 @@ final class SuperColliderPane: NSView, NSTextViewDelegate {
             if lastWritten == nil { rebuildFileMenu() }
             lastWritten = text
             drafts.removeValue(forKey: fileURL)
+            onSave?(fileURL, text)
         } catch {
             drafts[fileURL] = text
             flash?("Patch draft retained in editor: \(error)")
