@@ -57,4 +57,16 @@ final class TempoTextTests: XCTestCase {
         XCTAssertNil(ScoreEditor.tempoCommand(in: "\\tempo 4 = 120 c4"))
         XCTAssertNil(ScoreEditor.tempoCommand(in: "c4 d4"))
     }
+
+    func testCommaTogglesABreathMark() throws {
+        var input = NoteInput()
+        XCTAssertEqual(input.handle(KeyInput(.character(",")), now: 0), [.toggleBreath])
+        let text = "{ c'4-. d'4 }"
+        let tree = SyntaxTree(text)
+        let added = try XCTUnwrap(ScoreEditor(tree).toggleBreath(after: 0)).edits.apply(to: text)
+        XCTAssertEqual(added, "{ c'4-. \\breathe d'4 }")
+        let again = SyntaxTree(added)
+        let removed = try XCTUnwrap(ScoreEditor(again).toggleBreath(after: 0))
+        XCTAssertEqual(removed.edits.apply(to: added), text)
+    }
 }

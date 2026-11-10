@@ -44,6 +44,8 @@ public enum InputAction: Hashable, Sendable {
     case insertCollection
     /// The next electronics cue at the selection's start, on the cue voice (`q`).
     case insertCue
+    /// A breath mark after the selection, or none (`,`).
+    case toggleBreath
     /// The selected collection later (+1) or earlier (−1) by the input duration (⌥→ ⌥←).
     case shiftCollection(Int)
     /// The selected collection to the staff below (+1) or above (−1) (⌥⇧↓ ⌥⇧↑).
@@ -230,6 +232,8 @@ public struct NoteInput: Sendable {
             return [.insertCollection]
         case "q":
             return [.insertCue]
+        case ",":
+            return [.toggleBreath]
         case ".":
             if var armed = armedDuration { armed.dots = armed.dots == 0 ? 1 : 0; armedDuration = armed }
             return [.toggleDot]

@@ -85,3 +85,19 @@ extension ScoreEditor {
         return s
     }
 }
+
+/// `,`: a breath mark (`\breathe`) after an event, or none.
+extension ScoreEditor {
+    public func toggleBreath(after eventIndex: Int) -> ScoreEdit? {
+        guard tree.events.indices.contains(eventIndex) else { return nil }
+        let end = tree.events[eventIndex].range.upperBound
+        let b = tree.bytes, word = Array("\\breathe".utf8)
+        var i = end
+        while i < b.count, [0x20, 0x09, 0x0A].contains(b[i]) { i += 1 }
+        let anchor = [tree.events[eventIndex].range.lowerBound]
+        if i + word.count <= b.count, Array(b[i..<(i + word.count)]) == word, !isWordByte(at: i + word.count) {
+            return ScoreEdit(name: "Remove Breath Mark", edits: [TextEdit(end..<(i + word.count), "")], selectionAnchors: anchor)
+        }
+        return ScoreEdit(name: "Add Breath Mark", edits: [.insert(" \\breathe", at: end)], selectionAnchors: anchor)
+    }
+}

@@ -1986,6 +1986,11 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
             insertCollection()
         case .insertCue:
             addCue()
+        case .toggleBreath:
+            guard let last = events.max() else { NSSound.beep(); return }
+            enteringNotes = false
+            // A breath takes no time: it never grows an unmetered bar.
+            apply(scoreEditor.toggleBreath(after: last), collection: true)
         case .shiftCollection(let direction):
             shiftCollection(forward: direction > 0, copy: false)
         case .moveCollectionToStaff(let direction):

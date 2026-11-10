@@ -109,6 +109,8 @@ public enum CommandCatalog {
                     requires: .selection, chords: ["aa"]),
         CommandSpec("add.tenuto", "Add Tenuto", "Toggle a tenuto line", category: "Add",
                     requires: .selection, chords: ["a-"]),
+        CommandSpec("add.breath", "Add Breath Mark", "Toggle a breath mark (\\breathe) after the selection", category: "Add",
+                    requires: .selection, keys: [","]),
         CommandSpec("add.fermata", "Add Fermata", "Toggle a fermata", category: "Add",
                     requires: .selection, chords: ["af"], keys: ["\\fermata⏎"]),
         CommandSpec("add.note", "Insert Note", "Insert a note after the selection: a–g, nearest octave", category: "Add",
