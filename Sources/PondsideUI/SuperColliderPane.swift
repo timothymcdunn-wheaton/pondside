@@ -37,6 +37,8 @@ final class SuperColliderPane: NSView, NSTextViewDelegate {
     private var drafts: [URL: String] = [:]
     private var lastWritten: String?
     private var saveTask: Task<Void, Never>?
+    /// The contract's last complaint, flashed once until it changes.
+    private var lastContractWarning: String?
     private var loading = false
     /// Messages for the window's status bar.
     var flash: ((String) -> Void)?
@@ -185,11 +187,20 @@ final class SuperColliderPane: NSView, NSTextViewDelegate {
         saveTask = nil
         let text = editor.string
         guard text != lastWritten, !(lastWritten == nil && text.isEmpty) else { return }
-        do {
-            let main = Self.initialFile(for: scoreURL)
-            if let existing = try? String(contentsOf: main, encoding: .utf8), existing.contains(PatchContract.marker) {
+        // What you type is always saved; the patch contract only warns
+        // (once per problem), it never holds your text back.
+        let main = Self.initialFile(for: scoreURL)
+        if let existing = try? String(contentsOf: main, encoding: .utf8), existing.contains(PatchContract.marker) {
+            do {
                 try PatchContract.validateProject(patch: main, overrides: [fileURL.standardizedFileURL: text])
+                lastContractWarning = nil
+            } catch {
+                let message = "\(error)"
+                if message != lastContractWarning { flash?("Saved; the patch contract notes: \(message)") }
+                lastContractWarning = message
             }
+        }
+        do {
             watcher?.noteOwnWrite(text)
             try text.write(to: fileURL, atomically: true, encoding: .utf8)
             if lastWritten == nil { rebuildFileMenu() }

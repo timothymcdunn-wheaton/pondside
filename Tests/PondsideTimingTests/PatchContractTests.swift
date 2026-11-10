@@ -32,5 +32,9 @@ final class PatchContractTests: XCTestCase {
         XCTAssertTrue(PatchContract.resourceIssues(in: "Buffer.read(s, ~sharedSounds +/+ \"a.wav\");").isEmpty)
         XCTAssertFalse(PatchContract.resourceIssues(in: "Buffer.read(s, ~resources +/+ \"../a.wav\");").isEmpty)
         XCTAssertFalse(PatchContract.resourceIssues(in: "~resources; Buffer.read(s, \"/tmp/a.wav\");").isEmpty)
+        // A shared path continued over lines, and a recording's name pattern, are fine.
+        XCTAssertTrue(PatchContract.resourceIssues(in: "Buffer.read(s, Platform.userAppSupportDir +/+ \"sounds\" +/+ \"twm\"\n\t\t+/+ \"Ocean\" +/+ \"loop.wav\");").isEmpty)
+        XCTAssertTrue(PatchContract.resourceIssues(in: "path = ~recDir +/+ \"%_%.wav\".format(name, stamp);").isEmpty)
+        XCTAssertFalse(PatchContract.resourceIssues(in: "Buffer.read(s, \"/tmp\" +/+ \"loop.wav\");").isEmpty)
     }
 }

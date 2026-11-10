@@ -271,10 +271,14 @@ public enum PatchContract {
         for token in tokens where token.kind == .string {
             let literal = ns.substring(with: NSRange(location: token.range.lowerBound + 1, length: max(0, token.range.count - 2)))
             guard audio.contains(URL(fileURLWithPath: literal).pathExtension.lowercased()) else { continue }
-            let lineStart = (ns.substring(to: token.range.lowerBound) as NSString).range(of: "\n", options: .backwards).location
-            let start = lineStart == NSNotFound ? 0 : lineStart + 1
-            let prefix = ns.substring(with: NSRange(location: start, length: token.range.lowerBound - start))
-            let allowedExpression = prefix.range(of: #"(?:~resources|~sharedSounds|Platform\.userAppSupportDir\s*\+/\+\s*"sounds")\s*\+/\+\s*$"#, options: .regularExpression) != nil
+            // A name pattern for a file the patch writes ("%_%.wav", a recording) is not a sound it reads.
+            if literal.contains("%") { continue }
+            // The path expression, back to the start of its statement: it may
+            // continue over lines (`… +/+ "sounds" +/+ "twm"` / `+/+ "loop.wav"`).
+            let before = ns.substring(to: token.range.lowerBound)
+            let statement = before.lastIndex(where: { $0 == ";" || $0 == "{" || $0 == "(" || $0 == "," }).map { before.index(after: $0) } ?? before.startIndex
+            let prefix = before[statement...].split(whereSeparator: { $0 == "\n" || $0 == "\t" }).joined(separator: " ")
+            let allowedExpression = prefix.range(of: #"(?:~resources|~sharedSounds|Platform\.userAppSupportDir\s*\+/\+\s*"sounds")(?:\s*\+/\+\s*"[^"]*")*\s*\+/\+\s*$"#, options: .regularExpression) != nil
             let path = URL(fileURLWithPath: literal, relativeTo: patch?.deletingLastPathComponent()).standardizedFileURL
             let resources = (resourcesRoot ?? patch?.deletingLastPathComponent().appendingPathComponent("resources"))?.standardizedFileURL.path
             let inResources = resources.map { path.path.hasPrefix($0 + "/") } ?? literal.hasPrefix("resources/")
