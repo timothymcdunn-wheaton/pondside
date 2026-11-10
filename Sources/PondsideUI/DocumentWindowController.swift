@@ -73,6 +73,11 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     /// The agent conversation for requests from the lens, kept between them.
     private var requestSession: AgentSession?
     private var requestRunning = false
+    /// The last request of each agent, so a follow-up from an answer goes
+    /// to the same agent with the same context.
+    private var lastGraphicsRequest: (agent: AgentRun, context: JSONValue, target: AgentRun.RequestTarget)?
+    private var lastPatchRequest: (agent: AgentRun, patch: URL, context: JSONValue, general: Bool)?
+    private var answerPanel: AnswerPanel?
     /// The pause after typing in the patch before the mix renders again.
     private var patchMixDebounce: Task<Void, Never>?
     /// Requests made while an agent worked, oldest first: each runs when the
@@ -5001,6 +5006,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
             s.reset()
             patchSession = nil
         }
+        lastPatchRequest = (agent, patch, context, general)
         let session = patchSession ?? AgentSession(agent: agent, folder: score.url.deletingLastPathComponent(), pondside: pondside, role: .patch)
         patchSession = session
         patchIdle?.cancel()
@@ -5120,6 +5126,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
             s.reset()
             requestSession = nil
         }
+        lastGraphicsRequest = (agent, context, target)
         let session = requestSession ?? AgentSession(agent: agent, folder: score.url.deletingLastPathComponent(), pondside: pondside)
         requestSession = session
         requestIdle?.cancel()
@@ -6379,6 +6386,31 @@ extension DocumentWindowController {
 extension DocumentWindowController {
     /// An agent is carrying out a lens request or finishing a patch migration.
     var agentWorking: Bool { agentHandle != nil || requestRunning }
+
+    // MARK: Answers
+
+    /// An agent's answer to a question (`answer_user`), over the score; a
+    /// follow-up goes back to the same agent, in the same conversation.
+    func showAnswer(title: String, markdown: String, patchAgent: Bool) {
+        guard let window else { return }
+        answerPanel?.dismiss()
+        let panel = AnswerPanel(title: title, markdown: markdown) { [weak self] question in
+            self?.askFollowUp(question, patchAgent: patchAgent)
+        }
+        answerPanel = panel
+        NSApp.requestUserAttention(.informationalRequest)
+        panel.present(over: window)
+    }
+
+    private func askFollowUp(_ question: String, patchAgent: Bool) {
+        if patchAgent, let last = lastPatchRequest {
+            runPatchRequest(question, agent: last.agent, patch: last.patch, context: last.context, general: last.general)
+        } else if let last = lastGraphicsRequest {
+            runRequest(question, agent: last.agent, context: last.context, target: last.target)
+        } else {
+            statusBar.flash("No agent conversation to follow up")
+        }
+    }
 
     // MARK: Queued requests
 

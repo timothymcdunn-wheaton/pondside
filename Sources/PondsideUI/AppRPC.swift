@@ -116,6 +116,12 @@ final class AppRPC {
             alert.addButton(withTitle: "OK")
             alert.beginSheetModal(for: window)
             return ["shown": true]
+        case "document.answer":
+            // The agent answers a question: a panel on the score's window, not waited for.
+            let c = try controller(params)
+            guard let answer = params["answer"]?.string else { throw RPCSocketServer.MethodError("document.answer needs an answer") }
+            c.showAnswer(title: params["title"]?.string ?? "", markdown: answer, patchAgent: params["role"]?.string == "patch")
+            return ["shown": true]
         case "document.open":
             guard let path = params["path"]?.string else { throw RPCSocketServer.MethodError("document.open needs a path") }
             app?.open(URL(fileURLWithPath: path))

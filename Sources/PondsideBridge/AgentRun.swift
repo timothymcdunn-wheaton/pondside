@@ -486,9 +486,22 @@ public struct AgentRun: Sendable {
     change only the selection.
     """
 
+    /// A question, not a change: the answer shows as a dialog (answer_user).
+    static let questionRule = """
+    If the user asks a question (what, why, how, which, whether, "explain", "tell me") rather than for a \
+    change, change nothing: answer with answer_user (Markdown: short paragraphs, **bold**, lists, `code`; \
+    a title of a few words), then end with a one-line final reply. They can ask a follow-up from the dialog.
+    """
+
     public static func graphicsPrompt(request: String, context: String, score: URL,
                                       followUp: Bool = false,
                                       target: RequestTarget = .existingGraphic) -> String {
+        graphicsPromptBody(request: request, context: context, score: score, followUp: followUp, target: target)
+            + "\n\n" + questionRule
+    }
+
+    static func graphicsPromptBody(request: String, context: String, score: URL, followUp: Bool,
+                                   target: RequestTarget) -> String {
         if target == .project {
             return ScoreContract.notice + "\n\nGeneral LilyPond project request: \(request)\n\(context)\nThe scope is the requested file/project, not a marked graphics range. Use atomic MCP edits; preserve shared definitions and wrappers. Read only missing lines needed for the request, check the returned engraving, and reply in one short line."
         }
@@ -608,6 +621,11 @@ public struct AgentRun: Sendable {
     /// A request from the lens for the patch agent: its own conversation,
     /// whose memory is the patch doc (in the context), not the chat.
     public static func patchPrompt(request: String, context: String, score: URL, patch: URL, followUp: Bool = false, general: Bool = false) -> String {
+        patchPromptBody(request: request, context: context, score: score, patch: patch, followUp: followUp, general: general)
+            + "\n\n" + questionRule
+    }
+
+    static func patchPromptBody(request: String, context: String, score: URL, patch: URL, followUp: Bool, general: Bool) -> String {
         if general {
             return PatchContract.notice + "\n\nGeneral patch request: \(request)\nProject context (scope is the requested file/project, not a cue window):\n\(context)\nUse the atomic edit tool, then patch_check once and patch_note. Keep the response to one short line."
         }

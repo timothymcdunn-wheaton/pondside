@@ -403,6 +403,11 @@ public actor MCPServer {
                           "question": ["type": "string", "description": "One short question"],
                           "choices": ["type": "array", "items": ["type": "string"], "description": "Up to 4 short answers to offer"]],
              required: ["question"]),
+        Tool(name: "answer_user", description: "Answer a question the user asked (not a change they asked for): a dialog in the running app, from which they can ask a follow-up. Markdown: short paragraphs, **bold**, *italic*, `code`, lists, ### headings. Doesn't wait.",
+             properties: ["file": ["type": "string", "description": "The score (.ly) the work is for"],
+                          "title": ["type": "string", "description": "A few words, e.g. \"Why the swell clips\""],
+                          "answer": ["type": "string", "description": "The answer, in Markdown"]],
+             required: ["answer"]),
         Tool(name: "lexicon_check", description: "Check a score's \\lexicon and \\startGraphic uses against the Lexicon: unknown entries, unknown params, values out of range.",
              properties: ["file": file], required: ["file"]),
         Tool(name: "score_context", description: "What \"here\" means: the user's selection in the running app (no arguments), or a point. The event, its staff's .ly, bar, moment (whole notes from the staff's start), the graphic at or around it (a Lexicon entry's params; or a graphic drawn by the score's own code: its command, start/stop, definition, drawing procedure and what it uses), the marked graphics range when the user ⌥-dragged (selection.kind \"graphic-section\": from/to edges, their x fractions, page x, and the moment at each edge interpolated from the engraved notes, and the selected range on each system), every cue (bar, beat, moment, seconds), and the system's first, last and next events. With no drawing at the point, code gives the root layout and a short definition index; use skill://lilypond for a notation/layout change, lexicon://guide/graphics for a drawing; section_support (the score's graphics helpers, staff_span for drawings that must reach the system's end) comes with a drawing and, in a score that draws its own graphics, everywhere. Call this first; the marked range is the only range. No example selected for a request about something in the engraving: ask the user to select one rather than searching.",
@@ -583,6 +588,14 @@ public actor MCPServer {
             } catch {
                 return "Didn't render. \(error)"
             }
+        case "answer_user":
+            var params: [String: JSONValue] = ["role": .string(role?.rawValue ?? "graphics")]
+            if let f = args["file"]?.string { params["path"] = .string(try path(["file": .string(f)]).path) }
+            for k in ["title", "answer"] { if let v = args[k] { params[k] = v } }
+            guard (try? RPCClient.call("document.answer", .object(params))) != nil else {
+                return "Pondside isn't running (or has no score open), so nobody saw this: give the answer in your final reply instead."
+            }
+            return "Shown to the user. End with a one-line final reply; don't repeat the answer."
         case "warn_user", "ask_user":
             var params: [String: JSONValue] = [:]
             if let f = args["file"]?.string { params["path"] = .string(try path(["file": .string(f)]).path) }
