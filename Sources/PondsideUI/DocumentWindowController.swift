@@ -73,6 +73,9 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     /// The agent conversation for requests from the lens, kept between them.
     private var requestSession: AgentSession?
     private var requestRunning = false
+    /// Requests made while an agent worked, oldest first: each runs when the
+    /// one before it is done, with the selection it was asked about.
+    private var queuedRequests: [(label: String, run: () -> Void)] = []
     private var requestIdle: Task<Void, Never>?
     /// The patch agent's conversation (DESIGN.md §8): its own process and
     /// tools, so the score's agent stays lean. Its memory is the patch doc,
@@ -4551,6 +4554,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
             self.agentNote = nil
             self.updateStatus()
             self.score.renderMix()
+            defer { self.runNextQueuedRequest() }
             self.showAgentResult(agent, outcome, patch: patch, before: before, minutes: Date().timeIntervalSince(started) / 60)
         }
     }
@@ -4948,9 +4952,12 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         log.log("request", "“\(request)” · patch agent (\(agent.harness.title)\(agent.model.map { ", \($0)" } ?? "")) · \(patch.lastPathComponent)",
                 detail: "score \(score.url.path)\npatch \(patch.path)\nagent \(agent.executable)")
         guard agentHandle == nil, !requestRunning else {
-            // One request at a time per score: the two agents never edit at once.
-            log.log("refused", "Another agent is still working", level: .warning)
-            statusBar.flash("An agent is still working (␣ e k stops it)")
+            // One request at a time per score (the two agents never edit at
+            // once): this one waits its turn, with the context it was asked in.
+            log.log("queued", "Another agent is still working: waiting its turn", level: .info)
+            queueAgentRequest(request) { [weak self] in
+                self?.runPatchRequest(request, agent: agent, patch: patch, context: context, general: general)
+            }
             return
         }
         guard let pondside = Bundle.main.resourceURL?.appendingPathComponent("pondside").path,
@@ -5019,11 +5026,13 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
             if !changed.isEmpty { self.score.renderMix() }
             if outcome.providerProblem {
                 self.showProviderProblem(agent, outcome.summary, changed: !changed.isEmpty)
+                self.dropQueuedRequests(because: "the agent's provider had a problem")
                 return
             }
             self.statusBar.flash(outcome.failed
                 ? "The patch agent didn't finish: \(line.isEmpty ? "no reply" : line)" + (changed.isEmpty ? "" : "   ⌘Z undo") + "   ⌘⌥A log"
                 : line + cost + (changed.isEmpty ? "" : "   ⌘Z undo   ⌘⌥P play the mix"))
+            self.runNextQueuedRequest()
         }
     }
 
@@ -5060,8 +5069,10 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         log.log("request", "“\(request)” · \(agent.harness.title)\(agent.model.map { " (\($0))" } ?? "") · \(score.url.lastPathComponent)",
                 detail: "score \(score.url.path)\nagent \(agent.executable)\ntarget \(target.rawValue)")
         guard agentHandle == nil, !requestRunning else {
-            log.log("refused", "Another agent is still working", level: .warning)
-            statusBar.flash("An agent is still working (␣ e k stops it)")
+            log.log("queued", "Another agent is still working: waiting its turn", level: .info)
+            queueAgentRequest(request) { [weak self] in
+                self?.runRequest(request, agent: agent, context: context, target: target)
+            }
             return
         }
         guard let pondside = Bundle.main.resourceURL?.appendingPathComponent("pondside").path,
@@ -5157,8 +5168,10 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
                 self.agentBaseline = nil
                 if outcome.providerProblem {
                     self.showProviderProblem(agent, outcome.summary, changed: changed)
+                    self.dropQueuedRequests(because: "the agent's provider had a problem")
                     return
                 }
+                defer { self.runNextQueuedRequest() }
                 // A run that edited the score and then failed (a dropped
                 // connection on its last reply) still changed the music.
                 self.statusBar.flash(outcome.failed
@@ -6315,11 +6328,41 @@ extension DocumentWindowController {
     /// An agent is carrying out a lens request or finishing a patch migration.
     var agentWorking: Bool { agentHandle != nil || requestRunning }
 
+    // MARK: Queued requests
+
+    private func queueAgentRequest(_ request: String, run: @escaping () -> Void) {
+        let short = request.count > 28 ? String(request.prefix(27)) + "…" : request
+        queuedRequests.append((short, run))
+        let n = queuedRequests.count
+        statusBar.flash("Queued “\(short)”: \(n == 1 ? "it runs next" : "\(n) waiting") · ␣ e k stops them all")
+        updateStatus()
+    }
+
+    /// The next waiting request, once nothing is working.
+    private func runNextQueuedRequest() {
+        guard !agentWorking, !queuedRequests.isEmpty else { return }
+        let next = queuedRequests.removeFirst()
+        AgentLog.Run(kind: .graphics, id: "queue").log("dequeue", "Starting queued request “\(next.label)”"
+            + (queuedRequests.isEmpty ? "" : " (\(queuedRequests.count) still waiting)"))
+        next.run()
+    }
+
+    private func dropQueuedRequests(because reason: String?) {
+        let n = queuedRequests.count
+        guard n > 0 else { return }
+        queuedRequests.removeAll()
+        AgentLog.Run(kind: .graphics, id: "queue").log("drop", "Dropped \(n) queued request\(n == 1 ? "" : "s")" + (reason.map { ": \($0)" } ?? ""), level: .warning)
+        if let reason { statusBar.flash("Dropped \(n) queued request\(n == 1 ? "" : "s"): \(reason)") }
+        updateStatus()
+    }
+
     /// Cancels whatever the agent is doing (⌘⌥., ␣ e k, the status bar's
     /// Stop). A lens request is interrupted and its conversation kept, so
     /// the next request resumes it; a patch migration's process is ended.
     /// Files it already changed stay changed: ␣ e z puts them back.
     func stopAgent() {
+        // Stopping also stops what was waiting.
+        if !queuedRequests.isEmpty { dropQueuedRequests(because: nil) }
         if let h = agentHandle {
             AgentLog.Run(kind: .refactor, id: "user").log("stop", "Stopped by the user", level: .warning)
             h.stop()
