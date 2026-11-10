@@ -355,11 +355,30 @@ public enum PatchRender {
             try? Data(output.utf8).write(to: k.appendingPathComponent("sclang.log"))
         }
         guard output.contains(doneMarker), FileManager.default.fileExists(atPath: partial.path) else {
-            throw Failure(description: "the patch didn't render:\n" + output.split(separator: "\n").suffix(30).joined(separator: "\n"))
+            let tail = output.split(separator: "\n").suffix(30).joined(separator: "\n")
+            throw Failure(description: "the patch didn't render" + (compileProblem(in: output).map { ": " + $0 } ?? "") + "\n" + tail)
         }
         _ = try? FileManager.default.removeItem(at: out)
         try FileManager.default.moveItem(at: partial, to: out)
         return problems(in: output)
+    }
+
+    /// The first syntax error of a block that doesn't compile, in one line:
+    /// `block 1 doesn't compile: unexpected '~', expecting '}' (patch line 1108: ~pb1.set(…)`.
+    /// The line is the patch's, where sclang counts from the block's start.
+    public static func compileProblem(in output: String) -> String? {
+        let lines = output.components(separatedBy: "\n")
+        guard let skipped = lines.first(where: { $0.hasPrefix("PONDSIDE-NRT block") && $0.contains("doesn't compile") }),
+              let e = lines.firstIndex(where: { $0.hasPrefix("ERROR: syntax error") }) else { return nil }
+        let block = skipped.split(separator: " ").dropFirst(2).first.map(String.init) ?? "?"
+        let what = lines[e].replacingOccurrences(of: "ERROR: syntax error, ", with: "")
+        var at = ""
+        if let l = lines[(e + 1)...].prefix(3).first(where: { $0.contains(" line ") && $0.contains(" char ") }),
+           let n = l.split(separator: " ").drop(while: { $0 != "line" }).dropFirst().first {
+            let code = lines[(e + 1)...].prefix(6).first { !$0.trimmingCharacters(in: .whitespaces).isEmpty && !$0.contains("interpreted text") && !$0.contains(" char ") }
+            at = " (block line \(n)" + (code.map { ": " + $0.trimmingCharacters(in: .whitespaces).prefix(60) } ?? "") + ")"
+        }
+        return "block \(block) doesn't compile: \(what)\(at)"
     }
 
     /// The errors sclang printed once the score's clock ran (in cue code),

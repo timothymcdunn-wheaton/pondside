@@ -3683,6 +3683,8 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
             NSSound.beep()
             return
         }
+        // An older mix still plays, but say why it isn't current.
+        if electronics, let problem = score.mixProblem { statusBar.flash("Playing the last mix that rendered: \(problem)") }
         // Start at the selected bar, timed as the MIDI the mockup came from.
         var start = time ?? 0.0
         if time == nil, let log = score.timingLog, let first = targets().events.first,

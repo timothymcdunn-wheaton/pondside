@@ -871,7 +871,10 @@ final class ScoreDocument {
             Task { @MainActor in
                 guard let doc = ref.value else { return }
                 doc.mixRunning = false
-                doc.mixProblem = ok ? nil : message.split(separator: "\n").last.map(String.init) ?? "the patch didn't render"
+                // The first line names the problem (a block that doesn't compile).
+                doc.mixProblem = ok ? nil : message.split(separator: "\n").first.map {
+                    String($0.replacingOccurrences(of: "pondside: ", with: ""))
+                } ?? "the patch didn't render"
                 if !ok { doc.mixInputs = nil }   // try again next time
                 if doc.mixPending {
                     doc.mixPending = false
