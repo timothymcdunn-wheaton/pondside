@@ -244,6 +244,8 @@ public enum CommandCatalog {
                     category: "SuperCollider", requires: .supercollider, chords: ["sd"], keys: ["⌘D"]),
         CommandSpec("sc.complete", "Complete", "Suggest classes, methods and variables at the caret",
                     category: "SuperCollider", requires: .supercollider, chords: ["sc"], keys: ["⎋"]),
+        CommandSpec("sc.reindent", "Re-Indent", "Indent the selected lines by their brackets (the whole file when nothing is selected)",
+                    category: "SuperCollider", requires: .supercollider, chords: ["st"], shortcut: KeyStroke("i", .control)),
         CommandSpec("sc.openFile", "Open SuperCollider File…", "Pick a .scd file beside the score to edit",
                     category: "SuperCollider", chords: ["so"]),
         CommandSpec("sc.openInIDE", "Open in SuperCollider IDE", "Open the SuperCollider file (else the patch) in SuperCollider's own IDE",

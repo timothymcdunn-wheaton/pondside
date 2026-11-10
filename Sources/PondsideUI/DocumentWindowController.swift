@@ -3063,6 +3063,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         case "sc.evaluateLine": scPane?.evaluate(line: true)
         case "sc.help": scPane?.lookUpHelp()
         case "sc.complete": scPane?.editor.complete(nil)
+        case "sc.reindent": scPane?.editor.reindent()
         case "sc.stop":
             SCLangHost.shared.stopSound()
             statusBar.flash("Stopped all sound (CmdPeriod)")

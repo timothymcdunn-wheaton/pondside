@@ -186,6 +186,39 @@ final class SCCodeView: NSTextView {
         onHelp?(topic)
     }
 
+    /// ⌃I: the selected lines (all, with no selection) indented by their
+    /// brackets, as one undoable change; the caret stays on its line.
+    func reindent() {
+        let ns = string as NSString
+        let sel = selectedRange()
+        var lines: ClosedRange<Int>?
+        if sel.length > 0 {
+            func line(_ at: Int) -> Int { ns.substring(to: min(at, ns.length)).reduce(0) { $1 == "\n" ? $0 + 1 : $0 } }
+            let end = sel.location + sel.length
+            // A selection ending at a line's start doesn't take that line.
+            let last = end > sel.location && end <= ns.length && ns.character(at: end - 1) == 0x0A ? line(end) - 1 : line(end)
+            lines = line(sel.location)...max(line(sel.location), last)
+        }
+        let new = SCIndent.reindent(string, lines: lines)
+        guard new != string, let r = TextDiff.minimalReplacement(from: string, to: new) else { return }
+        let range = NSRange(location: r.location, length: r.length)
+        // Keep the caret's line and its place after the indent.
+        let caretLine = ns.lineRange(for: NSRange(location: sel.location, length: 0))
+        let head = ns.substring(with: NSRange(location: caretLine.location, length: sel.location - caretLine.location))
+        let column = head.drop { $0 == " " || $0 == "\t" }.utf16.count
+        let lineNumber = ns.substring(to: caretLine.location).reduce(0) { $1 == "\n" ? $0 + 1 : $0 }
+        guard shouldChangeText(in: range, replacementString: r.replacement) else { return }
+        textStorage?.replaceCharacters(in: range, with: r.replacement)
+        didChangeText()
+        undoManager?.setActionName("Re-Indent")
+        let after = string as NSString
+        var start = 0
+        for _ in 0..<lineNumber { start = NSMaxRange(after.lineRange(for: NSRange(location: start, length: 0))) }
+        let indent = after.substring(from: start).prefix { $0 == " " || $0 == "\t" }.utf16.count
+        let caret = min(start + indent + column, after.length)
+        setSelectedRange(sel.length > 0 ? NSRange(location: start, length: 0) : NSRange(location: caret, length: 0))
+    }
+
     /// Return keeps the line's indent, and one more after an open bracket.
     override func insertNewline(_ sender: Any?) {
         let ns = string as NSString
