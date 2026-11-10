@@ -102,7 +102,7 @@ public struct LilyPondEngraver: Sendable {
         if case .canvas = purpose {
             let url = outputDirectory.appendingPathComponent("pondside-session.ily")
             // Every canvas compile also logs timing, so cue times are always current.
-            try Data((SessionSettings.canvas + SessionSettings.fastSVG + TimingDump.listener + extraSettings).utf8).write(to: url)
+            try Data((SessionSettings.canvas + SessionSettings.fastSVG + SessionSettings.hiddenGraphics + TimingDump.listener + extraSettings).utf8).write(to: url)
             settings = url
         }
         let clock = ContinuousClock()

@@ -1320,6 +1320,13 @@ the selected shared measure's definition.
   ⌥T, ⌥F, ⌥⇧F, ⌥H, ⌥N) before the first responder sees the key, so they work in the
   source editor instead of typing "ç", "∫" and so on. Those characters
   can't be typed there; other ⌥ keys still type theirs.
+- **Hidden notation on hover:** the canvas engraving (never an export)
+  draws what the score hides — `\hideNotes`, `\hide`, any `transparent`
+  grob, and a tempo hidden with `\once \omit Score.MetronomeMark` (⌥H on a
+  selected tempo) — in a marker colour, changing only what LilyPond reads
+  when drawing, so the layout is the export's (`SessionSettings.hiddenGraphics`).
+  The page leaves it out; under the pointer it fades in, grey in a dashed
+  box, and stays clickable. A visible note over a hidden one wins the click.
 - **Source colouring** from the CST's token kinds (commands, strings,
   numbers, comments, Scheme, braces), as TextKit 2 rendering attributes, so
   undo and the text are untouched.

@@ -67,6 +67,34 @@ final class EngravedPageTests: XCTestCase {
         XCTAssertEqual(EngravedPage.regions(of: linked).count, 2)
     }
 
+    /// Notation the score hides comes from the canvas engraving in the
+    /// marker colour: grouped for the hover box, and under visible notes
+    /// a click still takes the visible one.
+    func testHiddenNotationIsGroupedAndYieldsToVisibleNotes() {
+        let svg = """
+        <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="210.00mm" height="297.00mm" viewBox="0 0 119.5 169">
+        <a style="color:inherit;" xlink:href="textedit:///s/score.ly:2:4:5">
+        <g transform="translate(20, 12)"><circle r="0.5" fill="currentColor"/></g>
+        </a>
+        <g color="rgba(0.0000%, 0.3920%, 0.7840%, 100.0000%)">
+        <a style="color:inherit;" xlink:href="textedit:///s/score.ly:2:8:9">
+        <g transform="translate(20, 12)"><circle r="0.6" fill="currentColor"/></g>
+        </a>
+        </g>
+        <g color="rgba(0.0000%, 0.3920%, 0.7840%, 100.0000%)">
+        <a style="color:inherit;" xlink:href="textedit:///s/score.ly:2:12:13">
+        <g transform="translate(60, 12)"><circle r="0.5" fill="currentColor"/></g>
+        </a>
+        </g>
+        </svg>
+        """
+        let page = EngravedPage(svg: Data(svg.utf8))
+        XCTAssertEqual(page.graphics.filter(\.isHidden).count, 2)
+        XCTAssertEqual(page.hiddenGroups.count, 2)
+        XCTAssertEqual(page.hitTest(Point(20, 12))?.link?.position, SourcePosition(line: 2, character: 4))
+        XCTAssertEqual(page.hitTest(Point(60, 12))?.link?.position, SourcePosition(line: 2, character: 12), "a hidden note stays clickable")
+    }
+
     func testTextRuns() throws {
         let page = EngravedPage(svg: try Data(contentsOf: try fixture("etude.svg")))
         let texts: [TextRun] = page.graphics.compactMap {

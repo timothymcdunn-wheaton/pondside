@@ -15,8 +15,15 @@ final class RenderedPage {
         case text(CTLine, transform: CGAffineTransform, xOffset: CGFloat)
     }
 
+    /// Per graphic: something the score hides (`Graphic.isHidden`).
+    private let hidden: [Bool]
+    /// The page's hidden elements, for the hover box.
+    let hiddenGroups: [(bounds: Rect, graphics: [Graphic])]
+
     init(_ page: EngravedPage) {
         self.page = page
+        hidden = page.graphics.map(\.isHidden)
+        hiddenGroups = page.hiddenGroups
         items = page.graphics.map { graphic in
             switch graphic.content {
             case let .path(path, fill, stroke, style):
@@ -45,6 +52,8 @@ final class RenderedPage {
     /// to the destination, y pointing down.
     func draw(in ctx: CGContext, visible: Rect?, excluding removed: Set<Graphic> = []) {
         for (i, item) in items.enumerated() {
+            // Hidden notation shows only under the pointer (PageView).
+            if hidden[i] { continue }
             if !removed.isEmpty, removed.contains(page.graphics[i]) { continue }
             if let visible, !page.graphics[i].bounds.intersects(visible) { continue }
             let clip = page.graphics[i].clip

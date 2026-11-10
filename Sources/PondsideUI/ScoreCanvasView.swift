@@ -802,10 +802,39 @@ private final class PageView: NSView {
             legendDrag = nil
             playhead = nil
             sectionBoxes = []
+            hoveredHidden = nil
             needsDisplay = true
             updateWork()
         }
     }
+    /// The hidden element under the pointer: faded in, boxed, on a view of
+    /// its own, so hovering never redraws the music. Clicks pass through.
+    private let hiddenHover = HiddenHoverView()
+    private var hoveredHidden: Int? {
+        didSet {
+            guard hoveredHidden != oldValue else { return }
+            guard let i = hoveredHidden, let rendered, rendered.hiddenGroups.indices.contains(i) else {
+                NSAnimationContext.runAnimationGroup { $0.duration = 0.18; hiddenHover.animator().alphaValue = 0 }
+                return
+            }
+            let group = rendered.hiddenGroups[i]
+            let vb = rendered.page.viewBox
+            hiddenHover.frame = viewRect(for: group.bounds).insetBy(dx: -5, dy: -5)
+            hiddenHover.show(group.graphics, scale: scale, origin: CGPoint(x: vb.x, y: vb.y))
+            hiddenHover.alphaValue = 0
+            NSAnimationContext.runAnimationGroup { $0.duration = 0.18; hiddenHover.animator().alphaValue = 1 }
+        }
+    }
+
+    /// The hidden element at `p` (view coordinates), with a little slack.
+    func updateHiddenHover(at p: NSPoint) {
+        guard let rendered, !rendered.hiddenGroups.isEmpty else { hoveredHidden = nil; return }
+        let point = pagePoint(p)
+        let slack = 4 / max(scale, 0.01)
+        hoveredHidden = rendered.hiddenGroups.firstIndex { $0.bounds.insetBy(-slack).contains(point) }
+    }
+
+    func clearHiddenHover() { hoveredHidden = nil }
     private(set) var staves: [Staff] = []
     /// The audio's place on this page, when it is the page playing.
     var playhead: PlayheadPosition? { didSet { if playhead != oldValue { updatePlayhead() } } }
@@ -868,6 +897,8 @@ private final class PageView: NSView {
         super.init(frame: frameRect)
         wantsLayer = true
         layerContentsRedrawPolicy = .onSetNeedsDisplay
+        hiddenHover.alphaValue = 0
+        addSubview(hiddenHover)
         workLayer.isHidden = true
         workLayer.zPosition = 1
         layer?.addSublayer(workLayer)
@@ -1120,7 +1151,7 @@ private final class PageView: NSView {
             }
         }
         rendered.draw(in: ctx, visible: visible, excluding: moving.isEmpty ? removed : removed.union(moving.map(\.0)))
-        for (g, t) in moving {
+        for (g, t) in moving where !g.isHidden {
             ctx.saveGState()
             ctx.concatenate(CGAffineTransform(a: t.a, b: t.b, c: t.c, d: t.d, tx: t.e, ty: t.f))
             if let clip = g.clip { ctx.clip(to: CGRect(x: clip.x, y: clip.y, width: clip.width, height: clip.height)) }
@@ -1316,10 +1347,13 @@ private final class PageView: NSView {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self))
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
     }
 
+    override func mouseExited(with event: NSEvent) { clearHiddenHover() }
+
     override func mouseMoved(with event: NSEvent) {
+        updateHiddenHover(at: convert(event.locationInWindow, from: nil))
         if event.modifierFlags.contains(.option), owner?.legendArranging != true {
             NSCursor.crosshair.set()
             return
@@ -1473,4 +1507,51 @@ private final class WorkBadge: NSView {
 @MainActor
 private final class BreakProgressIcon: NSImageView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// The box a hidden element fades in with: its notation in grey inside a
+/// dashed outline. Never takes a click: the page beneath does.
+private final class HiddenHoverView: NSView {
+    private var graphics: [Graphic] = []
+    private var scale: CGFloat = 1
+    private var origin = CGPoint.zero
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func show(_ graphics: [Graphic], scale: CGFloat, origin: CGPoint) {
+        self.graphics = graphics
+        self.scale = scale
+        self.origin = origin
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let box = bounds.insetBy(dx: 1, dy: 1)
+        ctx.setFillColor(Theme.accent.withAlphaComponent(0.06).cgColor)
+        ctx.addPath(CGPath(roundedRect: box, cornerWidth: 3, cornerHeight: 3, transform: nil))
+        ctx.fillPath()
+        ctx.setStrokeColor(Theme.accent.withAlphaComponent(contrast ? 1 : 0.8).cgColor)
+        ctx.setLineWidth(1)
+        ctx.setLineDash(phase: 0, lengths: [3, 2])
+        ctx.addPath(CGPath(roundedRect: box, cornerWidth: 3, cornerHeight: 3, transform: nil))
+        ctx.strokePath()
+        ctx.setLineDash(phase: 0, lengths: [])
+
+        ctx.saveGState()
+        ctx.translateBy(x: -frame.minX, y: -frame.minY)
+        ctx.scaleBy(x: scale, y: scale)
+        ctx.translateBy(x: -origin.x, y: -origin.y)
+        for g in graphics { RenderedPage.draw(g, in: ctx, tint: .secondaryLabelColor, alpha: contrast ? 0.85 : 0.55) }
+        ctx.restoreGState()
+    }
 }

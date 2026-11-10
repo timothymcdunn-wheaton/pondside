@@ -206,6 +206,12 @@ public struct EngravedPage: Sendable {
         for g in graphics where g.link != nil && !removed.contains(g) {
             guard g.bounds.insetBy(-tolerance).contains(point) else { continue }
             if byOutline(g.link!), !g.shapeContains(point, tolerance: tolerance) { continue }
+            // Visible notation beats hidden (a hidden rest under a note).
+            if let b = best, b.isHidden != g.isHidden {
+                if g.isHidden { continue }
+                best = g
+                continue
+            }
             if best == nil || g.bounds.area < best!.bounds.area { best = g }
         }
         return best
