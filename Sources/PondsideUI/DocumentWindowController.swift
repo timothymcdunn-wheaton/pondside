@@ -896,7 +896,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         hasSelection = !selected.events.isEmpty || !selected.notes.isEmpty
         // A selected time signature (in a shared bar's definition, say)
         // holds no event, yet ⌫ deletes it.
-        if !hasSelection, selectedTimeSignature() != nil { hasSelection = true }
+        if !hasSelection, selectedTimeSignature() != nil || selectedTempo() != nil { hasSelection = true }
         auditionSelection(selected)
         guard let map = engraving else {
             highlighted = []
@@ -1043,6 +1043,12 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     @discardableResult
     private func copyNotation() -> Bool {
         synchronizeScoreSource()
+        if let tempo = selectedTempo() {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(tree.string(tempo), forType: .string)
+            statusBar.flash("Tempo copied · select a note and ⌘V puts it there")
+            return true
+        }
         // A collection (or some of its notes) copies as a collection.
         let clip = selectedCollection().map { c in
             ScoreEditor.collectionClipboard(c, in: tree, notes: Set(targets().events).isSubset(of: c.events) && !targets().events.isEmpty
@@ -1063,8 +1069,13 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
 
     private func cutNotation() {
         if hasPendingNoteInput { afterNoteInput { [weak self] in self?.cutNotation() }; return }
+        let tempo = selectedTempo()
         guard copyNotation() else { return }
         enteringNotes = false
+        if let tempo {
+            apply(ScoreEditor(tree).removeTempo(at: tempo.lowerBound), collection: true)
+            return
+        }
         apply(ScoreEditor(tree).delete(events: targets().events))
     }
 
@@ -1074,6 +1085,13 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         guard let text = NSPasteboard.general.string(forType: .string),
               let anchor = targets().events.max() else {
             statusBar.flash("Select where to paste notation")
+            return
+        }
+        // A tempo mark goes before the selected note, replacing one there.
+        if let tempo = ScoreEditor.tempoCommand(in: text) {
+            guard let first = targets().events.min() else { NSSound.beep(); return }
+            enteringNotes = false
+            apply(ScoreEditor(tree).insertCommand(tempo, before: first, name: "Paste Tempo"), collection: true)
             return
         }
         if SyntaxTree(text).collections.count == 1 {
@@ -1922,6 +1940,17 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
                 removeTimeSignature(at: time)
                 return
             }
+            if let tempo = selectedTempo() {
+                let gone = highlighted
+                let edit = scoreEditor.removeTempo(at: tempo.lowerBound)
+                // A tempo takes no time: it never grows an unmetered bar.
+                apply(edit, collection: true)
+                if edit != nil {
+                    canvas.provisionalDelete(gone, path: activeFile.url.path)
+                    refreshHighlight(reveal: false)
+                }
+                return
+            }
             if let mark = selectedMark() {
                 let gone = highlighted
                 let edit = scoreEditor.removeMark(at: mark.range.lowerBound)
@@ -2397,6 +2426,11 @@ extension DocumentWindowController: ScoreCanvasDelegate {
                     window?.makeFirstResponder(canvas)
                     return
                 }
+                if let tempo = scoreEditor.tempoMark(at: offset) {
+                    selectTempo(tempo)
+                    window?.makeFirstResponder(canvas)
+                    return
+                }
                 if let time = scoreEditor.timeSignature(at: offset) {
                     selectMark(time, event: nil, name: "Time signature")
                     window?.makeFirstResponder(canvas)
@@ -2470,6 +2504,30 @@ extension DocumentWindowController: ScoreCanvasDelegate {
         let r = selectionUTF8()
         guard !r.isEmpty, let mark = ScoreEditor(tree).mark(at: r.lowerBound), mark.range == r else { return nil }
         return mark
+    }
+
+    /// The tempo mark (`\tempo …`) the selection is, exactly.
+    private func selectedTempo() -> Range<Int>? {
+        let r = selectionUTF8()
+        guard !r.isEmpty, let tempo = ScoreEditor(tree).tempoMark(at: r.lowerBound), tempo == r else { return nil }
+        return tempo
+    }
+
+    private func selectTempo(_ range: Range<Int>) {
+        enteringNotes = false
+        setSelection(utf8: range)
+        let hidden = ScoreEditor(tree).isTempoHidden(range)
+        statusBar.flash(hidden ? "Hidden tempo selected · ⌥H shows it · ⌫ deletes it"
+                               : "Tempo selected · ⌫ deletes it · ⌥H hides it · ⌘C copies it")
+    }
+
+    /// ⌥H on a selected tempo: hides the printed mark (it still sets the
+    /// tempo), or shows it again; the mark stays selected.
+    private func toggleTempoHidden(_ range: Range<Int>) {
+        guard let (edit, selection) = ScoreEditor(tree).toggleTempoHidden(at: range.lowerBound) else { NSSound.beep(); return }
+        apply(edit, collection: true)
+        setSelection(utf8: selection)
+        statusBar.flash(edit.name == "Hide Tempo" ? "Tempo hidden · it still plays · ⌥H shows it" : "Tempo shown")
     }
 
     /// The time signature (`\time n/d`) the selection is, exactly.
@@ -2851,7 +2909,8 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         case "add.beam": apply(editor.toggleSpan(open: "[", close: "]", events: pitched, name: "Beam"))
         case "add.fanBeam": apply(editor.fanBeam(.accelerando, events: selected))
         case "add.fanBeamBack": apply(editor.fanBeam(.ritardando, events: selected))
-        case "edit.hide": apply(editor.toggleHidden(events: selected))
+        case "edit.hide":
+            if let tempo = selectedTempo() { toggleTempoHidden(tempo) } else { apply(editor.toggleHidden(events: selected)) }
         case "add.crescendo": apply(editor.toggleSpan(open: "\\<", close: "\\!", events: selected, name: "Crescendo"))
         case "add.decrescendo": apply(editor.toggleSpan(open: "\\>", close: "\\!", events: selected, name: "Decrescendo"))
         case "add.tie": apply(editor.togglePostEvent("~", events: pitched))
@@ -5633,17 +5692,8 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         }
     }
 
-    /// "Allegro 4 = 132" → `"Allegro" 4 = 132`; "4. = 60" and "Allegro" alone too.
-    private static func tempo(_ text: String) -> String? {
-        let words = text.split(separator: " ").map(String.init)
-        if let eq = words.firstIndex(of: "="), eq > 0, eq + 1 < words.count,
-           let unit = words[eq - 1].first, unit.isNumber, Int(words[eq + 1]) != nil {
-            let mark = words[(eq - 1)...].joined(separator: " ")
-            let label = words[..<(eq - 1)].joined(separator: " ")
-            return label.isEmpty ? mark : "\"\(escaped(label))\" \(mark)"
-        }
-        return "\"\(escaped(text))\""
-    }
+    /// "Allegro 4=132" → `"Allegro" 4 = 132`, with or without spaces (TempoText).
+    private static func tempo(_ text: String) -> String? { TempoText.lilypond(text) }
 
     private static func escaped(_ text: String) -> String {
         text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")

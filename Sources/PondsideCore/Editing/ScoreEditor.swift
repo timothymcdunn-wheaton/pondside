@@ -517,7 +517,7 @@ public struct ScoreEditor: Sendable {
 
     /// The removal of one post-event, leaving neither a double space nor
     /// two tokens fused (`c4~8` must not become `c48`).
-    private func markRemoval(_ r: Range<Int>) -> TextEdit {
+    func markRemoval(_ r: Range<Int>) -> TextEdit {
         let space = UInt8(ascii: " ")
         if tree.bytes[safe: r.lowerBound - 1] == space, tree.bytes[safe: r.upperBound] == space {
             return TextEdit(r.lowerBound..<r.upperBound + 1, "")

@@ -340,21 +340,27 @@ final class PondsideAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         submenu("Go", commands(category: "Go"))
         submenu("Add", commands(category: "Add"))
         submenu("SuperCollider", commands(category: "SuperCollider"))
+        // View: zoom and display, then the layouts (⌘1–⌘5) and the panes.
+        let workspace = commands(category: "Workspace")
+        let layouts = workspace.filter { $0.commandID?.rawValue.hasPrefix("workspace.preset") == true }
         var view = commands(category: "View").filter { $0.commandID != "view.fullScreen" }
+        view += [.separator()] + layouts
         view += [.separator()] + commands(category: "Pane")
         view += [.separator(), center.menuItem("view.fullScreen", action: #selector(NSWindow.toggleFullScreen(_:)))]
         lightsOutItem = view.first { $0.commandID == "view.lightsOut" }
         lightsOutItem?.state = lightsOut ? .on : .off
-        followPlaybackItem = view.first { $0.commandID == "view.followPlayback" }
-        followPlaybackItem?.state = followPlayback ? .on : .off
-        hearNotesItem = view.first { $0.commandID == "view.hearNotes" }
-        hearNotesItem?.state = hearNotes ? .on : .off
         submenu("View", view)
+        let play = commands(category: "Play")
+        followPlaybackItem = play.first { $0.commandID == "view.followPlayback" }
+        followPlaybackItem?.state = followPlayback ? .on : .off
+        hearNotesItem = play.first { $0.commandID == "view.hearNotes" }
+        hearNotesItem?.state = hearNotes ? .on : .off
+        submenu("Play", play)
         submenu("Window", [
             item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
             item("Zoom", #selector(NSWindow.performZoom(_:)), ""),
             .separator(),
-        ] + commands(category: "Workspace"))
+        ] + workspace.filter { $0.commandID?.rawValue.hasPrefix("workspace.preset") != true })
         submenu("Help", [command("help.palette"), command("help.context"), command("help.keys")])
         return main
     }
