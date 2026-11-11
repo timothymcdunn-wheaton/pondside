@@ -1,14 +1,16 @@
 import AppKit
 
-/// The lens's request line: a popover beside the selection with one line to
+/// The lens's request line: a popover beside the selection with a scrolling text area to
 /// describe a change ("grainy swell"), which the agent carries
 /// out in the background. For a graphic it is the lens (⌘L); for notes ⇥
 /// switches to it from the lens and back. Opened explicitly, so its field
 /// takes the keyboard; ↩ sends, ⎋ closes and returns focus to the score.
 @MainActor
-final class AgentRequestPopover: NSObject, NSPopoverDelegate, NSTextFieldDelegate {
+final class AgentRequestPopover: NSObject, NSPopoverDelegate, NSTextViewDelegate {
     private var popover: NSPopover?
-    private let field = NSTextField()
+    private let field = NSTextView()
+    private let inputScroll = NSScrollView()
+    private let prompt = NSTextField(labelWithString: "")
     private let caption = NSTextField(labelWithString: "")
     private weak var returnFocus: NSResponder?
 
@@ -46,13 +48,34 @@ final class AgentRequestPopover: NSObject, NSPopoverDelegate, NSTextFieldDelegat
         card.wantsLayer = true
         card.layer?.backgroundColor = Theme.chrome.withAlphaComponent(0.72).cgColor
 
-        field.placeholderString = placeholder ?? "Describe what you want… e.g. grainy swell"
+        prompt.stringValue = placeholder ?? "Describe what you want… e.g. grainy swell"
+        prompt.font = Theme.bodyFont
+        prompt.textColor = .placeholderTextColor
+        prompt.isHidden = false
+        prompt.translatesAutoresizingMaskIntoConstraints = false
         field.font = Theme.bodyFont
-        field.stringValue = ""
+        field.string = ""
         field.delegate = self
-        field.isEnabled = agent != nil
+        field.isEditable = agent != nil
+        field.isSelectable = agent != nil
         field.focusRingType = .default
-        field.translatesAutoresizingMaskIntoConstraints = false
+        field.setAccessibilityLabel("Describe a change to \(title)")
+        field.isRichText = false
+        field.allowsUndo = true
+        field.isVerticallyResizable = true
+        field.isHorizontallyResizable = false
+        field.autoresizingMask = [.width]
+        field.textContainerInset = NSSize(width: 6, height: 6)
+        field.textContainer?.widthTracksTextView = true
+        field.textContainer?.containerSize = NSSize(width: size.width - 20, height: .greatestFiniteMagnitude)
+        field.frame = NSRect(x: 0, y: 0, width: size.width - 20, height: 0)
+        field.minSize = .zero
+        field.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        inputScroll.documentView = field
+        inputScroll.hasVerticalScroller = true
+        inputScroll.autohidesScrollers = true
+        inputScroll.borderType = .bezelBorder
+        inputScroll.translatesAutoresizingMaskIntoConstraints = false
         caption.font = Theme.secondaryFont
         caption.textColor = Theme.glassSecondaryText
         caption.lineBreakMode = .byTruncatingMiddle
@@ -72,20 +95,26 @@ final class AgentRequestPopover: NSObject, NSPopoverDelegate, NSTextFieldDelegat
             self.onSwitch?(m)
         }
         modes.translatesAutoresizingMaskIntoConstraints = false
-        for v in [modes, field, caption, detailLabel] as [NSView] { card.addSubview(v) }
+        for v in [modes, inputScroll, prompt, caption, detailLabel] as [NSView] { card.addSubview(v) }
         NSLayoutConstraint.activate([
             card.widthAnchor.constraint(equalToConstant: size.width),
             card.heightAnchor.constraint(equalToConstant: size.height),
             modes.topAnchor.constraint(equalTo: card.topAnchor, constant: 6),
             modes.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 8),
-            field.topAnchor.constraint(equalTo: card.topAnchor, constant: LensMode.barHeight + 8),
-            field.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 10),
-            field.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -10),
-            detailLabel.topAnchor.constraint(equalTo: field.bottomAnchor, constant: 10),
-            detailLabel.leadingAnchor.constraint(equalTo: field.leadingAnchor, constant: 2),
-            detailLabel.trailingAnchor.constraint(equalTo: field.trailingAnchor),
-            caption.leadingAnchor.constraint(equalTo: field.leadingAnchor, constant: 2),
-            caption.trailingAnchor.constraint(equalTo: field.trailingAnchor),
+            inputScroll.topAnchor.constraint(equalTo: card.topAnchor, constant: LensMode.barHeight + 8),
+            inputScroll.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 10),
+            inputScroll.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -10),
+            inputScroll.heightAnchor.constraint(equalToConstant:
+                ceil(field.layoutManager!.defaultLineHeight(for: Theme.bodyFont)) * 4 + 16),
+            prompt.topAnchor.constraint(equalTo: inputScroll.topAnchor, constant: 8),
+            prompt.leadingAnchor.constraint(equalTo: inputScroll.leadingAnchor, constant: 13),
+            prompt.trailingAnchor.constraint(lessThanOrEqualTo: inputScroll.trailingAnchor, constant: -8),
+            detailLabel.topAnchor.constraint(equalTo: inputScroll.bottomAnchor, constant: 10),
+            detailLabel.leadingAnchor.constraint(equalTo: inputScroll.leadingAnchor, constant: 2),
+            detailLabel.trailingAnchor.constraint(equalTo: inputScroll.trailingAnchor),
+            detailLabel.bottomAnchor.constraint(lessThanOrEqualTo: caption.topAnchor, constant: -6),
+            caption.leadingAnchor.constraint(equalTo: inputScroll.leadingAnchor, constant: 2),
+            caption.trailingAnchor.constraint(equalTo: inputScroll.trailingAnchor),
             caption.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -8),
         ])
         let controller = NSViewController()
@@ -121,10 +150,14 @@ final class AgentRequestPopover: NSObject, NSPopoverDelegate, NSTextFieldDelegat
         if let view = returnFocus as? NSView { view.window?.makeFirstResponder(view) }
     }
 
-    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+    func textDidChange(_ notification: Notification) {
+        prompt.isHidden = !field.string.isEmpty
+    }
+
+    func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         switch selector {
         case #selector(NSResponder.insertNewline(_:)):
-            let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            let text = field.string.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { return true }
             close()
             onSubmit?(text)
