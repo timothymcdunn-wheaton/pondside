@@ -53,8 +53,10 @@ enum Theme {
 @MainActor
 class GlassView: NSVisualEffectView {
     private let dim = NSView()
+    private let dimOpacity: CGFloat
 
-    init(cornerRadius: CGFloat) {
+    init(cornerRadius: CGFloat, dimOpacity: CGFloat = 0.5) {
+        self.dimOpacity = dimOpacity
         super.init(frame: .zero)
         material = .hudWindow
         blendingMode = .behindWindow
@@ -84,7 +86,7 @@ class GlassView: NSVisualEffectView {
             dim.layer?.backgroundColor = Theme.chrome.cgColor
         } else {
             state = .active
-            dim.layer?.backgroundColor = NSColor.black.withAlphaComponent(ws.accessibilityDisplayShouldIncreaseContrast ? 0.7 : 0.5).cgColor
+            dim.layer?.backgroundColor = NSColor.black.withAlphaComponent(ws.accessibilityDisplayShouldIncreaseContrast ? max(0.7, dimOpacity) : dimOpacity).cgColor
         }
         layer?.borderWidth = ws.accessibilityDisplayShouldIncreaseContrast ? 1 : 0
         layer?.borderColor = NSColor(white: 1, alpha: 0.35).cgColor
