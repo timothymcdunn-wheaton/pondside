@@ -62,17 +62,23 @@ final class AgentRequestPopover: NSObject, NSPopoverDelegate, NSTextViewDelegate
         field.setAccessibilityLabel("Describe a change to \(title)")
         field.isRichText = false
         field.allowsUndo = true
+        field.minSize = .zero
+        field.maxSize = NSSize(width: size.width - 20, height: .greatestFiniteMagnitude)
         field.isVerticallyResizable = true
         field.isHorizontallyResizable = false
         field.autoresizingMask = [.width]
         field.textContainerInset = NSSize(width: 6, height: 6)
         field.textContainer?.widthTracksTextView = true
-        field.textContainer?.containerSize = NSSize(width: size.width - 20, height: .greatestFiniteMagnitude)
+        field.textContainer?.heightTracksTextView = false
+        field.textContainer?.lineBreakMode = .byWordWrapping
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byWordWrapping
+        field.defaultParagraphStyle = paragraph
+        field.typingAttributes = [.font: Theme.bodyFont, .paragraphStyle: paragraph]
         field.frame = NSRect(x: 0, y: 0, width: size.width - 20, height: 0)
-        field.minSize = .zero
-        field.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         inputScroll.documentView = field
         inputScroll.hasVerticalScroller = true
+        inputScroll.hasHorizontalScroller = false
         inputScroll.autohidesScrollers = true
         inputScroll.borderType = .bezelBorder
         inputScroll.translatesAutoresizingMaskIntoConstraints = false
@@ -130,6 +136,11 @@ final class AgentRequestPopover: NSObject, NSPopoverDelegate, NSTextViewDelegate
         returnFocus = view.window?.firstResponder
         p.show(relativeTo: anchor, of: view, preferredEdge: view.isFlipped ? .minY : .maxY)
         popover = p
+        // Auto Layout determines the clip width only once the popover is shown.
+        // Match it before typing so TextKit wraps within the visible input.
+        card.layoutSubtreeIfNeeded()
+        field.setFrameSize(NSSize(width: inputScroll.contentSize.width,
+                                  height: max(field.frame.height, inputScroll.contentSize.height)))
         if agent != nil { p.contentViewController?.view.window?.makeFirstResponder(field) }
     }
 
