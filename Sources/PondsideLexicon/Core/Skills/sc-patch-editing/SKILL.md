@@ -37,8 +37,9 @@ and repeat checks only to resolve a failure or an audible problem.
    call it in the handler. The first `sc_lexicon_add` adds a load line near the
    top, so the handler is then one line further down: edit by `old` text, or
    give `old` with `from_line` so the edit checks the lines first.
-2. `patch_check` with the cue: renders the mix, reports errors, and the cue
-   window's levels (mix, and electronics alone) before and after. Fix and
+2. `patch_check` with the cue: renders the mix up to the end of the cue's
+   window, reports errors, and the window's levels (mix, and electronics
+   alone) against the last full mix. Fix and
    re-check only on errors, or if the electronics are silent where they shouldn't be.
 3. `patch_note` on each item you changed: what it is for and why, in a line or
    three. Not the code: the doc's outline already has where it is.
@@ -123,3 +124,22 @@ for, which cues use it, and what the composer asked for ("the flute's halo:
 grows from cue 3, gone by 9"). The `overview` note holds the patch's plan:
 the layers, which buses they share, and what each section of the piece does.
 Write it on your first request if it is empty.
+
+## Discoveries
+
+What you work out stays found. `discoveries` in the context carries this
+score's file (`pondside-discoveries.md` beside the score) in full: read its
+entries before you start. The global file
+(`~/Library/Application Support/Pondside/Discoveries.md`) only gets a
+pointer and its tags; `discovery_search` it before debugging an error or
+trying syntax you aren't sure of. The request's prompt also brings the few
+global entries its words match.
+
+When something non-obvious cost you a retry and you have verified the fix
+(a gotcha, syntax that works, how a tool really behaves), `discovery_note`
+it: a one-line title naming the gotcha, then symptom, cause and what works,
+with the exact syntax, in a few lines. `scope: project` for this score's
+quirks, `global` for what holds in any score. Search first: the same title
+replaces its entry, so update one rather than add a near-duplicate. Not
+for what the request changed (that is the patch doc's notes) or what
+a skill already says.

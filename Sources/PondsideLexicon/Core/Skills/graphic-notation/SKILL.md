@@ -406,6 +406,25 @@ Arrange Legend: leave them as they are.
 5. If the section spans systems, check the last part of the start system, all
    systems between, and the first part of the end system.
 
+## Discoveries
+
+What you work out stays found. `discoveries` in the context carries this
+score's file (`pondside-discoveries.md` beside the score) in full: read its
+entries before you start. The global file
+(`~/Library/Application Support/Pondside/Discoveries.md`) only gets a
+pointer and its tags; `discovery_search` it before debugging an error or
+trying syntax you aren't sure of. The request's prompt also brings the few
+global entries its words match.
+
+When something non-obvious cost you a retry and you have verified the fix
+(a gotcha, syntax that works, how a tool really behaves), `discovery_note`
+it: a one-line title naming the gotcha, then symptom, cause and what works,
+with the exact syntax, in a few lines. `scope: project` for this score's
+quirks, `global` for what holds in any score. Search first: the same title
+replaces its entry, so update one rather than add a near-duplicate. Not
+for what the request changed (that is the score, or the patch doc) or what
+a skill already says.
+
 ## Never
 
 - Change a shared constant or table (`grain-density`, `band-gathered`,

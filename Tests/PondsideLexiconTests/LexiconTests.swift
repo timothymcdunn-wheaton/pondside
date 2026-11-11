@@ -184,9 +184,9 @@ final class LibraryTests: XCTestCase {
     func testCoreEntriesAreValid() {
         let lex = Lexicon.load(Lexicon.standardScopes(project: nil).filter { $0.0 == .core })
         XCTAssertTrue(lex.problems.isEmpty, lex.problems.map(\.description).joined(separator: "\n"))
-        XCTAssertEqual(lex.ids, ["air-tone", "aleatoric-box", "arc", "feathered-beam", "grain-cloud", "niente-hairpin",
+        XCTAssertEqual(lex.ids, ["air-tone", "aleatoric-box", "arc", "arrow", "feathered-beam", "grain-cloud", "niente-hairpin",
                                  "pitch-band", "proportional", "scribble", "senza-misura", "squiggle", "staff-ripple",
-                                 "swell-shape", "timed-fermata", "wedge"])
+                                 "swell-shape", "time-field", "timed-fermata", "wedge"])
         let index = lex.indexJSON()
         XCTAssertEqual(index.split(separator: "\n").count, lex.ids.count + 2, "one line per entry between [ and ]")
         XCTAssertTrue(index.contains("{\"gloss\":\"Air sound"))
@@ -608,6 +608,17 @@ final class SkillConsistencyTests: XCTestCase {
                 let path = String(text[Range(m.range(at: 1), in: text)!])
                 XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent(path).path),
                               "\(folder)/SKILL.md names \(path), which isn't in the skill")
+            }
+        }
+    }
+
+    /// Both agents' skills describe the discoveries files and tools Pondside has.
+    func testTheAgentSkillsDescribeTheDiscoveries() throws {
+        for folder in ["graphic-notation", "sc-patch-editing"] {
+            let text = try String(contentsOf: skills.appendingPathComponent("\(folder)/SKILL.md"), encoding: .utf8)
+            for key in ["## Discoveries", "pondside-discoveries.md", "Application Support/Pondside/Discoveries.md",
+                        "discovery_search", "discovery_note", "scope: project"] {
+                XCTAssertTrue(text.contains(key), "\(folder): \(key)")
             }
         }
     }

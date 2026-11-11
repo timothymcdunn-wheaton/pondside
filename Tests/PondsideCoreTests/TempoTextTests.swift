@@ -64,9 +64,16 @@ final class TempoTextTests: XCTestCase {
         let text = "{ c'4-. d'4 }"
         let tree = SyntaxTree(text)
         let added = try XCTUnwrap(ScoreEditor(tree).toggleBreath(after: 0)).edits.apply(to: text)
-        XCTAssertEqual(added, "{ c'4-. \\breathe d'4 }")
+        XCTAssertEqual(added, "{ c'4-. \\tweak Y-offset 3 \\breathe d'4 }")
         let again = SyntaxTree(added)
         let removed = try XCTUnwrap(ScoreEditor(again).toggleBreath(after: 0))
         XCTAssertEqual(removed.edits.apply(to: added), text)
+        // A plain mark, or one tweaked by hand, toggles off too.
+        for mark in ["\\breathe", "\\tweak Y-offset #4.5 \\breathe"] {
+            let marked = "{ c'4-. \(mark) d'4 }"
+            let edit = try XCTUnwrap(ScoreEditor(SyntaxTree(marked)).toggleBreath(after: 0))
+            XCTAssertEqual(edit.name, "Remove Breath Mark")
+            XCTAssertEqual(edit.edits.apply(to: marked), text)
+        }
     }
 }

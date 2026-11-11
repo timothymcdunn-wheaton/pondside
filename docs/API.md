@@ -17,7 +17,7 @@ pondside render  score.ly [--format pdf|svg|png] [--out dir] [--json]
 pondside cues    score.ly [--format json|cues|marks|ec] [--rate 48000] [--out file]
 pondside timeline score.ly [--json]                tempo steps: moment, seconds, quarters/min
 pondside handlers score.ly [--scd f]               the patch (patch/score.scd) and its engine, with a stub per cue
-pondside mix     score.ly [--scd patch.scd] [--out f]   the patch rendered offline in mockup mode (renders/score.mix.wav)
+pondside mix     score.ly [--scd patch.scd] [--out f] [--until s]   the patch rendered offline in mockup mode (renders/score.mix.wav); --until stops s score seconds in
 pondside patch   score.ly [--scd f] [--from f] [--fix [--agent auto|claude|opencode|codex]]   audit a patch; --fix migrates it;
                                                       --agent then has claude -p / opencode run / codex exec finish it
 pondside lexicon list | search <words> | show <id> | impl <id>
@@ -389,7 +389,9 @@ offered.
 | `patch_context` | `file?` (the score), `line?`, `character?`, `cue?` | the patch agent's context at a point: the cue at or before it (`name`, `bar`, `beat`, `seconds`, `handler`, `window` until the next cue, `code`: the handler numbered, `touches`: the items it uses with their code when short), `next_cue`, the pitch `collections` around it (`pitch_classes`, `midi`), the patch `doc`, `stale_notes`, every cue, and `sc_lexicon` (one line per entry). No arguments: the app's selection |
 | `patch_doc` | `file` | the patch doc (below), rebuilt from the code; stale notes listed |
 | `patch_note` | `file`, `item`, `note` | writes the note on one item (`cue cue-12`, `synthdef \grain`, `pattern ~cloud`, `overview`), stamped with its code's hash; an empty note removes it |
-| `patch_check` | `file`, `cue?` | renders the mix (as `mix`); errors; for the cue, RMS and peak in its window of the mix and of the electronics alone (mix − mockup), before and after; notes the change made stale |
+| `patch_check` | `file`, `cue?` | renders the mix (as `mix`); with `cue`, only to the end of its window, into a file of its own (the app renders the whole `score.mix.wav` when the request ends); errors; for the cue, RMS and peak in its window of the mix and of the electronics alone (mix − mockup), now and in the last full mix; notes the change made stale |
+| `discovery_search` | `query`, `scope?` (`all`·`project`·`global`), `file?`, `limit?` | the matching discoveries in full, best first, each marked `[project]` or `[global]` (a word in the title counts 3, in the tags 2, in the text 1) |
+| `discovery_note` | `title`, `text`, `scope` (`project`·`global`), `tags?`, `role?` (`graphics`·`patch`·`any`; default the server's), `file?` | adds the entry, or replaces the one with the same title; empty `text` removes it. Says which existing entries are close, to merge rather than duplicate |
 | `sc_lexicon_search` | `query`, `limit?` | SuperCollider Lexicon lines, best first |
 | `sc_lexicon_entry` | `id` | an entry in full: how to call it, params, usage, README, code |
 | `sc_lexicon_add` | `file`, `ids` | writes `patch/dependencies/sc-lexicon.scd` with the entries and what they require; the first time, adds its load line after the engine's and says which line moved |
@@ -453,6 +455,35 @@ The flute's halo: starts at cue 12.
 whitespace ignored); the stale line is shown while it differs. A note
 whose item has gone stays at the end, marked *No longer in the patch.*
 Notes written by hand without a hash never go stale.
+
+### Discoveries
+
+What the agents work out (gotchas, syntax that works, how LilyPond,
+SuperCollider or Pondside really behave) is kept in two Markdown files of
+one format, both free to edit by hand:
+
+- **The project's**, `pondside-discoveries.md` beside the score: this
+  piece's quirks. Small, so `score_context` and `patch_context` carry its
+  entries for the agent's role (and for `any`) in full under
+  `discoveries.project` (about 6000 characters; past that the newest in
+  full and the rest by title in `more`).
+- **The global one**, `~/Library/Application Support/Pondside/Discoveries.md`:
+  true in any score. It grows, so the contexts give only
+  `discoveries.global: { file, entries, tags }`; agents read it with
+  `discovery_search`, and a lens request's prompt brings the (up to three)
+  global entries its own words match best.
+
+```markdown
+## A cue's carrier skip takes no time
+role: any · tags: lilypond, cue, skip · 2026-11-11
+
+`s4*0\ecue "5"` is zero-length: the `*0` makes it so. Put the cue's skip
+between the events around it; don't shorten a neighbour to make room.
+```
+
+The `## ` heading is the title (one per discovery; `discovery_note` with
+the same title replaces it), the next line its role (`graphics`, `patch`
+or `any`), tags and date. Text before the first entry is kept as written.
 
 `query` pitches are absolute Dutch names (`c'` is middle C) in any input
 language, with `\relative` and chord-repeat (`q`) resolved. `character` is
@@ -702,6 +733,7 @@ Names follow the root file: `quartet.ly` gives `quartet.cues`,
 | `lexicon.ily` (self-contained: the collections kit, the graphics kit when a graphic is used, and each entry's impl, written in; never `\include`s outside the project) | `graphic_insert`, `pondside lexicon include`, the app when a collection is inserted or pasted | graphic-notation, lexicon-entries, lilypond-electronics-staff |
 | `patch/dependencies/sc-lexicon.scd` (`// @pondside sc-lexicon <ids>`) and its load line after the engine's | `sc_lexicon_add` | sc-patch-editing |
 | The patch doc `patch/score.patch.md` | `patch_doc`, `patch_note`, `patch_context`, `patch_check` | sc-patch-editing |
+| Discoveries: `pondside-discoveries.md` beside the score, and the global `~/Library/Application Support/Pondside/Discoveries.md` (`PONDSIDE_DISCOVERIES` moves it) | `discovery_note` (agents), the composer by hand | graphic-notation, sc-patch-editing |
 | `front-matter.ily`: cover, notes, legend (`%% ---- cover` …, `%% legend: <id>` rows) and its `\include` before the root's first `\score` | the app's Score Setup (`⌘⇧U`) | lilypond, graphic-notation (the legend) |
 | Staff names, `midiInstrument`, `\clef` in a staff's `\with` | Score Setup › Staves | lilypond |
 | `.mcp.json`, `opencode.json`, `.codex/config.toml` | the app, `pondside agents` | — |

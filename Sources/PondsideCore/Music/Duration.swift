@@ -11,8 +11,9 @@ public struct DurationValue: Hashable, Sendable, CustomStringConvertible {
     public init(log: Int, dots: Int = 0, factorNumerator: Int = 1, factorDenominator: Int = 1) {
         self.log = log
         self.dots = dots
-        let g = Self.gcd(max(1, factorNumerator), max(1, factorDenominator))
-        self.factorNumerator = max(1, factorNumerator) / g
+        // A zero factor is real LilyPond (`s4*0`, a cue's carrier): it takes no time.
+        let g = Self.gcd(max(0, factorNumerator), max(1, factorDenominator))
+        self.factorNumerator = max(0, factorNumerator) / g
         self.factorDenominator = max(1, factorDenominator) / g
     }
 

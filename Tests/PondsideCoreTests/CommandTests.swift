@@ -18,6 +18,14 @@ final class KeyboardAuditTests: XCTestCase {
         }
     }
 
+    /// The leader is for what has no quicker key: a command with a shortcut
+    /// or a score key needs no chord as well.
+    func testChordsOnlyWhereNothingQuickerExists() {
+        let doubled = CommandCatalog.standard.filter { !$0.chords.isEmpty && ($0.shortcut != nil || !$0.keys.isEmpty) }
+            .map(\.id).filter { $0 != "help.palette" && $0 != "help.context" }
+        XCTAssertEqual(doubled, [])
+    }
+
     func testMostCommandsTakeTwoKeysAfterTheLeader() {
         let chords = CommandCatalog.standard.flatMap(\.chords)
         XCTAssertGreaterThan(chords.filter { $0.keys.count <= 2 }.count, chords.count * 9 / 10)
@@ -47,8 +55,8 @@ final class ChordTests: XCTestCase {
         XCTAssertTrue(top.contains { $0.key == "g" && $0.label == "go" && $0.command == nil })
         XCTAssertTrue(top.contains { $0.key == "?" && $0.command == "help.context" })
         guard case .pending(let go) = r.feed("g", keymap) else { return XCTFail() }
-        XCTAssertTrue(go.contains { $0.key == "e" && $0.label == "Go to Error" })
-        XCTAssertEqual(r.feed("e", keymap), .command("go.error"))
+        XCTAssertTrue(go.contains { $0.key == "c" && $0.label == "Go to Cue…" })
+        XCTAssertEqual(r.feed("c", keymap), .command("go.cue"))
         XCTAssertFalse(r.isActive)
     }
 

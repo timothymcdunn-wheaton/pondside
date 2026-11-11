@@ -58,16 +58,29 @@ public enum NotationClipboard {
             default: return nil
             }
             result += event.effectiveDuration.text
+            var previous = ""
             for post in event.postEvents {
                 let text = tree.string(post)
                 if ["(", ")", "\\(", "\\)", "[", "]"].contains(text), !paired.contains(post.lowerBound) { continue }
                 if text == "~", index == selected.last { continue }
+                if needsSeparator(after: previous) { result += " " }
                 result += text
+                previous = text
             }
             result += " "
         }
         for _ in open { result += "} " }
         return result + "}"
+    }
+
+    /// Whether the post-event after `text` must be written apart from it.
+    /// A post-event with an argument (`-\tweak height #1.4`, `^"dolce"`,
+    /// `-\markup …`) would swallow a mark written straight after it: Scheme
+    /// reads `#1.4-\tweak` as one symbol. Single marks (`(`, `\p`, `-.`)
+    /// join as typed.
+    static func needsSeparator(after text: String) -> Bool {
+        text.utf8.contains { $0 == UInt8(ascii: " ") || $0 == UInt8(ascii: "\t") || $0 == UInt8(ascii: "\n")
+            || $0 == UInt8(ascii: "#") || $0 == UInt8(ascii: "$") || $0 == UInt8(ascii: "\"") }
     }
 }
 

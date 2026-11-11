@@ -1,11 +1,23 @@
 import AppKit
+import PondsideEngrave
 @preconcurrency import SwiftTerm
+
+/// The shell's output without OSC 8 hyperlinks, which SwiftTerm 1.5
+/// underlines far past the link (`HyperlinkStripper`). Links read as
+/// plain text; ⌘-click on a path no longer opens it.
+final class LinkStrippingTerminalView: LocalProcessTerminalView {
+    private var stripper = HyperlinkStripper()
+
+    override func dataReceived(slice: ArraySlice<UInt8>) {
+        super.dataReceived(slice: ArraySlice(stripper.filter(slice)))
+    }
+}
 
 /// A login shell in the score's folder, so `git`, agents and `pondside`
 /// run next to the music. The shell restarts if it exits.
 @MainActor
 final class TerminalPane: NSView, LocalProcessTerminalViewDelegate {
-    private let terminal = LocalProcessTerminalView(frame: .zero)
+    private let terminal = LinkStrippingTerminalView(frame: .zero)
     private let directory: URL
     private var startedAt = Date()
 

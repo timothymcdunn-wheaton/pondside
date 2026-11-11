@@ -67,6 +67,8 @@ struct CollectionTimeline {
 
     let tree: SyntaxTree
     var segments: [Segment] = []
+    /// Skips of a layout voice, timed by its anchors rather than as written.
+    var anchored: Set<Int> = []
 
     /// The timeline of the voice around `offset`. `root` is the score's root
     /// tree: its shared bars give the managed bars' starts and lengths.
@@ -120,7 +122,27 @@ struct CollectionTimeline {
             }
             segments.sort { $0.start < $1.start }
         } else if let block = LensBlockFinder.block(in: tree, at: offset) {
-            segments = [segment(body: block.range, start: .zero, length: nil)]
+            var whole = segment(body: block.range, start: .zero, length: nil)
+            // An evaluated layout voice (`\pondsideLayout`): its skips fall
+            // where their anchors say, which their written lengths need not.
+            if let root {
+                let spans = StructuralEditing.layoutSpans(in: tree, within: block.range, root: root)
+                if !spans.isEmpty {
+                    anchored = Set(spans.keys)
+                    var cursor = LensFraction.zero
+                    for i in whole.events.indices {
+                        if let span = spans[whole.events[i].index] {
+                            whole.events[i].onset = span.start
+                            whole.events[i].duration = span.end - span.start
+                        } else {
+                            whole.events[i].onset = cursor
+                        }
+                        cursor = whole.events[i].onset + whole.events[i].duration
+                    }
+                    whole.contentEnd = cursor
+                }
+            }
+            segments = [whole]
         } else {
             return nil
         }
@@ -207,7 +229,10 @@ struct CollectionTimeline {
             return ([carrier] + (timed ? keepDuration(after: at) : []), carrier, 0)
         case .split(let e, let into):
             let event = tree.events[e]
-            let total = LensFraction(event.effectiveDuration.wholeNotes.0, event.effectiveDuration.wholeNotes.1)
+            // `into` is in the time the skip stands for; a layout skip written
+            // at another length is rewritten in that time (its anchors follow).
+            let anchoredSpan = anchored.contains(e) ? segments.lazy.flatMap(\.events).first { $0.index == e }?.duration : nil
+            let total = anchoredSpan ?? LensFraction(event.effectiveDuration.wholeNotes.0, event.effectiveDuration.wholeNotes.1)
             let rest = total - into
             let first = TextEdit(event.duration ?? event.durationInsertion..<event.durationInsertion, Self.durationText(into))
             let prefix = " "

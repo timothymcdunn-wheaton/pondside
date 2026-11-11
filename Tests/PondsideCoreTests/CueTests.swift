@@ -50,6 +50,49 @@ final class CueTests: XCTestCase {
         XCTAssertEqual(result.split(separator: "\n")[1], "el = { s4*3 s4*0\\ecue \"1\" s4 }")
     }
 
+    /// A layout cue voice whose skip is still written at a bar's old meter
+    /// (unmetered entry made bar B 3/4; its skip says `s4*7`): the cue
+    /// lands at the music's real moment, from the anchors, not the written lengths.
+    func testACueInAnEvaluatedLayoutFollowsItsAnchors() throws {
+        let text = """
+        % pondside-structure v1
+        pondsideBarA = { \\time 4/4 s1*4/4 }
+        pondsideBarB = { \\time 3/4 s1*3/4 }
+        pondsideBarC = { \\time 3/4 s1*3/4 }
+        pondsideTimeline = #(make-sequential-music (map (lambda (name) name) '(pondsideBarA pondsideBarB pondsideBarC)))
+        fl = { \\pondsideMeasure \\pondsideBarA { c'1 } | \\pondsideMeasure \\pondsideBarB { d'2 e'4 } | \\pondsideMeasure \\pondsideBarC { f'2. } | }
+        cues = {
+          \\pondsideLayout #'(
+            (SkipEvent 0/1 0/1 (pondsideBarA . 0) (pondsideBarA . 0))
+            (SkipEvent 1/1 1/1 (pondsideBarA . 0) (pondsideBarA . 1))
+            (SkipEvent 7/4 7/4 (pondsideBarB . 0/1) (pondsideBarB . 1))
+            (SkipEvent 3/4 3/4 (pondsideBarC . 0/1) (pondsideBarC . 1))
+          ) \\pondsideTimeline {
+          s4*0\\ecue "1" s1 |
+          s4*7 |
+          s4*3 |
+          }
+        }
+        \\score { << \\new Staff \\fl \\new Staff \\cues >> }
+        """
+        func placed(atNote n: Int) throws -> String {
+            let tree = SyntaxTree(text)
+            let note = tree.events.indices.filter { tree.events[$0].kind == .note }[n]
+            let (result, _) = try place(text, event: note)
+            let anchors = StructuralEditing.layoutAnchorEditsInAfter(before: tree, after: SyntaxTree(result), root: tree)
+            return anchors.apply(to: result)
+        }
+        // Bar C's first note: before bar C's skip, not 3/4 into bar B's.
+        let atC = try placed(atNote: 3)
+        XCTAssertTrue(atC.contains("s4*7 |\n  s4*0\\ecue \"2\" s4*3 |"), atC)
+        XCTAssertTrue(atC.contains("(SkipEvent 0/1 0/1 (pondsideBarC . 0/1) (pondsideBarB . 1))"), atC)
+        // Bar B's third beat: the skip split in the time it stands for, at 2/3 of the bar.
+        let inB = try placed(atNote: 2)
+        XCTAssertTrue(inB.contains("s2 s4*0\\ecue \"2\" s4 |"), inB)
+        XCTAssertTrue(inB.contains("(SkipEvent 1/2 1/2 (pondsideBarB . 0/1) (pondsideBarB . 2/3))"), inB)
+        XCTAssertTrue(inB.contains("(SkipEvent 1/4 1/4 (pondsideBarB . 2/3) (pondsideBarB . 1))"), inB)
+    }
+
     func testACueAlreadyAtTheMomentIsReturned() throws {
         let text = "fl = { c'4 d' }\ncues = { s4*0\\ecue \"1\" s2 }\n\\score { << \\new Staff \\fl \\new Staff \\cues >> }"
         let (result, placed) = try place(text, event: 0)

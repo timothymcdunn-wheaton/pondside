@@ -1,6 +1,7 @@
 import AppKit
 import PondsideCore
 import PondsideEngrave
+import SheetMusicLayoutApple
 
 @MainActor
 protocol ScoreCanvasDelegate: AnyObject {
@@ -753,6 +754,76 @@ final class ScoreCanvasView: NSView {
         }
     }
 
+    /// Provisional rendering of a mark: its glyph (Bravura, as the lens
+    /// draws it) on each note, in ghost ink, until the engraving lands. A
+    /// second press replaces the ghost on that note; nil only clears it.
+    func provisionalMark(_ positions: Set<SourcePosition>, path: String, ghost: MarkGhost?) {
+        for (v, byPosition) in linked(positions, path: path) {
+            guard let page = v.rendered?.page else { continue }
+            var ghosts = v.ghosts
+            for graphics in byPosition.values {
+                guard let first = graphics.first,
+                      let staff = page.staff(at: Point(first.bounds.midX, first.bounds.midY), among: v.staves) else { continue }
+                let space = staff.space
+                let head = EngravedPage.noteGlyph(among: graphics, space: space)?.head ?? EngravedPage.bounds(of: graphics)!
+                let placement = ghost?.placement ?? .above
+                let at: Point
+                switch placement {
+                case .above: at = Point(head.midX, min(staff.top, head.minY) - 1.4 * space)
+                case .stem: at = Point(head.midX + (head.midY > (staff.top + staff.bottom) / 2 ? 0.55 : -0.55) * space,
+                                       head.midY + (head.midY > (staff.top + staff.bottom) / 2 ? -2.2 : 2.2) * space)
+                case .after: at = Point(head.maxX + 1.3 * space, staff.top - 0.2 * space)
+                }
+                ghosts.removeAll { $0.slot(near: at, space: space, placement: placement) }
+                if let ghost { ghosts.append(.mark(ghost, at: at, space: space)) }
+            }
+            v.ghosts = ghosts
+        }
+    }
+
+    /// What the graphics keys (⇧B ⇧A ⇧F ⇧S) put over the selection, drawn
+    /// at once from the first and last notes' glyphs.
+    enum SpanGhost { case box, arrow, timeField(String), syncLine }
+
+    func provisionalSpan(from first: Set<SourcePosition>, to last: Set<SourcePosition>, path: String, kind: SpanGhost) {
+        guard let (v, firstGraphics) = linked(first, path: path).first,
+              let page = v.rendered?.page,
+              let a = EngravedPage.bounds(of: firstGraphics.values.flatMap { $0 }),
+              let staff = page.staff(at: Point(a.midX, a.midY), among: v.staves) else { return }
+        let space = staff.space, middle = (staff.top + staff.bottom) / 2
+        // The last note, if it is on the same line; else the line's end.
+        let lastBounds = linked(last, path: path).first { $0.0 === v }.flatMap { EngravedPage.bounds(of: $0.1.values.flatMap { $0 }) }
+        let b = lastBounds.flatMap { abs($0.midY - a.midY) < 8 * space && $0.minX >= a.minX ? $0 : nil }
+        let x1 = b?.maxX ?? staff.maxX
+        switch kind {
+        case .box:
+            v.ghosts.append(.box(Rect(x: a.minX - 0.6 * space, y: middle - 3.5 * space,
+                                      width: x1 - a.minX + 1.2 * space, height: 7 * space), space: space))
+        case .arrow:
+            let y = middle - 3.5 * space
+            v.ghosts.append(.arrow(from: Point(a.maxX + 0.5 * space, y), to: Point(max(a.maxX + 2.5 * space, (b?.minX ?? x1) - 0.5 * space), y), space: space))
+        case .timeField(let text):
+            v.ghosts.append(.bracket(x0: a.minX - 0.4 * space, x1: x1 + 0.6 * space, y: middle - 5 * space, text: text, space: space))
+        case .syncLine:
+            // Through every staff of this system: staves stacked without a
+            // system's gap between them.
+            let column = v.staves.filter { $0.minX <= a.minX && a.minX <= $0.maxX }.sorted { $0.top < $1.top }
+            guard var i = column.firstIndex(where: { $0.top == staff.top }) else { return }
+            var j = i
+            while i > 0, column[i].top - column[i - 1].bottom < 12 * space { i -= 1 }
+            while j + 1 < column.count, column[j + 1].top - column[j].bottom < 12 * space { j += 1 }
+            v.ghosts.append(.vline(x: a.minX - 0.8 * space, y0: column[i].top, y1: column[j].bottom, space: space))
+        }
+    }
+
+    /// Provisional removal of whatever is linked to `positions` (a mark
+    /// the edit takes out): gone from the page at once.
+    func provisionalHide(_ positions: Set<SourcePosition>, path: String) {
+        for (v, byPosition) in linked(positions, path: path) {
+            v.removed.formUnion(byPosition.values.flatMap { $0 })
+        }
+    }
+
     fileprivate func pageView(_ v: PageView, selected rect: Rect) {
         let links = v.rendered?.page.linkedGraphics(in: rect, excluding: v.removed).compactMap(\.link) ?? []
         delegate?.canvas(self, didSelect: links)
@@ -799,6 +870,7 @@ private final class PageView: NSView {
             removed = []
             highlights = []
             badges = []
+            ghosts = []
             legendDrag = nil
             playhead = nil
             sectionBoxes = []
@@ -847,6 +919,8 @@ private final class PageView: NSView {
     /// Glyphs the provisional deletion has taken out of the page.
     var removed: Set<Graphic> = [] { didSet { if removed != oldValue { needsDisplay = true } } }
     var badges: [(Rect, String)] = [] { didSet { needsDisplay = true } }
+    /// Marks and graphics not yet engraved, in page coordinates.
+    var ghosts: [PageGhost] = [] { didSet { needsDisplay = true } }
     /// The selection's outline, on its own layer: selecting never redraws the music.
     var highlights: [Rect] = [] { didSet { if highlights != oldValue { updateHighlights() } } }
     private let highlightLayer = CAShapeLayer()
@@ -1184,6 +1258,13 @@ private final class PageView: NSView {
                 }
                 drawLedgers(for: glyph, in: ctx, color: ink)
             }
+            ctx.restoreGState()
+        }
+        if !ghosts.isEmpty {
+            ctx.saveGState()
+            ctx.scaleBy(x: s, y: s)
+            ctx.translateBy(x: -vb.x, y: -vb.y)
+            for ghost in ghosts { ghost.draw(in: ctx, ink: ink.withAlphaComponent(0.55)) }
             ctx.restoreGState()
         }
         for (r, text) in badges {
@@ -1553,5 +1634,110 @@ private final class HiddenHoverView: NSView {
         ctx.translateBy(x: -origin.x, y: -origin.y)
         for g in graphics { RenderedPage.draw(g, in: ctx, tint: .secondaryLabelColor, alpha: contrast ? 0.85 : 0.55) }
         ctx.restoreGState()
+    }
+}
+
+
+/// A mark or graphic drawn before LilyPond engraves it, in page
+/// coordinates (y down), in ghost ink.
+enum PageGhost {
+    case mark(MarkGhost, at: Point, space: Double)
+    case box(Rect, space: Double)
+    case arrow(from: Point, to: Point, space: Double)
+    case bracket(x0: Double, x1: Double, y: Double, text: String, space: Double)
+    case vline(x: Double, y0: Double, y1: Double, space: Double)
+
+    /// Whether this is the mark that a new one at `p` replaces.
+    func slot(near p: Point, space: Double, placement: MarkGhost.Placement) -> Bool {
+        guard case .mark(let g, let at, _) = self, g.placement == placement else { return false }
+        return abs(at.x - p.x) < space * 0.4 && abs(at.y - p.y) < space * 0.4
+    }
+
+    /// Bravura, registered by the lens's renderer; the system serif stands in.
+    @MainActor static func musicFont(size: Double) -> CTFont {
+        if #available(macOS 15, *) { _ = BravuraFont.register }
+        let font = CTFontCreateWithName("Bravura" as CFString, size, nil)
+        return font
+    }
+
+    @MainActor func draw(in ctx: CGContext, ink: NSColor) {
+        ctx.setStrokeColor(ink.cgColor)
+        ctx.setFillColor(ink.cgColor)
+        switch self {
+        case .mark(let g, let at, let space):
+            if let c = g.glyph {
+                // SMuFL: an em is four staff spaces.
+                let font = Self.musicFont(size: 4 * space)
+                var chars = Array(String(c).utf16)
+                var glyphs = [CGGlyph](repeating: 0, count: chars.count)
+                if CTFontGetGlyphsForCharacters(font, &chars, &glyphs, chars.count), glyphs[0] != 0 {
+                    var box = CGRect.zero
+                    CTFontGetBoundingRectsForGlyphs(font, .default, glyphs, &box, 1)
+                    ctx.saveGState()
+                    ctx.translateBy(x: at.x, y: at.y)
+                    ctx.scaleBy(x: 1, y: -1)
+                    var position = CGPoint(x: -box.midX, y: -box.midY)
+                    CTFontDrawGlyphs(font, glyphs, &position, 1, ctx)
+                    ctx.restoreGState()
+                    return
+                }
+            }
+            Self.drawText(g.text, centeredAt: at, size: 1.6 * space, italic: true, in: ctx, ink: ink)
+        case .box(let r, let space):
+            ctx.setLineWidth(0.16 * space)
+            ctx.stroke(CGRect(x: r.x, y: r.y, width: r.width, height: r.height))
+        case .arrow(let from, let to, let space):
+            let head = 1.4 * space
+            ctx.setLineWidth(0.25 * space)
+            ctx.move(to: CGPoint(x: from.x, y: from.y))
+            ctx.addLine(to: CGPoint(x: to.x - head, y: to.y))
+            ctx.strokePath()
+            ctx.move(to: CGPoint(x: to.x - head, y: to.y - head / 2))
+            ctx.addLine(to: CGPoint(x: to.x, y: to.y))
+            ctx.addLine(to: CGPoint(x: to.x - head, y: to.y + head / 2))
+            ctx.closePath()
+            ctx.fillPath()
+        case .bracket(let x0, let x1, let y, let text, let space):
+            // The duration sits in a gap in the line, as engraved.
+            let width = Self.drawText(text, centeredAt: Point((x0 + x1) / 2, y), size: 1.7 * space, italic: true, in: ctx, ink: ink, measureOnly: true)
+            let gap0 = (x0 + x1) / 2 - width / 2 - 0.5 * space, gap1 = (x0 + x1) / 2 + width / 2 + 0.5 * space
+            ctx.setLineWidth(0.12 * space)
+            ctx.move(to: CGPoint(x: x0, y: y + space))
+            ctx.addLine(to: CGPoint(x: x0, y: y))
+            ctx.addLine(to: CGPoint(x: max(x0, gap0), y: y))
+            ctx.move(to: CGPoint(x: min(x1, gap1), y: y))
+            ctx.addLine(to: CGPoint(x: x1, y: y))
+            ctx.addLine(to: CGPoint(x: x1, y: y + space))
+            ctx.strokePath()
+            Self.drawText(text, centeredAt: Point((x0 + x1) / 2, y), size: 1.7 * space, italic: true, in: ctx, ink: ink)
+        case .vline(let x, let y0, let y1, let space):
+            ctx.setLineWidth(0.3 * space)
+            ctx.setLineCap(.round)
+            ctx.setLineDash(phase: 0, lengths: [0.01, 0.75 * space])
+            ctx.move(to: CGPoint(x: x, y: y0))
+            ctx.addLine(to: CGPoint(x: x, y: y1))
+            ctx.strokePath()
+            ctx.setLineDash(phase: 0, lengths: [])
+        }
+    }
+
+    /// Draws `text` centred on `p` (upright in the flipped page); returns its width.
+    @discardableResult
+    @MainActor static func drawText(_ text: String, centeredAt p: Point, size: Double, italic: Bool, in ctx: CGContext,
+                                    ink: NSColor, measureOnly: Bool = false) -> Double {
+        var font = NSFont(name: "Times New Roman", size: size) ?? NSFont.systemFont(ofSize: size)
+        if italic { font = NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) }
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [
+            .font: font, .foregroundColor: ink,
+        ]))
+        let bounds = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+        guard !measureOnly else { return bounds.width }
+        ctx.saveGState()
+        ctx.translateBy(x: p.x, y: p.y)
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.textPosition = CGPoint(x: -bounds.midX, y: -bounds.midY)
+        CTLineDraw(line, ctx)
+        ctx.restoreGState()
+        return bounds.width
     }
 }

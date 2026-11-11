@@ -493,11 +493,18 @@ public struct AgentRun: Sendable {
     a title of a few words), then end with a one-line final reply. They can ask a follow-up from the dialog.
     """
 
+    /// The discoveries rule, and the global entries the request's words
+    /// match best (the project's are in the context already).
+    static func discoveryRule(request: String, role: MCPServer.Role) -> String {
+        let relevant = Discoveries.relevant(to: request, role: role.rawValue)
+        return "\n" + Discoveries.howTo + (relevant.isEmpty ? "" : "\n\n" + relevant)
+    }
+
     public static func graphicsPrompt(request: String, context: String, score: URL,
                                       followUp: Bool = false,
                                       target: RequestTarget = .existingGraphic) -> String {
         graphicsPromptBody(request: request, context: context, score: score, followUp: followUp, target: target)
-            + "\n\n" + questionRule
+            + "\n\n" + questionRule + discoveryRule(request: request, role: .graphics)
     }
 
     static func graphicsPromptBody(request: String, context: String, score: URL, followUp: Bool,
@@ -622,7 +629,7 @@ public struct AgentRun: Sendable {
     /// whose memory is the patch doc (in the context), not the chat.
     public static func patchPrompt(request: String, context: String, score: URL, patch: URL, followUp: Bool = false, general: Bool = false) -> String {
         patchPromptBody(request: request, context: context, score: score, patch: patch, followUp: followUp, general: general)
-            + "\n\n" + questionRule
+            + "\n\n" + questionRule + discoveryRule(request: request, role: .patch)
     }
 
     static func patchPromptBody(request: String, context: String, score: URL, patch: URL, followUp: Bool, general: Bool) -> String {

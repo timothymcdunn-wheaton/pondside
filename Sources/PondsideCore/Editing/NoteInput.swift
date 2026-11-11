@@ -55,8 +55,32 @@ public enum InputAction: Hashable, Sendable {
     case editSource
     case toggleSystemBreak
     case togglePageBreak
+    /// A one-key mark (`'` staccato, `u` fermata…): the next variant of its family.
+    case mark(CommandID)
+    /// A catalog command on a score key (`t` tuplet, `⇧C` clef, `⌘←` first note).
+    case run(CommandID)
     /// The pending input buffer changed (shown in the status line).
     case buffer(String)
+}
+
+/// Score keys that run a catalog command: `t`, and the ⇧ layer, where a
+/// capital letter opens what it names (⇧C clef, ⇧M meter, ⇧B box). Marks
+/// are in `NotationMarks`.
+public enum ScoreKeys {
+    public static let commands: [Character: CommandID] = [
+        "t": "add.tuplet",
+        "C": "add.clef", "M": "add.time", "K": "add.key", "T": "add.tempo", "X": "add.text", "D": "add.dynamic",
+        "B": "add.box", "A": "add.arrow", "F": "add.timeField", "S": "add.syncLine",
+        "N": "add.bar", "E": "edit.source", "H": "edit.hide",
+    ]
+
+    /// How a key is written in hints and menus: capitals as ⇧ and the letter.
+    public static func label(_ c: Character) -> String {
+        c.isUppercase && c.isLetter ? "⇧" + String(c) : String(c)
+    }
+
+    /// The ⇧ layer, in the order the hint bar shows it.
+    public static let shiftLayer: [Character] = ["C", "M", "K", "T", "X", "D", "B", "A", "F", "S", "G", "W", "N", "E", "H"]
 }
 
 /// The score view's keyboard grammar. Keys are LilyPond wherever LilyPond
@@ -66,7 +90,7 @@ public enum InputAction: Hashable, Sendable {
 /// |---|---|
 /// | `a`–`g` (`h`) | insert that note after the selection, nearest octave, current measure's accidental |
 /// | `r` | insert a rest · with several events selected, repeat the selection after itself |
-/// | `1 2 4 8 16 32 64 128` | duration, as in LilyPond; applies to the selection and arms the next note |
+/// | `1 2 4 8 16 32 64 128` | duration, as in LilyPond; applies to the selection and arms the next note · `11` breve |
 /// | `.` | toggle dot |
 /// | `↑` `↓` | diatonic step · `⇧` octave · `⌥` chromatic |
 /// | `←` `→` | previous / next object · `⇧` extends |
@@ -82,11 +106,15 @@ public enum InputAction: Hashable, Sendable {
 /// | `<` `>` | crescendo / decrescendo hairpin over the selection |
 /// | `\mf dolce⏎` | expression: dynamics (any p's or f's, mp, mf, sfz…) and words, space separated; ⇥ completes a phrase |
 /// | `\trill⏎` | any post-event command, typed as in LilyPond |
-/// | `⌫` | delete · `⎋` cancel / deselect / disarm · `⏎` edit in source |
+/// | `' " v u / o + n w z l ⇧G ⇧W` | marks; again cycles the family's variants, then removes it (`NotationMarks`) |
+/// | `t` `⇧C` `⇧M` `⇧K` `⇧T` `⇧X` `⇧D` `⇧B` `⇧A` `⇧F` `⇧S` `⇧N` `⇧E` `⇧H` | catalog commands (`ScoreKeys`) |
+/// | `⌘←` `⌘→` | first / last note |
+/// | `⌫` | delete · `⎋` cancel / deselect / disarm · `⏎` system break |
 ///
 /// Duration entry works both ways: with a note selected it changes that note
 /// (pitch-before-duration); with nothing selected it arms the next insertion
-/// (duration-before-pitch). Multi-digit durations ("16") resolve as typed.
+/// (duration-before-pitch). Multi-digit durations ("16") resolve as typed;
+/// "11" (1 twice within the digit window) is a breve, twice a whole note.
 public struct NoteInput: Sendable {
     /// Quarter-tone units: sharp 2, flat -2, natural 0. Consumed by a successful note insertion.
     public private(set) var armedAccidental: Int?
@@ -115,9 +143,16 @@ public struct NoteInput: Sendable {
 
     public var isBuffering: Bool { command != nil || direction != nil || !digits.isEmpty }
 
-    private static let durations = [1, 2, 4, 8, 16, 32, 64, 128]
+    /// The digit sequences that name a duration: LilyPond's denominators,
+    /// and "11" for a breve (`\breve`), twice a whole note.
+    private static let durations: [(keys: String, value: DurationValue)] =
+        [1, 2, 4, 8, 16, 32, 64, 128].map { (String($0), DurationValue(denominator: $0)!) }
+        + [("11", DurationValue(log: -1))]
 
     public mutating func handle(_ input: KeyInput, now: Double) -> [InputAction] {
+        if input.command, !input.control, !input.option, command == nil, input.key == .left || input.key == .right {
+            return [.run(input.key == .left ? "go.first" : "go.last")]
+        }
         if input.command || input.control { return [] }
 
         // Expression / command buffer: \mf dolce⏎, \trill⏎
@@ -207,17 +242,19 @@ public struct NoteInput: Sendable {
                 return [.buffer("")]
             }
             digits = candidate
-            if let n = Int(candidate), Self.durations.contains(n), let value = DurationValue(denominator: n) {
+            if let value = Self.durations.first(where: { $0.keys == candidate })?.value {
                 armedDuration = value
                 // Keep the buffer if a longer duration could still follow
-                // ("1" may become "16"); applying twice is harmless.
-                let extendable = Self.durations.contains { String($0).hasPrefix(candidate) && String($0) != candidate }
+                // ("1" may become "16" or "11"); applying twice is harmless.
+                let extendable = Self.durations.contains { $0.keys.hasPrefix(candidate) && $0.keys != candidate }
                 if !extendable { digits = "" }
                 return [.setDuration(value), .buffer(digits)]
             }
             return [.buffer(digits)]
         }
         digits = ""
+        if let mark = NotationMarks.mark(forKey: c) { return [.mark(mark.command)] }
+        if let id = ScoreKeys.commands[c] { return [.run(id)] }
         switch c {
         case "a", "b", "c", "d", "e", "f", "g", "h":
             let step = ["c": 0, "d": 1, "e": 2, "f": 3, "g": 4, "a": 5, "b": 6, "h": 6][String(c)]!
@@ -253,7 +290,7 @@ public struct NoteInput: Sendable {
     }
 
     static func isDurationPrefix(_ s: String) -> Bool {
-        durations.contains { String($0).hasPrefix(s) }
+        durations.contains { $0.keys.hasPrefix(s) }
     }
 
     /// Places the expression being typed, as ⏎ does (also ⎋ and a click

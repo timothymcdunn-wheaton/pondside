@@ -242,23 +242,38 @@ public enum HandlerSync {
         /// Line indices of the header and the end marker.
         var header: Int
         var end: Int
+        /// The header's leading whitespace: a patch re-indented (⌃I) or
+        /// written inside a `( … )` block has its markers indented.
+        var indent: String = ""
+    }
+
+    /// A line's leading spaces and tabs, and the rest.
+    static func split(indent line: String) -> (indent: String, rest: Substring) {
+        let rest = line.drop { $0 == " " || $0 == "\t" }
+        return (String(line[..<rest.startIndex]), rest)
+    }
+
+    /// A marker line, wherever it is indented.
+    static func isMarker(_ line: String, _ marker: String) -> Bool {
+        split(indent: line).rest.hasPrefix(marker)
     }
 
     static func blocks(_ lines: [String]) -> [Block] {
         var out: [Block] = []
-        var open: (id: String, orphan: Bool, header: Int)?
+        var open: (id: String, orphan: Bool, header: Int, indent: String)?
         for (i, line) in lines.enumerated() {
+            let (indent, rest) = split(indent: line)
             if let o = open {
-                if line == endPrefix + o.id {
-                    out.append(Block(id: o.id, orphan: o.orphan, header: o.header, end: i))
+                if rest == endPrefix + o.id {
+                    out.append(Block(id: o.id, orphan: o.orphan, header: o.header, end: i, indent: o.indent))
                     open = nil
                 }
                 continue
             }
-            if line.hasPrefix(headerPrefix) {
-                open = (id(after: headerPrefix, in: line), false, i)
-            } else if line.hasPrefix(orphanPrefix) {
-                open = (id(after: orphanPrefix, in: line), true, i)
+            if rest.hasPrefix(headerPrefix) {
+                open = (id(after: headerPrefix, in: String(rest)), false, i, indent)
+            } else if rest.hasPrefix(orphanPrefix) {
+                open = (id(after: orphanPrefix, in: String(rest)), true, i, indent)
             }
         }
         return out
@@ -267,8 +282,13 @@ public enum HandlerSync {
     /// Handlers the composer wrote outside the markers (`~cue[\cue7] = …`,
     /// `p.on(\cue7, …)`): a stub after one would replace it.
     static func handwritten(_ lines: [String]) -> Set<String> {
+        Set(handwrittenLines(lines).map(\.name))
+    }
+
+    /// Each handwritten handler and the line it starts on.
+    static func handwrittenLines(_ lines: [String]) -> [(name: String, line: Int)] {
         let marked = Set(blocks(lines).flatMap { $0.header...$0.end })
-        var names = Set<String>()
+        var names: [(name: String, line: Int)] = []
         for (i, line) in lines.enumerated() where !marked.contains(i) {
             var rest = line.range(of: "//").map { line[..<$0.lowerBound] } ?? Substring(line)
             while let r = rest.range(of: "\\") {
@@ -279,11 +299,21 @@ public enum HandlerSync {
                 let assigned = after.hasPrefix("]") && after.dropFirst().drop { $0 == " " }.prefix(2).first == "="
                     && !after.dropFirst().drop { $0 == " " }.hasPrefix("==")
                 if !name.isEmpty, (opener.hasSuffix("~cue[") && assigned) || opener.hasSuffix("p.on(") {
-                    names.insert(String(name))
+                    names.append((String(name), i))
                 }
             }
         }
         return names
+    }
+
+    /// The 0-based line where a cue's handler starts in a patch: its block's
+    /// header (`// @pondside cue <id> · …`), else a handler written outside
+    /// the markers (`~cue[\<handler>] = …`, `p.on(\<handler>, …)`). Nil
+    /// when the patch has none, or only an orphaned (commented-out) block.
+    public static func handlerLine(id: String, handler: String, in text: String) -> Int? {
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        if let b = blocks(lines).first(where: { $0.id == id && !$0.orphan }) { return b.header }
+        return handwrittenLines(lines).first { $0.name == handler }?.line
     }
 
     private static func id(after prefix: String, in line: String) -> String {
@@ -316,7 +346,7 @@ public enum HandlerSync {
         // Update, orphan and restore in place, back to front so indices hold.
         for b in blocks(lines).reversed() {
             if let cue = wanted[b.id] {
-                let newHeader = header(cue)
+                let newHeader = b.indent + header(cue)
                 if b.orphan {
                     for i in (b.header + 1)..<b.end where lines[i].hasPrefix(commented) {
                         lines[i] = String(lines[i].dropFirst(commented.count))
@@ -327,7 +357,7 @@ public enum HandlerSync {
                 }
                 lines[b.header] = newHeader
             } else if !b.orphan {
-                lines[b.header] = orphanPrefix + b.id + " · its cue is no longer in the score"
+                lines[b.header] = b.indent + orphanPrefix + b.id + " · its cue is no longer in the score"
                 for i in (b.header + 1)..<b.end { lines[i] = commented + lines[i] }
                 report.orphaned.append(b.id)
             }
@@ -340,19 +370,24 @@ public enum HandlerSync {
             let current = blocks(lines)
             let previous = sheet.cues[..<i].reversed().first { c in current.contains { $0.id == c.id } }
             let at: Int
+            // A stub takes the indent of the blocks (or the anchor) beside it.
+            var indent = current.first?.indent ?? ""
             if let previous, let b = current.first(where: { $0.id == previous.id }) {
                 at = b.end + 1
+                indent = b.indent
             } else if let first = current.first {
                 at = first.header
-            } else if let anchor = lines.firstIndex(of: cuesAnchor) {
+            } else if let anchor = lines.firstIndex(where: { split(indent: $0).rest == cuesAnchor }) {
                 at = anchor + 1
+                indent = split(indent: lines[anchor]).indent
             } else {
                 // Before a trailing `p.play` line if there is one, else at the end.
                 at = lines.lastIndex { $0.contains("p.play") } ?? lines.count
             }
             var stubLines = (isPatch ? patchStub(cue) : stub(cue)).split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
             if stubLines.last == "" { stubLines.removeLast() }
-            if at > 0, at <= lines.count, lines[at - 1].hasPrefix(endPrefix) { stubLines.insert("", at: 0) }
+            if !indent.isEmpty { stubLines = stubLines.map { $0.isEmpty ? $0 : indent + $0 } }
+            if at > 0, at <= lines.count, isMarker(lines[at - 1], endPrefix) { stubLines.insert("", at: 0) }
             if at < lines.count, !lines[at].isEmpty { stubLines.append("") }
             lines.insert(contentsOf: stubLines, at: at)
             present.insert(cue.id)

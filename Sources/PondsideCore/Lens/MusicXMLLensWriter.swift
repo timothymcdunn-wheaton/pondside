@@ -14,6 +14,7 @@ struct MusicXMLLensWriter {
     private struct VoiceState {
         var ties: Set<Pitch> = []
         var slurOpen = false
+        var glissandoOpen = false
     }
 
     let tree: SyntaxTree
@@ -290,16 +291,67 @@ struct MusicXMLLensWriter {
             body += "<slur type=\"start\" number=\"1\"/>"
             state.slurOpen = true
         }
-        if post.contains(where: Self.fermatas.contains) { body += "<fermata/>" }
+        if let shape = post.lazy.compactMap({ Self.fermatas[$0] }).first {
+            body += shape.isEmpty ? "<fermata/>" : "<fermata>\(shape)</fermata>"
+        }
         let articulations = post.compactMap { Self.articulations[$0] }
         if !articulations.isEmpty {
             body += "<articulations>" + articulations.map { "<\($0)/>" }.joined() + "</articulations>"
         }
+        if post.contains("\\arpeggio") { body += "<arpeggiate/>" }
+        if state.glissandoOpen, !event.notes.isEmpty {
+            body += "<glissando type=\"stop\" number=\"1\"/>"
+            state.glissandoOpen = false
+        }
+        if post.contains("\\glissando"), !event.notes.isEmpty {
+            body += "<glissando type=\"start\" number=\"1\" line-type=\"wavy\"/>"
+            state.glissandoOpen = true
+        }
+        if !event.isGrace {
+            for mark in followingMarks(event.sourceEvent) { body += "<\(mark)/>" }
+        }
         return body
     }
 
-    private static let fermatas: Set<String> = [
-        "\\fermata", "\\shortfermata", "\\longfermata", "\\verylongfermata", "\\veryshortfermata",
+    /// A breath mark or caesura written straight after the event
+    /// (`c4 \breathe`, `c4 \tweak Y-offset 3 \breathe`, `c4 \caesura`):
+    /// LilyPond has them as music of their own, MusicXML on the note.
+    private func followingMarks(_ eventIndex: Int) -> [String] {
+        guard tree.events.indices.contains(eventIndex) else { return [] }
+        let b = tree.bytes
+        var i = tree.events[eventIndex].range.upperBound
+        func skipSpace() { while i < b.count, [0x20, 0x09, 0x0A, 0x0D].contains(b[i]) { i += 1 } }
+        func word(_ w: String) -> Bool {
+            let w = Array(w.utf8)
+            guard i + w.count <= b.count, Array(b[i..<(i + w.count)]) == w else { return false }
+            let after = i + w.count < b.count ? b[i + w.count] : 0x20
+            guard !(after >= 0x41 && after <= 0x5A) && !(after >= 0x61 && after <= 0x7A) else { return false }
+            i += w.count
+            return true
+        }
+        var out: [String] = []
+        while true {
+            skipSpace()
+            let start = i
+            if word("\\tweak") {
+                skipSpace()
+                guard word("Y-offset") else { i = start; break }
+                skipSpace()
+                if i < b.count, b[i] == UInt8(ascii: "#") { i += 1 }
+                while i < b.count, b[i] == UInt8(ascii: "-") || b[i] == UInt8(ascii: ".") || (0x30...0x39).contains(b[i]) { i += 1 }
+                skipSpace()
+            }
+            if word("\\breathe") { out.append("breath-mark") }
+            else if word("\\caesura") { out.append("caesura") }
+            else { break }
+        }
+        return out
+    }
+
+    /// LilyPond's fermatas → the MusicXML shape ("" the normal one).
+    private static let fermatas: [String: String] = [
+        "\\fermata": "", "\\shortfermata": "angled", "\\longfermata": "square", "\\verylongfermata": "double-square",
+        "\\veryshortfermata": "double-angled", "\\henzelongfermata": "double-dot", "\\henzeshortfermata": "half-curve",
     ]
 
     /// LilyPond articulation, with its direction stripped → MusicXML element.
@@ -312,6 +364,7 @@ struct MusicXMLLensWriter {
         "_": "detached-legato", "\\portato": "detached-legato",
         "+": "stopped", "\\stopped": "stopped",
         "\\upbow": "up-bow", "\\downbow": "down-bow", "\\open": "open",
+        "\\flageolet": "harmonic",
     ]
 
     /// `-.` → `.`, `^\fermata` → `\fermata`: direction does not matter here.

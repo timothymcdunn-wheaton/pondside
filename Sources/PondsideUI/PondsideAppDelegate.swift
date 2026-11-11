@@ -257,6 +257,9 @@ final class PondsideAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         case "view.followPlayback": toggleFollowPlayback(nil)
         case "view.hearNotes": toggleHearNotes(nil)
         case "help.about": showAbout(nil)
+        case "help.discoveries":
+            guard let url = try? Discoveries.ensureGlobal() else { NSSound.beep(); return }
+            NSWorkspace.shared.open(url)
         case "help.settings": SettingsWindowController.shared.show()
         default: NSSound.beep()
         }
@@ -284,8 +287,14 @@ final class PondsideAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         }
         func command(_ id: CommandID) -> NSMenuItem { center.menuItem(id) }
         func commands(category: String) -> [NSMenuItem] {
-            center.keymap.specs.filter { $0.category == category && ($0.shortcut != nil || !$0.chords.isEmpty) }
-                .map { center.menuItem($0.id) }
+            center.keymap.specs.filter { $0.category == category }.map { center.menuItem($0.id) }
+        }
+        func nested(_ title: String, _ items: [NSMenuItem]) -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            let menu = NSMenu(title: title)
+            for i in items { menu.addItem(i) }
+            item.submenu = menu
+            return item
         }
 
         submenu("Pondside", [
@@ -329,6 +338,9 @@ final class PondsideAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
             .separator(),
             command("edit.delete"),
             command("edit.source"),
+            command("edit.hide"),
+            command("edit.invert"),
+            command("edit.unmetered"),
             .separator(),
             command("edit.generalAgent"),
             command("edit.stopAgent"),
@@ -338,7 +350,25 @@ final class PondsideAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
             command("edit.newPatchConversation"),
         ])
         submenu("Go", commands(category: "Go"))
-        submenu("Add", commands(category: "Add"))
+        // Add: grouped as a musician looks for things; every item shows its
+        // score key, so the menu teaches the keys (⇧ letters open pickers).
+        submenu("Add", [
+            command("add.note"), command("add.rest"), command("add.armAccidental"), command("add.repeat"),
+            command("add.tuplet"), command("add.tie"),
+            .separator(),
+            nested("Marks", commands(category: "Marks") + [command("add.breath")]),
+            command("add.dynamic"), command("add.crescendo"), command("add.decrescendo"),
+            command("add.slur"), command("add.beam"), command("add.fanBeam"), command("add.fanBeamBack"),
+            .separator(),
+            command("add.clef"), command("add.time"), command("add.key"), command("add.tempo"), command("add.text"),
+            .separator(),
+            nested("Contemporary", [command("add.box"), command("add.arrow"), command("add.timeField"), command("add.syncLine"),
+                                    .separator(), command("add.caesura"), command("add.fermata"), command("add.tremolo")]),
+            .separator(),
+            command("add.bar"), command("add.bars"), command("add.barline"), command("add.systemBreak"), command("add.pageBreak"),
+            .separator(),
+            command("add.cue"), command("add.collection"),
+        ])
         submenu("SuperCollider", commands(category: "SuperCollider"))
         // View: zoom and display, then the layouts (⌘1–⌘5) and the panes.
         let workspace = commands(category: "Workspace")
@@ -361,7 +391,7 @@ final class PondsideAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
             item("Zoom", #selector(NSWindow.performZoom(_:)), ""),
             .separator(),
         ] + workspace.filter { $0.commandID?.rawValue.hasPrefix("workspace.preset") != true })
-        submenu("Help", [command("help.palette"), command("help.context"), command("help.keys")])
+        submenu("Help", [command("help.palette"), command("help.context"), command("help.keys"), command("help.discoveries")])
         return main
     }
 }

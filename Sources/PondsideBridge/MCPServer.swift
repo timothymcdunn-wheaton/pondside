@@ -234,6 +234,7 @@ public actor MCPServer {
     skill://lilypond-contemporary-notation, skill://lilypond-electronics-staff; lexicon://guide/entries only \
     when no existing entry or combination will do. Lexicon: lexicon://index, lexicon://entry/{id}, \
     lexicon://impl/{id}; a skill's files are skill://<skill>/<path>.
+    \(Discoveries.howTo)
     """
     }
 
@@ -268,6 +269,7 @@ public actor MCPServer {
     reports errors and the cue's levels). Then keep the doc current: patch_note on what you changed, with \
     intent, not code. Follow skill://sc-patch-editing. warn_user when something fails; ask_user only when \
     two readings really differ.
+    \(Discoveries.howTo)
     """
 
     // MARK: Skills
@@ -452,6 +454,20 @@ public actor MCPServer {
              properties: ["id": ["type": "string"]], required: ["id"]),
         Tool(name: "sc_lexicon_add", description: "Make SuperCollider Lexicon entries available to the patch: (re)writes patch/dependencies/sc-lexicon.scd with them and what they require, and loads it after the engine. Then call them in a handler (\\lx_reverb_mono on ~live, ~lx[\\cloud], …).",
              properties: ["file": file, "ids": ["type": "array", "items": ["type": "string"]]], required: ["file", "ids"]),
+        Tool(name: "discovery_search", description: "Search what Pondside's agents found out before (gotchas, syntax that works, how LilyPond, SuperCollider or Pondside really behave): the global discoveries file and the project's. Returns the matching entries in full, best first. Search before debugging an error or trying unfamiliar syntax.",
+             properties: ["query": ["type": "string", "description": "Words for the problem, e.g. \"guile string-match\", \"Pfx tail cut off\""],
+                          "scope": ["type": "string", "enum": ["all", "project", "global"], "description": "Default all"],
+                          "file": ["type": "string", "description": "The score (.ly), for the project's file (default: the server's folder)"],
+                          "limit": ["type": "integer", "description": "Default 5"]],
+             required: ["query"]),
+        Tool(name: "discovery_note", description: "Record a discovery once it is verified: something non-obvious that cost a retry and will save the next request one. scope project (this score's quirks, pondside-discoveries.md beside it, given to every request) or global (true in any score; Application Support/Pondside/Discoveries.md, found with discovery_search). The text says the symptom, the cause and what works, in a few lines with the exact syntax. The same title replaces its entry (search first and update rather than duplicate); empty text removes it.",
+             properties: ["title": ["type": "string", "description": "One line naming the gotcha, e.g. \"Guile 3 has no string-match\""],
+                          "text": ["type": "string", "description": "Symptom, cause, fix (Markdown, with code)"],
+                          "scope": ["type": "string", "enum": ["project", "global"]],
+                          "tags": ["type": "array", "items": ["type": "string"], "description": "A few words to find it by: lilypond, guile, supercollider, pattern, …"],
+                          "role": ["type": "string", "enum": ["graphics", "patch", "any"], "description": "Which agent it is for (default: yours)"],
+                          "file": ["type": "string", "description": "The score (.ly), for scope project (default: the server's folder)"]],
+             required: ["title", "text", "scope"]),
         Tool(name: "lexicon_propose", description: "Write a new entry as a draft in the project's Lexicon/drafts/ (validated; usable in the score at once). The user accepts or rejects it; never promote it yourself.",
              properties: ["id": ["type": "string"], "entry_toml": ["type": "string"], "impl": ["type": "string"],
                           "readme": ["type": "string"]],
@@ -683,6 +699,10 @@ public actor MCPServer {
             let patch = try patchFile(for: try path(args))
             let key = try PatchDoc.setNote(patch: patch, key: args["item"]?.string ?? "", text: args["note"]?.string ?? "")
             return "Noted \(key) in \(PatchDoc.url(patch: patch).lastPathComponent)."
+        case "discovery_search":
+            return try discoverySearch(args)
+        case "discovery_note":
+            return try discoveryNote(args)
         case "patch_check":
             return try await patchCheck(args)
         case "sc_lexicon_search":
@@ -867,6 +887,51 @@ public actor MCPServer {
     // MARK: The patch agent
 
     /// The score's Pondside patch, or a failure that says how to make one.
+    /// The folder whose pondside-discoveries.md a discovery tool means.
+    func discoveryFolder(_ args: JSONValue) throws -> URL {
+        guard args["file"]?.string != nil else { return project }
+        return try path(args).deletingLastPathComponent()
+    }
+
+    func discoverySearch(_ args: JSONValue) throws -> String {
+        let query = args["query"]?.string ?? ""
+        let scope = args["scope"]?.string ?? "all"
+        let limit = args["limit"]?.int ?? 5
+        var entries: [(String, Discoveries.Entry)] = []
+        if scope != "global" {
+            entries += Discoveries.load(Discoveries.projectURL(folder: try discoveryFolder(args))).map { ("project", $0) }
+        }
+        if scope != "project" { entries += Discoveries.load(Discoveries.globalURL).map { ("global", $0) } }
+        let hits = Discoveries.search(entries.map(\.1), query: query, limit: limit)
+        guard !hits.isEmpty else {
+            return entries.isEmpty ? "No discoveries recorded yet." : "No discoveries match; try other words."
+        }
+        return hits.map { h in
+            let from = entries.first { $0.1 == h.entry }?.0 ?? "global"
+            return "[\(from)] " + h.entry.markdown
+        }.joined(separator: "\n")
+    }
+
+    func discoveryNote(_ args: JSONValue) throws -> String {
+        guard let scope = (args["scope"]?.string).flatMap(Discoveries.Scope.init(rawValue:)) else {
+            throw ToolFailure("scope is project or global")
+        }
+        let tags = (args["tags"]?.array ?? []).compactMap(\.string)
+            + (args["tags"]?.string.map { $0.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) } } ?? [])
+        let entry = Discoveries.Entry(title: args["title"]?.string ?? "", role: args["role"]?.string ?? role?.rawValue ?? "any",
+                                      tags: tags, text: args["text"]?.string ?? "")
+        let url = scope == .global ? Discoveries.globalURL : Discoveries.projectURL(folder: try discoveryFolder(args))
+        let result: Discoveries.WriteResult
+        do { result = try Discoveries.write(entry, to: url, scope: scope) } catch { throw ToolFailure("\(error)") }
+        let verb = result.removed ? "Removed" : result.replaced ? "Updated" : "Added"
+        var reply = "\(verb) \"\(entry.title)\" in \(url.path)."
+        if !result.similar.isEmpty {
+            reply += " Close to: " + result.similar.map { "\"\($0)\"" }.joined(separator: ", ")
+                + ". If it is the same discovery, merge them: rewrite one with both, and remove the other (empty text)."
+        }
+        return reply
+    }
+
     func patchFile(for score: URL) throws -> URL {
         let config = try? ProjectConfig.find(from: score)
         guard let patch = PatchRender.patch(for: score, configured: config?.handlers) else {
@@ -942,20 +1007,29 @@ public actor MCPServer {
             return (mix, AudioLevels.difference(out, wav, from: w.from, to: w.to))
         }
         let before = levels()
+        // A cue's check renders only to the end of its window, into a file of
+        // its own: the levels need no more, and a late stop makes a long
+        // piece's check minutes shorter. The app renders the whole mix
+        // (score.mix.wav) when the request ends.
+        let checkOut = window == nil ? out : FileManager.default.temporaryDirectory
+            .appendingPathComponent("pondside-check-\(UUID().uuidString).wav")
+        defer { if checkOut != out { try? FileManager.default.removeItem(at: checkOut) } }
         let problems: [String]
         do {
-            problems = try await PatchRender.render(sclang: sclang, patch: patch, wav: wav, out: out)
+            problems = try await PatchRender.render(sclang: sclang, patch: patch, wav: wav, out: checkOut,
+                                                    until: window.map { $0.to + 1 }, tail: window == nil ? 5 : 0.5)
         } catch {
             return "Didn't render (the last good mix is kept). \(error)"
         }
-        var report = "Rendered \(out.lastPathComponent)."
+        var report = (window.map { String(format: "Rendered to the end of cue %@'s window (%.1f s).", $0.name, $0.to) } ?? "Rendered \(out.lastPathComponent).")
             + (problems.isEmpty ? " No errors." : " Errors in cues (each stopped that cue):\n" + problems.joined(separator: "\n"))
-        if let w = window, let after = levels() {
+        if let w = window, let mix = AudioLevels.level(checkOut, from: w.from, to: w.to) {
+            let after = (mix: mix, electronics: AudioLevels.difference(checkOut, wav, from: w.from, to: w.to))
             func line(_ l: (mix: AudioLevels.Level, electronics: AudioLevels.Level?)) -> String {
                 "mix \(l.mix.description)" + (l.electronics.map { "; electronics alone \($0.description)" } ?? "")
             }
             report += String(format: "\nCue %@ window %.2f–%.2f s: ", w.name, w.from, w.to) + line(after)
-            if let b = before { report += "\n  before this render: " + line(b) }
+            if let b = before { report += "\n  the last full mix: " + line(b) }
             if let e = after.electronics, e.rmsDB < -70 { report += "\n  The electronics are silent in this window." }
         }
         if let doc = try? PatchDoc.update(patch: patch), !doc.stale.isEmpty {

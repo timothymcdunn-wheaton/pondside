@@ -4,7 +4,7 @@ import XCTest
 final class AccidentalTests: XCTestCase {
     func testEqualsFlatAndNaturalKeysArmAndToggle() {
         var input = NoteInput()
-        XCTAssertEqual(input.handle(KeyInput(.character("+")), now: 0), [])
+        XCTAssertEqual(input.handle(KeyInput(.character("+")), now: 0), [.mark("add.stopped")], "+ is the stopped mark, not a sharp")
         for (key, alteration) in [(Character("="), 2), ("-", -2), ("0", 0)] {
             XCTAssertEqual(input.handle(KeyInput(.character(key)), now: 1), [.toggleAccidental(alteration), .buffer("")])
             XCTAssertEqual(input.armedAccidental, alteration)

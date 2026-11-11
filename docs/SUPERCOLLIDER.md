@@ -178,8 +178,9 @@ What the render does about errors and what it can't hear:
   - `// @pondside live` blocks;
   - loose lines.
 
-A render of a few minutes of score takes a few seconds, most of which is
-starting sclang and scsynth.
+Most of a render is scsynth computing the patch, on one core: for a
+five-minute score with a dozen effect chains, about 45 s of 52, against
+about 1.5 s of setup and 5 s of the patch's patterns running in sclang.
 
 ## Parts the MIDI can't play (improvisations)
 
@@ -217,8 +218,10 @@ its MCP server in the patch role (`pondside mcp --role patch`): it sees the
 patch tools only and can edit only the patch's `.scd` files.
 
 What it is given, in the first message (`patch_context`):
-- the cue at or before the point, its handler (`~cue[\cueN]`) numbered
-  as in the file, and the cue's window until the next cue;
+- the cue at or before the point (the cue itself when a cue is selected),
+  its handler (`~cue[\cueN]`) numbered as in the file with its `file` and
+  lines (between the markers, indented or not, or written outside them),
+  and the cue's window until the next cue;
 - what the handler touches: the SynthDefs, patterns, buses and functions
   it names, with their code when short;
 - the pitch collections around the point (pitch classes and MIDI notes);
@@ -226,8 +229,9 @@ What it is given, in the first message (`patch_context`):
 
 What it does (skill `sc-patch-editing`): one `edit` of the handler (no
 reading first), `sc_lexicon_add` when it needs an entry, `patch_check` with
-the cue (renders the mix: errors, and the window's levels of the mix and of
-the electronics alone, before and after), then `patch_note` on what it
+the cue (renders the mix up to the end of the cue's window: errors, and the
+window's levels of the mix and of the electronics alone, now and in the
+last full mix), then `patch_note` on what it
 changed. Its reply is one line. ⌘Z (␣ e z) restores the patch files the
 request changed; the mix re-renders either way.
 

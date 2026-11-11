@@ -231,4 +231,17 @@ extension PatchAgentTests {
         let styled = PatchContext.describe(score: score, patch: patch, sheet: sheet, at: .init(bar: 2, seconds: sheet.cues[0].seconds + 2))
         XCTAssertTrue(styled["cue"]?["wait_examples"]?.array?.first?.string?.hasSuffix("3.wait;") ?? false, "\(styled)")
     }
+
+    func testANamedCueIsThePointNotTheSelection() throws {
+        let (score, patch, sheet) = try scorePatch()
+        let c = sheet.cues[1]
+        // The selection's moment and seconds are elsewhere: the cue's win.
+        let ctx = PatchContext.describe(score: score, patch: patch, sheet: sheet,
+                                        at: .init(bar: 9, moment: Rational(40), cue: c.name, seconds: c.seconds + 30))
+        XCTAssertEqual(ctx["point"]?["moment"]?.string, c.position.moment)
+        XCTAssertEqual(ctx["point"]?["seconds"]?.number, (c.seconds * 1000).rounded() / 1000)
+        XCTAssertEqual(ctx["point"]?["bar"]?.int, c.position.measure)
+        XCTAssertEqual(ctx["cue"]?["name"]?.string, c.name)
+        XCTAssertNil(ctx["cue"]?["wait"])
+    }
 }

@@ -124,8 +124,10 @@ public enum PatchRender {
     /// faster than real time while the server is replaced by a recorder
     /// that keeps every message at its score time (and answers `/sync`,
     /// `/done` and `/b_query` as scsynth would); then scsynth renders them.
+    /// `until`: stop that many score seconds in (plus the tail) instead of
+    /// at the mockup's end, for a check of one cue's window.
     public static func script(patch: String, path: URL? = nil, wav: URL, out: URL, osc: URL, tail: Double = 5,
-                              blockFiles: [URL]? = nil) -> String {
+                              blockFiles: [URL]? = nil, until: Double? = nil) -> String {
         func q0(_ s: String) -> String { "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\"" }
         // Each block in a file of its own (a long block is more than one string literal
         // can hold), compiled when it runs: one that doesn't compile (a class only SC's
@@ -141,7 +143,7 @@ public enum PatchRender {
         var wav = \(q(wav.path)), info = SoundFile.openRead(wav), sr, end, opts;
         var syncing = 0, quiet, running = false, mainClock = TempoClock.default, real = s.addr, rec = List[], last = 0, clock, now, fake, bufs = (), reply, play, stop, finish, finished = false;
         if(info.isNil) { "PONDSIDE-NRT no mockup at %".format(wav).postln; 1.exit };
-        sr = info.sampleRate; end = info.duration + \(tail); info.close;
+        sr = info.sampleRate; end = \(until.map { "min(info.duration, \($0))" } ?? "info.duration") + \(tail); info.close;
 
         // the server, as a recorder: each message at the score time it was sent
         now = { if(clock.notNil and: { thisThread.clock === clock }) { last = thisThread.beats } { last } };
@@ -218,7 +220,12 @@ public enum PatchRender {
         \t\t// and below, any the patch sent itself
         \t\tFile.mkdir(defDir);
         \t\tdefs = SynthDescLib.global.synthDescs.values.collect(_.def).reject(_.isNil);
-        \t\tdefs.do { |d| d.writeDefFile(defDir) };
+        \t\t// The bytes writeDefFile writes (asBytes is the same writeDef), without its
+        \t\t// second and third encoding of each def (a SynthDesc and its metadata): ~1 s.
+        \t\tdefs.do { |d|
+        \t\t\tif(d.metadata.tryPerform(\\at, \\shouldNotSend) ? false) { d.writeDefFile(defDir) }
+        \t\t\t{ File.use(defDir +/+ d.name ++ ".scsyndef", "wb", { |f| f.write(d.asBytes) }) }
+        \t\t};
         \t\t// bundles of one time, each under ~8 KB, in the order they were sent
         \t\tsize = { |x| case { x.isKindOf(RawArray) } { x.size + 8 } { x.isKindOf(SequenceableCollection) } { x.sum { |y| size.(y) } + 16 } { 8 } };
         \t\tadd = { |t, m|
@@ -297,7 +304,9 @@ public enum PatchRender {
     /// half). Fails with sclang's output on an error or after `timeout`.
     /// Returns the errors its cues printed (they don't stop the render).
     @discardableResult
-    public static func render(sclang: String, patch: URL, wav: URL, out: URL, timeout: Double = 300) async throws -> [String] {
+    /// `until` stops the render early (score seconds; see `script`).
+    public static func render(sclang: String, patch: URL, wav: URL, out: URL, timeout: Double = 300,
+                              until: Double? = nil, tail: Double = 5) async throws -> [String] {
         let text = try String(contentsOf: patch, encoding: .utf8)
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pondside-mix-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -318,7 +327,8 @@ public enum PatchRender {
             try Data(body.utf8).write(to: f)
             return f
         }
-        try Data(self.script(patch: text, path: patch, wav: wav, out: partial, osc: dir.appendingPathComponent("score.osc"), blockFiles: blockFiles).utf8).write(to: script)
+        try Data(self.script(patch: text, path: patch, wav: wav, out: partial, osc: dir.appendingPathComponent("score.osc"), tail: tail,
+                                    blockFiles: blockFiles, until: until).utf8).write(to: script)
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: sclang)
@@ -402,16 +412,31 @@ public enum PatchRender {
     final class OutputLog: @unchecked Sendable {
         private let lock = NSLock()
         private var data = Data()
+        /// The part of the last line not ended yet, and whether setup is over.
+        private var pending = Data()
+        private var pastSetup = false
+        private var failed = false
 
+        /// Looks at the new lines only: a render prints thousands of
+        /// scsynth progress lines, and rescanning the whole log on each
+        /// chunk made reading it quadratic, slowing (and blocking) scsynth.
         func append(_ d: Data) -> Bool {
             lock.lock(); defer { lock.unlock() }
             data.append(d)
-            let s = String(decoding: data, as: UTF8.self)
-            // sclang's own errors start a line; scsynth's plugin complaints
-            // ("*** ERROR: dlopen …") don't stop a render, nor do errors in
-            // cue code once the score's clock runs.
-            let setup = s.components(separatedBy: PatchRender.setupMarker)[0]
-            return setup.split(separator: "\n").contains { $0.hasPrefix("ERROR:") } || s.contains("PONDSIDE-NRT no mockup")
+            guard !failed else { return true }
+            pending.append(d)
+            guard let lastNewline = pending.lastIndex(of: UInt8(ascii: "\n")) else { return false }
+            let complete = pending[pending.startIndex...lastNewline]
+            pending = Data(pending[(lastNewline + 1)...])
+            for line in String(decoding: complete, as: UTF8.self).split(separator: "\n") {
+                // sclang's own errors start a line; scsynth's plugin complaints
+                // ("*** ERROR: dlopen …") don't stop a render, nor do errors in
+                // cue code once the score's clock runs.
+                if line.contains("PONDSIDE-NRT no mockup") { failed = true }
+                if line.contains(PatchRender.setupMarker) { pastSetup = true }
+                if !pastSetup, line.hasPrefix("ERROR:") { failed = true }
+            }
+            return failed
         }
 
         var text: String {

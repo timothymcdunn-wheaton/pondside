@@ -228,21 +228,79 @@ final class StatusBarView: NSView {
         rightLabel.stringValue = parts.joined(separator: "      ")
     }
 
-    private var hints: [String] = []
+    private var hints: [Hint] = []
     private var chordShowing = false
+    private var keyLayer: (title: String, hints: [Hint])?
+    private var tip: (keys: String, text: String)?
+    private var tipTask: Task<Void, Never>?
 
-    func setHints(_ hints: [String]) {
+    private static var keyAttrs: [NSAttributedString.Key: Any] {
+        [.font: NSFont.monospacedSystemFont(ofSize: Theme.secondarySize, weight: .semibold), .foregroundColor: Theme.accent]
+    }
+
+    /// The contextual hints: each key in the accent colour, then what it does.
+    func setHints(_ hints: [Hint]) {
         self.hints = hints
-        if !chordShowing { hintsLabel.stringValue = hints.joined(separator: "   ·   ") }
+        renderHints()
+    }
+
+    /// While ⇧ is held in the score: the whole ⇧ keyLayer, in place of the hints.
+    func showLayer(_ title: String, _ hints: [Hint]) {
+        keyLayer = (title, hints)
+        renderHints()
+    }
+
+    func endLayer() {
+        guard keyLayer != nil else { return }
+        keyLayer = nil
+        renderHints()
+    }
+
+    /// A key just worth learning ("next time press ⇧C"): shown in place of
+    /// the hints for a few seconds, the key highlighted.
+    func teach(keys: String, _ text: String) {
+        tip = (keys, text)
+        renderHints()
+        tipTask?.cancel()
+        tipTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(6))
+            guard !Task.isCancelled, let self else { return }
+            self.tip = nil
+            self.renderHints()
+        }
+    }
+
+    private func renderHints() {
+        guard !chordShowing else { return }
+        let labelAttrs: [NSAttributedString.Key: Any] = [.font: Theme.secondaryFont, .foregroundColor: Theme.secondaryText.withAlphaComponent(0.85)]
+        let s = NSMutableAttributedString()
+        if let tip {
+            s.append(NSAttributedString(string: "Next time  ", attributes: [.font: Theme.secondaryFont, .foregroundColor: Theme.text]))
+            s.append(NSAttributedString(string: tip.keys, attributes: Self.keyAttrs))
+            s.append(NSAttributedString(string: "  " + tip.text, attributes: [.font: Theme.secondaryFont, .foregroundColor: Theme.text]))
+            hintsLabel.attributedStringValue = s
+            return
+        }
+        let list: [Hint]
+        if let keyLayer {
+            s.append(NSAttributedString(string: keyLayer.title + "   ", attributes: Self.keyAttrs))
+            list = keyLayer.hints
+        } else {
+            list = hints
+        }
+        for (i, h) in list.enumerated() {
+            if i > 0 { s.append(NSAttributedString(string: keyLayer == nil ? "   ·   " : "    ", attributes: labelAttrs)) }
+            s.append(NSAttributedString(string: h.keys, attributes: Self.keyAttrs))
+            s.append(NSAttributedString(string: " " + h.label, attributes: labelAttrs))
+        }
+        hintsLabel.attributedStringValue = s
     }
 
     /// The chord hint bar: what was typed, and every key that can follow
     /// with its meaning. Learning is a side effect of use.
     func showChord(typed: String, continuations: [Keymap.Continuation]) {
         chordShowing = true
-        let keyAttrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedSystemFont(ofSize: Theme.secondarySize, weight: .semibold), .foregroundColor: Theme.accent,
-        ]
+        let keyAttrs = Self.keyAttrs
         let labelAttrs: [NSAttributedString.Key: Any] = [.font: Theme.secondaryFont, .foregroundColor: Theme.text]
         let groupAttrs: [NSAttributedString.Key: Any] = [.font: Theme.secondaryFont, .foregroundColor: Theme.secondaryText]
         let s = NSMutableAttributedString(string: typed + "   ", attributes: keyAttrs)
@@ -256,7 +314,7 @@ final class StatusBarView: NSView {
 
     func endChord() {
         chordShowing = false
-        hintsLabel.stringValue = hints.joined(separator: "   ·   ")
+        renderHints()
     }
 
     /// Shows a transient message in place of the status for a few seconds.

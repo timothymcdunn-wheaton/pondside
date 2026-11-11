@@ -82,6 +82,14 @@ public struct CommandPalette: Sendable {
         if recent.count > 20 { recent.removeLast() }
     }
 
+    /// A title's word initials, with and without its small words:
+    /// "Go to Error" → "gte", "ge".
+    static func initials(of title: String) -> Set<String> {
+        let words = title.lowercased().split(whereSeparator: { !($0.isLetter || $0.isNumber) })
+        let small: Set<Substring> = ["to", "the", "of", "in", "a", "an", "and", "or", "with", "from"]
+        return [String(words.compactMap(\.first)), String(words.filter { !small.contains($0) }.compactMap(\.first))]
+    }
+
     public func items(for query: String, in context: CommandContext, onlyAvailable: Bool = false) -> [Item] {
         var scored: [(Item, Int)] = []
         let q = query.lowercased().filter { $0 != " " }
@@ -100,8 +108,10 @@ public struct CommandPalette: Sendable {
             } else {
                 continue
             }
-            // Typing a chord's letters finds its command.
+            // Typing a chord's letters finds its command, and so do the
+            // title's initials ("as" Add Slur, "ge" Go to Error).
             if spec.chords.contains(where: { String($0.keys).lowercased() == q }) { score += 200 }
+            if q.count > 1, Self.initials(of: spec.title).contains(q) { score += 150 }
             if available { score += 60 }
             if let r = recent.firstIndex(of: spec.id) { score += 40 - min(r, 20) * 2 }
             scored.append((Item(spec: spec, available: available, matched: positions, hint: keymap.keyHint(for: spec.id)), score))

@@ -192,6 +192,23 @@ extension StructuralEditing {
         return "#'(\n    " + lines.joined(separator: "\n    ") + "\n  )"
     }
 
+    /// The time each skip or rest of the layout voices in `range` stands
+    /// for, by event index, in whole notes from the score's start: where
+    /// LilyPond plays it, whatever its written length. Unmetered entry can
+    /// change a bar's meter and leave a layout skip there written at the old
+    /// length (`s4*7` for a 3/4 bar); the anchors still say where it falls.
+    /// Empty where there are no layouts or their anchors can't be read.
+    static func layoutSpans(in tree: SyntaxTree, within range: Range<Int>, root: SyntaxTree) -> [Int: (start: LensFraction, end: LensFraction)] {
+        guard let bars = barTimeline(root) else { return [:] }
+        var spans: [Int: (start: LensFraction, end: LensFraction)] = [:]
+        for region in layoutRegions(in: tree) where range.contains(region.body.lowerBound) {
+            guard let list = anchorList(tree, region), let anchors = parseAnchors(tree.string(list), bars: bars),
+                  let slots = slots(tree, region.body), slots.count == anchors.count else { continue }
+            for (slot, anchor) in zip(slots, anchors) { spans[slot.event] = (anchor.start, anchor.end) }
+        }
+        return spans
+    }
+
     private static func text(_ f: LensFraction) -> String { "\(f.numerator)/\(f.denominator)" }
 
     /// `(pondsideBarC . 1/4)`: a start at a barline names the next bar, an end the bar before.

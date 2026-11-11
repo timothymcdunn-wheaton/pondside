@@ -47,6 +47,14 @@ final class PatchRenderTests: XCTestCase {
         XCTAssertTrue(script.contains("~triggerCue.();   // cue 1 starts the piece"))
     }
 
+    /// A cue's check stops at the end of its window, not the mockup's.
+    func testTheScriptCanStopEarly() {
+        let wav = URL(fileURLWithPath: "/m.wav"), out = URL(fileURLWithPath: "/o.wav"), osc = URL(fileURLWithPath: "/s.osc")
+        XCTAssertTrue(PatchRender.script(patch: "", wav: wav, out: out, osc: osc).contains("end = info.duration + 5.0;"))
+        XCTAssertTrue(PatchRender.script(patch: "", wav: wav, out: out, osc: osc, tail: 0.5, until: 101.5)
+            .contains("end = min(info.duration, 101.5) + 0.5;"))
+    }
+
     /// A cue's synths, before and after it waits, are in the mix; the
     /// silent mockup alone is not.
     func testACueIsHeardAtItsTime() async throws {

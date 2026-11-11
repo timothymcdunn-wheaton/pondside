@@ -117,7 +117,7 @@ public struct PatchOutline: Sendable, Hashable {
         // Cue handlers, between Pondside's markers.
         var inCue = Set<Int>()
         for b in HandlerSync.blocks(lines) where !b.orphan {
-            let header = lines[b.header]
+            let header = HandlerSync.split(indent: lines[b.header]).rest
             let detail = header.dropFirst(HandlerSync.headerPrefix.count).split(separator: "·", maxSplits: 1)
                 .dropFirst().first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
             let body = code(b.header + 1, b.end + 1)

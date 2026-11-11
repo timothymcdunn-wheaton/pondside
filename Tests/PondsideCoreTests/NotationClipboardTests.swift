@@ -16,6 +16,18 @@ final class NotationClipboardTests: XCTestCase {
         XCTAssertFalse(partial.contains(")"), "An external slur endpoint must not be pasted")
     }
 
+    func testSeparatesPostEventsThatTakeArguments() throws {
+        // Joined, `#1.4-\tweak` is one Scheme symbol (an unbound variable)
+        // and a paste drops the hairpin and its stencil.
+        let tree = SyntaxTree(#"\absolute { as''32(\p -\tweak height #1.4 -\tweak stencil #(elbowed-hairpin '((0 . 0) (1.0 . 1.0)) #t) \<[ bes''32-. c'''32^"x"\!) }"#)
+        let copied = try XCTUnwrap(NotationClipboard.copy(tree: tree, events: Array(tree.events.indices)))
+        XCTAssertEqual(copied, #"\absolute { as''32(\p-\tweak height #1.4 -\tweak stencil #(elbowed-hairpin '((0 . 0) (1.0 . 1.0)) #t) \< bes''32-. c'''32^"x" \!) }"#)
+        let reparsed = SyntaxTree(copied)
+        XCTAssertEqual(reparsed.events.map { $0.postEvents.map(reparsed.string) },
+                       tree.events.map { $0.postEvents.map(tree.string).filter { $0 != "[" } })
+        XCTAssertEqual(NotationClipboard.copy(tree: reparsed, events: Array(reparsed.events.indices)), copied)
+    }
+
     func testPastePreservesSurroundingNotesAndUndoIsByteExact() throws {
         let sources = ["\\relative c' { c8 d e f }", "\\fixed c'' { <c e g>4. r8 d2 }",
                        "{ \\tuplet 3/2 { c'8 d' e' } f'4 }", "\\language \"english\" { cs''4 bf'8 r8 }"]

@@ -50,6 +50,30 @@ public enum PatchContext {
         return out
     }
 
+    /// A handler written outside Pondside's markers (`~cue[\\cue7] = { … };`,
+    /// `p.on(\\cue7, …)`): where it is and its code, numbered, so the agent
+    /// edits it in place instead of searching for it.
+    static func handwrittenHandler(_ cue: CueSheet.Cue, patch: URL) -> JSONValue? {
+        guard let text = try? String(contentsOf: patch, encoding: .utf8),
+              let start = HandlerSync.handlerLine(id: cue.id, handler: cue.handler, in: text) else { return nil }
+        let lines = text.components(separatedBy: "\n")
+        // To the line where its braces close (comments aside), at most 80 lines.
+        var depth = 0, opened = false, end = start
+        for i in start..<min(lines.count, start + 80) {
+            end = i
+            let code = lines[i].range(of: "//").map { String(lines[i][..<$0.lowerBound]) } ?? lines[i]
+            for ch in code {
+                if ch == "{" || ch == "(" { depth += 1; opened = true }
+                if ch == "}" || ch == ")" { depth -= 1 }
+            }
+            if opened, depth <= 0 { break }
+        }
+        let body = lines[start...end].joined(separator: "\n")
+        return ["file": .string(patch.lastPathComponent), "from_line": .number(Double(start + 1)),
+                "to_line": .number(Double(end + 1)), "text": .string(ScoreContext.numbered(body, from: start + 1)),
+                "note": .string("written outside Pondside's markers: edit it here")]
+    }
+
     /// How many lines of touched code the context quotes in full.
     static let codeBudget = 300
 
@@ -63,6 +87,23 @@ public enum PatchContext {
             doc = (PatchDoc.render(outline: o, notes: [:], patchName: patch.lastPathComponent), [], o)
         }
         let outline = doc.outline
+        let cues = sheet?.cues ?? []
+        let named = point.cue.flatMap { name in cues.firstIndex { $0.name == name || $0.id == name || $0.handler == name } }
+        let index: Int? = {
+            if let named { return named }
+            if let m = point.moment { return cues.lastIndex { (Rational(parsing: $0.position.moment) ?? .zero) <= m } }
+            if let b = point.bar { return cues.lastIndex { $0.position.measure <= b } }
+            return nil
+        }()
+        // A named or selected cue is the point: its own bar, moment and
+        // seconds from the cue sheet, not the selection's.
+        var point = point
+        if let named {
+            let c = cues[named]
+            point.bar = c.position.measure
+            point.moment = Rational(parsing: c.position.moment) ?? point.moment
+            point.seconds = c.seconds
+        }
         var where_: [String: JSONValue] = [:]
         if let b = point.bar { where_["bar"] = .number(Double(b)) }
         if let m = point.moment { where_["moment"] = .string(m.description) }
@@ -70,14 +111,6 @@ public enum PatchContext {
         if let ev = scoreContext?["event"]?["text"] { where_["event"] = ev }
         if let staff = scoreContext?["staff"] { where_["staff"] = staff }
         out["point"] = .object(where_)
-
-        let cues = sheet?.cues ?? []
-        let index: Int? = {
-            if let name = point.cue { return cues.firstIndex { $0.name == name || $0.id == name || $0.handler == name } }
-            if let m = point.moment { return cues.lastIndex { (Rational(parsing: $0.position.moment) ?? .zero) <= m } }
-            if let b = point.bar { return cues.lastIndex { $0.position.measure <= b } }
-            return nil
-        }()
         let patchDir = patch.deletingLastPathComponent()
         func text(of item: PatchOutline.Item) -> String? {
             let url = patchDir.appendingPathComponent(item.file)
@@ -124,6 +157,8 @@ public enum PatchContext {
                     return .object(o)
                 }
                 if !touched.isEmpty { cue["touches"] = .array(touched) }
+            } else if let code = handwrittenHandler(c, patch: patch) {
+                cue["code"] = code
             } else {
                 cue["code"] = .string("no handler between Pondside's markers yet: the app adds a stub after the next engraving; or write ~cue[\\\(c.handler)] in the cue block")
             }
@@ -157,6 +192,7 @@ public enum PatchContext {
         if let lexicon {
             out["sc_lexicon"] = .array(lexicon.ids.compactMap { lexicon.entries[$0]?.indexLine }.map(JSONValue.string))
         }
+        out["discoveries"] = Discoveries.context(folder: score.deletingLastPathComponent(), role: MCPServer.Role.patch.rawValue)
         return .object(out)
     }
 

@@ -1,0 +1,46 @@
+schema   = 1
+id       = "arrow"
+version  = "1.0.0"
+gloss    = "An arrow over the span: carry on, or from one state to another (ord. → s.p.)"
+tags     = ["graphic", "arrow", "line", "transition", "aleatoric", "continue"]
+kind     = "graphic"
+lilypond = ">=2.24"
+license  = "CC0-1.0"
+
+[entry]
+command   = "c''4\\startGraphic \"arrow\" #'((from . \"ord.\") (to . \"s.p.\")) d'' e'' f''\\stopGraphic"
+attaches  = "span"
+music-arg = false
+
+[params.y]
+type    = "float"
+default = 3.5
+doc     = "Height, staff spaces from the middle line (0 runs through the staff, for an arrow out of a box)"
+
+[params.thickness]
+type    = "float"
+default = 0.25
+min     = 0.04
+max     = 1.2
+doc     = "Line thickness, staff spaces"
+
+[params.head]
+type    = "float"
+default = 1.4
+min     = 0.4
+max     = 4.0
+doc     = "Arrowhead length, staff spaces (its width is half that)"
+
+[params.from]
+type    = "markup"
+default = ""
+doc     = "Text where the arrow starts, e.g. \"ord.\""
+
+[params.to]
+type    = "markup"
+default = ""
+doc     = "Text where it ends, e.g. \"sul pont.\""
+
+[files]
+impl   = "impl.ily"
+readme = "README.md"

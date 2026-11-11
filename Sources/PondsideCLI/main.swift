@@ -47,7 +47,7 @@ commands:
       Pondside's checkpoints of the score's files (kept apart from your own
       git repository): list them, print a file at one, or restore one
       (the current state is checkpointed first).
-  mix <file.ly> [--scd <patch.scd>] [--out <file.wav>]
+  mix <file.ly> [--scd <patch.scd>] [--out <file.wav>] [--until <seconds>]
       Render the score's Pondside patch (pondside handlers starts one) offline
       in mockup mode against the mockup: the score with its electronics, in
       <name>.mix.wav. The app runs it after each mockup.
@@ -489,7 +489,8 @@ func mix(_ args: Arguments) async throws -> Int32 {
         throw CLIError("SuperCollider not found (install it, or set [supercollider] path in pondside.toml)")
     }
     let out = args.options["out"].map { URL(fileURLWithPath: $0) } ?? PatchRender.output(for: source)
-    let problems = try await PatchRender.render(sclang: sclang, patch: patch, wav: wav, out: out)
+    let until = args.options["until"].flatMap(Double.init)
+    let problems = try await PatchRender.render(sclang: sclang, patch: patch, wav: wav, out: out, until: until)
     for p in problems { printErr("warning: " + p) }
     print("\(out.path): \(patch.lastPathComponent) in mockup mode")
     return 0
@@ -760,7 +761,7 @@ let rest = argv.dropFirst(2)
 
 do {
     let args = try Arguments(rest, valued: ["format", "out", "on-change", "rate", "scd", "project", "from", "agent", "renderer", "soundfont",
-                                            "to", "show", "file", "restore", "timing", "role"])
+                                            "to", "show", "file", "restore", "timing", "role", "until"])
     let status: Int32
     switch command {
     case "render": status = try await render(args)

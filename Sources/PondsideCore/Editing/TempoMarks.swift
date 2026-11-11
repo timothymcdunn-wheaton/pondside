@@ -86,18 +86,40 @@ extension ScoreEditor {
     }
 }
 
-/// `,`: a breath mark (`\breathe`) after an event, or none.
+/// `,`: a breath mark (`\breathe`) after an event, or none. LilyPond sets
+/// the comma on the top line, where it crowds the notes; it is written raised
+/// half a space clear of the staff (`\tweak Y-offset 3 \breathe`), in the
+/// file so the score engraves the same anywhere. A plain `\breathe`, or one
+/// with any `Y-offset` tweak, toggles off.
 extension ScoreEditor {
+    public static let breathMark = "\\tweak Y-offset 3 \\breathe"
+
     public func toggleBreath(after eventIndex: Int) -> ScoreEdit? {
         guard tree.events.indices.contains(eventIndex) else { return nil }
         let end = tree.events[eventIndex].range.upperBound
-        let b = tree.bytes, word = Array("\\breathe".utf8)
-        var i = end
-        while i < b.count, [0x20, 0x09, 0x0A].contains(b[i]) { i += 1 }
+        let b = tree.bytes
         let anchor = [tree.events[eventIndex].range.lowerBound]
-        if i + word.count <= b.count, Array(b[i..<(i + word.count)]) == word, !isWordByte(at: i + word.count) {
-            return ScoreEdit(name: "Remove Breath Mark", edits: [TextEdit(end..<(i + word.count), "")], selectionAnchors: anchor)
+        func skipSpace(_ j: Int) -> Int { var j = j; while j < b.count, [0x20, 0x09, 0x0A].contains(b[j]) { j += 1 }; return j }
+        func word(_ w: String, at j: Int) -> Int? {
+            let w = Array(w.utf8)
+            guard j + w.count <= b.count, Array(b[j..<(j + w.count)]) == w, !isWordByte(at: j + w.count) else { return nil }
+            return j + w.count
         }
-        return ScoreEdit(name: "Add Breath Mark", edits: [.insert(" \\breathe", at: end)], selectionAnchors: anchor)
+        var i = skipSpace(end)
+        // `\tweak Y-offset <number>` (with or without `#`) before the mark.
+        if let t = word("\\tweak", at: i) {
+            var j = skipSpace(t)
+            if let y = word("Y-offset", at: j) {
+                j = skipSpace(y)
+                if j < b.count, b[j] == UInt8(ascii: "#") { j += 1 }
+                let start = j
+                while j < b.count, b[j] == UInt8(ascii: "-") || b[j] == UInt8(ascii: ".") || (0x30...0x39).contains(b[j]) { j += 1 }
+                if j > start { i = skipSpace(j) }
+            }
+        }
+        if let stop = word("\\breathe", at: i) {
+            return ScoreEdit(name: "Remove Breath Mark", edits: [TextEdit(end..<stop, "")], selectionAnchors: anchor)
+        }
+        return ScoreEdit(name: "Add Breath Mark", edits: [.insert(" " + Self.breathMark, at: end)], selectionAnchors: anchor)
     }
 }

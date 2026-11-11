@@ -80,6 +80,12 @@ public enum ScoreContext {
                         + ", moment \(c.position.moment), \(Self.short(c.seconds)) s")
             })
         }
+        if includeGraphic {
+            // What the agents found out before: this score's in full, the global file by pointer.
+            let home = root?.path ?? file
+            let folder = home.hasPrefix("/") ? URL(fileURLWithPath: home).deletingLastPathComponent() : nil
+            out["discoveries"] = Discoveries.context(folder: folder, role: MCPServer.Role.graphics.rawValue)
+        }
         return .object(out)
     }
 

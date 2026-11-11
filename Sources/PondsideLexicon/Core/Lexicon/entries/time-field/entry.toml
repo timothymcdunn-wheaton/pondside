@@ -1,0 +1,46 @@
+schema   = 1
+id       = "time-field"
+version  = "1.0.0"
+gloss    = "A bracket over the span with its duration in seconds: a timed section (10″, ca. 20″)"
+tags     = ["graphic", "time", "seconds", "bracket", "aleatoric", "improvisation", "timed"]
+kind     = "graphic"
+lilypond = ">=2.24"
+license  = "CC0-1.0"
+
+[entry]
+command   = "c''4\\startGraphic \"time-field\" #'((duration . \"ca. 10″\") (label . \"improvise\")) d'' e'' f''\\stopGraphic"
+attaches  = "span"
+music-arg = false
+
+[params.duration]
+type    = "markup"
+default = "10″"
+doc     = "The section's length, in the gap at the bracket's middle: \"10″\", \"ca. 20″\", \"0′30″\""
+
+[params.label]
+type    = "markup"
+default = ""
+doc     = "Words above the bracket's start, e.g. \"improvise\" or \"repeat freely\""
+
+[params.y]
+type    = "float"
+default = 5.0
+doc     = "Height of the bracket, staff spaces from the middle line"
+
+[params.hook]
+type    = "float"
+default = 1.0
+min     = 0.0
+max     = 4.0
+doc     = "Length of the hooks at each end, staff spaces"
+
+[params.thickness]
+type    = "float"
+default = 0.12
+min     = 0.04
+max     = 0.6
+doc     = "Line thickness, staff spaces"
+
+[files]
+impl   = "impl.ily"
+readme = "README.md"

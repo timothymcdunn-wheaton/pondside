@@ -109,4 +109,49 @@ final class HandlerSyncTests: XCTestCase {
         XCTAssertFalse(quark.contains("// @pondside cue cue-1 "))
         XCTAssertTrue(quark.contains("// @pondside cue cue-2 "), "a commented-out handler doesn't count")
     }
+
+    func testHandlerLineFindsTheBlockHeaderElseAHandwrittenHandler() {
+        let patch = """
+        // @pondside patch
+        ~cue[\\cue7] = { |cue| };
+        // @pondside cues
+        // @pondside cue cue-12 · bar 42 beat 1 · 133.333 s
+        ~cue[\\cue12] = { |cue|
+        };
+        // @pondside end cue-12
+        // @pondside orphan cue-3 · its cue is no longer in the score
+        //~ ~cue[\\cue3] = { |cue| };
+        // @pondside end cue-3
+        p.on(\\fxSwell, { });
+        """
+        XCTAssertEqual(HandlerSync.handlerLine(id: "cue-12", handler: "cue12", in: patch), 3)
+        XCTAssertEqual(HandlerSync.handlerLine(id: "cue-7", handler: "cue7", in: patch), 1)
+        XCTAssertEqual(HandlerSync.handlerLine(id: "cue-FxSwell", handler: "fxSwell", in: patch), 10)
+        XCTAssertNil(HandlerSync.handlerLine(id: "cue-3", handler: "cue3", in: patch), "an orphaned block is not a handler")
+        XCTAssertNil(HandlerSync.handlerLine(id: "cue-9", handler: "cue9", in: patch))
+    }
+
+    /// A re-indented patch (⌃I, or cues inside a `( … )` block) keeps its
+    /// handlers: the markers are found, and new lines take their indent.
+    func testIndentedMarkersAreBlocks() {
+        let v1 = sheet([("1", Rational(0)), ("2", Rational(1))])
+        let flat = HandlerSync.patchStarter(v1, name: "score")
+        let indented = flat.split(separator: "\n", omittingEmptySubsequences: false)
+            .map { $0.isEmpty ? "" : "\t\t" + $0 }.joined(separator: "\n")
+        let lines = indented.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        XCTAssertEqual(HandlerSync.blocks(lines).map(\.id), ["cue-1", "cue-2"])
+        XCTAssertNotNil(HandlerSync.handlerLine(id: "cue-2", handler: "cue2", in: indented))
+
+        // Cue 2 moves, cue 3 appears, cue 1 leaves: indents are kept.
+        let (new, report) = HandlerSync.sync(indented, with: sheet([("3", Rational(1, 2)), ("2", Rational(3, 2))]))
+        XCTAssertEqual(report.added, ["cue-3"])
+        XCTAssertEqual(report.moved, ["cue-2"])
+        XCTAssertEqual(report.orphaned, ["cue-1"])
+        XCTAssertTrue(new.contains("\n\t\t// @pondside cue cue-2 · bar 2 beat 3 · 6.000 s\n"), new)
+        XCTAssertTrue(new.contains("\n\t\t// @pondside cue cue-3 "), new)
+        XCTAssertTrue(new.contains("\n\t\t~cue[\\cue3] = { |cue|\n"), new)
+        XCTAssertTrue(new.contains("\n\t\t// @pondside orphan cue-1 "), new)
+        // Nothing doubles on a second sync.
+        XCTAssertEqual(HandlerSync.sync(new, with: sheet([("3", Rational(1, 2)), ("2", Rational(3, 2))])).text, new)
+    }
 }

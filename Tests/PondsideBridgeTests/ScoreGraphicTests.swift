@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+import PondsideCore
 import PondsideTiming
 @testable import PondsideBridge
 
@@ -59,6 +60,17 @@ final class ScoreGraphicTests: XCTestCase {
         let context = ScoreContext.describe(text: text, file: "e.ly", line: 1, character: 11)
         XCTAssertEqual(context["graphic"]?["entry"]?.string, "grain-cloud")
         XCTAssertNil(context["graphic"]?["command"])
+    }
+
+    func testACueCarriersZeroSkipTakesNoTime() throws {
+        // Each `s4*0` carrying a cue once counted as a quarter, so every cue
+        // came out a quarter later per cue before it.
+        let text = "cues = { s4*0\\ecue \"1\" s4*8 | s4*2 s4*0\\ecue \"2\" s4*6 | s4*0\\ecue \"3\" s1 }\n"
+        let character = try XCTUnwrap(text.range(of: "\\ecue \"3\"")).lowerBound.utf16Offset(in: text)
+        let context = ScoreContext.describe(text: text, file: "e.ly", line: 1, character: character)
+        XCTAssertEqual(context["moment"]?.string, Rational(4).description)
+        XCTAssertEqual(DurationValue(text: "4*0")?.wholeNotes.0, 0)
+        XCTAssertEqual(DurationValue(text: "4*0")?.text, "4*0")
     }
 
     func testCuesAreListedForLaconicStops() throws {

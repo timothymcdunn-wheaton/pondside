@@ -949,6 +949,22 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     /// The engraved positions currently highlighted (the selection's glyphs).
     private var highlighted = Set<SourcePosition>()
 
+    /// The engraved link positions of a UTF-8 range of the active file, as
+    /// it is now (read before an edit changes it).
+    private func engravedPositions(_ r: Range<Int>) -> Set<SourcePosition> {
+        guard let map = engraving, !r.isEmpty else { return [] }
+        let text = editor.text
+        let a = map.engravedOffset(forCurrent: OffsetConversion.utf16(fromUTF8: r.lowerBound, in: text))
+        let b = map.engravedOffset(forCurrent: OffsetConversion.utf16(fromUTF8: r.upperBound, in: text))
+        return Set(linkOffsets.filter { $0.offset >= a && $0.offset < max(b, a + 1) }.map(\.position))
+    }
+
+    /// What an edit takes out of the text, as engraved positions: those
+    /// glyphs leave the page at once.
+    private func removedPositions(_ edit: ScoreEdit) -> Set<SourcePosition> {
+        edit.edits.filter { !$0.range.isEmpty }.reduce(into: Set<SourcePosition>()) { $0.formUnion(engravedPositions($1.range)) }
+    }
+
     /// The earliest of the selection's engraved positions (where it starts on the page).
     private func firstHighlighted() -> SourcePosition? {
         highlighted.min { ($0.line, $0.character) < ($1.line, $1.character) }
@@ -1597,7 +1613,9 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         }
         if event.keyCode == 53 { return k(.escape) }
         // Use the typed character (layout-aware), keeping shift for symbols.
-        guard let c = event.characters?.first else { return nil }
+        guard var c = event.characters?.first else { return nil }
+        // Caps Lock alone must not turn note letters into the ⇧ layer.
+        if flags.contains(.capsLock), !shift, c.isLetter { c = Character(c.lowercased()) }
         return KeyInput(.character(c), shift: false, option: false, command: command, control: control)
     }
 
@@ -1614,8 +1632,39 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         guard let input = keyInput(for: event) else { return false }
         let actions = noteInput.handle(input, now: event.timestamp)
         if actions.isEmpty { return false }
-        for action in actions { perform(action) }
+        for action in actions {
+            if let id = Self.command(teaching: action) { _ = KeyTeacher.shared.noteUsed(id, byKey: true) }
+            perform(action)
+        }
+        if actions.contains(where: { Self.command(teaching: $0) != nil }) { updateHints() }
         return true
+    }
+
+    /// The catalog command a score key carried out, so using the key counts
+    /// towards knowing it (`KeyLearning`). `.run` counts in `run(_:byKey:)`.
+    private static func command(teaching action: InputAction) -> CommandID? {
+        switch action {
+        case .mark(let id): return id
+        case .insertNote: return "add.note"
+        case .insertRest: return "add.rest"
+        case .setDuration: return "edit.duration"
+        case .toggleDot: return "edit.dot"
+        case .toggleAccidental: return "add.armAccidental"
+        case .move: return "edit.up"
+        case .delete: return "edit.delete"
+        case .toggleSlur: return "add.slur"
+        case .hairpin: return "add.crescendo"
+        case .invert: return "edit.invert"
+        case .insertCollection: return "add.collection"
+        case .insertCue: return "add.cue"
+        case .toggleBreath: return "add.breath"
+        case .shiftCollection: return "edit.collectionLater"
+        case .moveCollectionToStaff: return "edit.collectionStaffUp"
+        case .select: return "go.next"
+        case .addExpression: return "add.dynamic"
+        case .togglePostEvent(let t): return t == "~" ? "add.tie" : (t == "[" || t == "]") ? "add.beam" : nil
+        default: return nil
+        }
     }
 
     @MainActor private final class InputHistory {
@@ -2037,8 +2086,19 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         case .toggleBreath:
             guard let last = events.max() else { NSSound.beep(); return }
             enteringNotes = false
+            let edit = scoreEditor.toggleBreath(after: last)
+            let at = engravedPositions(tree.events[last].range), gone = edit.map(removedPositions) ?? []
+            let path = activeFile.url.path, before = activeFile.text
             // A breath takes no time: it never grows an unmetered bar.
-            apply(scoreEditor.toggleBreath(after: last), collection: true)
+            apply(edit, collection: true)
+            if activeFile.text != before {
+                canvas.provisionalHide(gone, path: path)
+                if gone.isEmpty, edit?.name.hasPrefix("Add") == true {
+                    canvas.provisionalMark(at, path: path, ghost: NotationMark.breathGhost)
+                } else {
+                    canvas.provisionalMark(at, path: path, ghost: nil)
+                }
+            }
         case .shiftCollection(let direction):
             shiftCollection(forward: direction > 0, copy: false)
         case .moveCollectionToStaff(let direction):
@@ -2049,7 +2109,16 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         case .togglePostEvent(let text):
             if expressionShown { expressionPlaced = true }
             let eligible = events.filter { tree.events[$0].acceptsNoteEntry }
-            apply(scoreEditor.togglePostEvent(text, events: eligible))
+            let edit = scoreEditor.togglePostEvent(text, events: eligible)
+            let notes = eligible.map { engravedPositions(tree.events[$0].range) }
+            let gone = edit.map(removedPositions) ?? []
+            let path = activeFile.url.path, before = activeFile.text
+            apply(edit)
+            if activeFile.text != before, let ghost = MarkGhost.forPostEvent(text) {
+                canvas.provisionalHide(gone, path: path)
+                // Added where nothing was taken out; a toggle off just hides it.
+                if gone.isEmpty { for positions in notes { canvas.provisionalMark(positions, path: path, ghost: ghost) } }
+            }
         case .addExpression(let text, let each):
             if expressionOpenedLens {
                 // The lens the expression opened closes once the page shows it.
@@ -2098,8 +2167,44 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
             if let first = targets().events.min() {
                 toggleStructuralBreak(before: first)
             }
+        case .mark(let id):
+            if let mark = NotationMarks.mark(id) { applyMark(mark) }
+        case .run(let id):
+            run(id, byKey: true)
         case .buffer:
             updateInputStatus()
+        }
+    }
+
+    /// A mark key: the next variant of its family on the selection, and the
+    /// status line says what the key does if pressed again.
+    private func applyMark(_ mark: NotationMark) {
+        let events = targets().events
+        guard let result = ScoreEditor(tree).cycle(mark, events: events) else {
+            statusBar.flash(mark.onRests ? "Select a note or rest first" : "Select one or more notes first")
+            NSSound.beep()
+            return
+        }
+        // The ghost: positions read before the edit changes the text.
+        var marked = Set(events).filter { tree.events[$0].isPitched || (mark.onRests && tree.events[$0].acceptsNoteEntry) }.sorted()
+        if mark.kind == .caesura { marked = Array(marked.suffix(1)) }
+        let notes = marked.map { engravedPositions(tree.events[$0].range) }
+        let gone = removedPositions(result.edit)
+        let path = activeFile.url.path, before = activeFile.text
+        // A caesura takes no time: it never grows an unmetered bar.
+        apply(result.edit, collection: mark.kind == .caesura)
+        if activeFile.text != before {
+            canvas.provisionalHide(gone, path: path)
+            let ghost = result.variant.flatMap { mark.ghost($0) }
+            for positions in notes { canvas.provisionalMark(positions, path: path, ghost: ghost) }
+        }
+        let key = ScoreKeys.label(mark.key)
+        let names = mark.variants.map(\.name)
+        if let v = result.variant {
+            let next = v + 1 < names.count ? names[v + 1].lowercased() : "remove"
+            statusBar.flash("\(names[v]) · \(key) again: \(next)")
+        } else {
+            statusBar.flash("\(result.edit.name) · \(key) adds it again")
         }
     }
 
@@ -2286,31 +2391,64 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         return d.message
     }
 
+    /// The hint bar: only what the selection's keys do here, the keys the
+    /// user hasn't learnt yet first (ScoreHints, KeyLearning).
     private func updateHints() {
-        var hints: [String]
-        if canvas.graphicSectionSelection != nil {
-            hints = ["⌘L describe the marked section", "⌥drag another range · ⎋ clears", "←→ walk the score"]
-        } else if mouseInsertion != nil {
-            hints = ["Type a–g to insert after the selected note", "4 8 16 arm the duration · ⎋ cancels",
-                     "⌥drag marks a graphics range"]
-        } else if hasSelection {
-            hints = ["↑↓ pitch  ⇧↑↓ octave  ⌥↑↓ sharp/flat", "a–g insert  ⌫ delete  ⌘L lens",
-                     "⌥drag marks a graphics range"]
-        } else {
-            hints = ["Click a note or empty staff space", "⌥drag marks a graphics range", "←→ walk the score"]
-        }
-        if noteInput.armedDuration != nil { hints.insert("Type a–g to insert · ⎋ to disarm", at: 0) }
-        if hasSelection, window?.firstResponder !== canvas {
-            hints.insert("Keys type text here: click the score (or ⌘J) for note keys", at: 0)
-        }
-        if case .errors = score.status { hints.insert("Errors are underlined in the source", at: 0) }
-        // The legend on screen, or its file in the source: how to arrange it.
+        var hints: [Hint]
+        let learning = KeyTeacher.shared.learning
         if canvas.legendArranging {
-            hints = ["Drag edges, gaps and examples · ⌥ all examples · ⌘ no snapping", "⎋ done arranging"]
-        } else if canvas.legendInView || activeFile.url.lastPathComponent == FrontMatter.fileName {
-            hints.insert("␣ f a arrange legend", at: 0)
+            hints = [Hint("drag", "edges, gaps and examples"), Hint("⌥", "all examples"), Hint("⌘", "no snapping"), Hint("⎋", "done")]
+            statusBar.setHints(hints)
+            return
         }
-        statusBar.setHints(Array(hints.prefix(3)) + ["⌘/ all actions"])
+        if canvas.graphicSectionSelection != nil {
+            hints = [Hint("⌘L", "describe the marked section", "view.lens"), Hint("⌥drag", "another range"), Hint("⎋", "clears")]
+        } else if noteInput.expression != nil {
+            hints = [Hint("⇥", "completes"), Hint("⏎", "places it"), Hint("␣", "another word")]
+        } else if hasSelection, window?.firstResponder !== canvas {
+            hints = [Hint("click the score", "for note keys"), Hint("⌘J", "next pane", "pane.focusNext")]
+        } else {
+            hints = ScoreHints.hints(for: hintSelection, learning: learning)
+            if hasSelection, !learning.isLearned(Self.shiftLayerID) { hints.append(Hint("hold ⇧", "more")) }
+        }
+        if case .errors = score.status { hints.insert(Hint("errors", "are underlined in the source"), at: 0) }
+        if canvas.legendInView || activeFile.url.lastPathComponent == FrontMatter.fileName {
+            hints.insert(Hint("␣ f a", "arrange legend", "file.arrangeLegend"), at: 0)
+        }
+        statusBar.setHints(hints + [Hint("⌘/", "all actions", "help.context")])
+    }
+
+    /// Counts towards the ⇧ layer being known: it was held to look.
+    static let shiftLayerID: CommandID = "help.shiftLayer"
+
+    /// What kind of thing is selected, for the hint bar.
+    private var hintSelection: ScoreHints.Selection {
+        if mouseInsertion != nil || noteInput.armedDuration != nil || enteringNotes { return .entering }
+        guard hasSelection else { return .none }
+        if selectedCue() != nil { return .cue }
+        if selectedCollection() != nil { return .collection }
+        if selectedSlurMark() != nil || selectedMark() != nil || selectedTempo() != nil || selectedTimeSignature() != nil { return .mark }
+        let events = Set(targets().events)
+        if events.count > 1 { return .notes }
+        if let e = events.first, tree.events.indices.contains(e), !tree.events[e].isPitched { return .rest }
+        return .note
+    }
+
+    private var shiftLayerTask: Task<Void, Never>?
+
+    /// ⇧ held alone in the score for a moment: the hint bar shows the ⇧ layer.
+    private func shiftChanged(isDown: Bool) {
+        shiftLayerTask?.cancel()
+        guard isDown, window?.firstResponder === canvas, !noteInput.isBuffering else {
+            statusBar.endLayer()
+            return
+        }
+        shiftLayerTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(450))
+            guard !Task.isCancelled, let self else { return }
+            _ = KeyTeacher.shared.noteUsed(Self.shiftLayerID, byKey: true)
+            self.statusBar.showLayer("⇧ +", ScoreHints.shiftLayer(CommandCenter.shared.keymap))
+        }
     }
 
     private func showDiagnostics() {
@@ -2472,6 +2610,7 @@ extension DocumentWindowController: ScoreCanvasDelegate {
                 let scoreEditor = ScoreEditor(tree)
                 if let cue = tree.cue(at: offset) {
                     selectCue(cue, name: "Cue \(cue.label) selected")
+                    revealHandler(of: cue, clicked: link)
                     return
                 }
                 if let mark = scoreEditor.slurMark(at: offset) {
@@ -2889,7 +3028,8 @@ private final class Box<T> {
 extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
     @objc func performCommand(_ sender: Any?) {
         guard let id = (sender as? NSMenuItem)?.commandID else { return }
-        run(id)
+        // A menu's key equivalent is the command's own key; a click is not.
+        run(id, byKey: NSApp.currentEvent?.type == .keyDown)
     }
 
     /// Only Revert to Checkpoint… greys out: without a working git there
@@ -2916,9 +3056,11 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
                               checkpointsKept: ScoreDocument.checkpointGit != nil)
     }
 
-    /// Runs a catalog command. Menus, chords and the palette all end here.
-    func run(_ id: CommandID) {
-        if hasPendingNoteInput, id != "edit.undo", id != "edit.redo" { afterNoteInput { [weak self] in self?.run(id) }; return }
+    /// Runs a catalog command. Menus, chords, the palette and score keys all
+    /// end here; `byKey`: run by its own key, which counts towards knowing
+    /// it. Any other way earns a tip naming the key (`KeyTeacher`).
+    func run(_ id: CommandID, byKey: Bool = false) {
+        if hasPendingNoteInput, id != "edit.undo", id != "edit.redo" { afterNoteInput { [weak self] in self?.run(id, byKey: byKey) }; return }
         let center = CommandCenter.shared
         if let spec = center.spec(id), !spec.isAvailable(in: commandContext) {
             statusBar.flash(Self.unavailableMessage(spec))
@@ -2927,6 +3069,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         }
         guard structureTask == nil else { statusBar.flash("Finish or cancel score preparation first"); return }
         center.palette.noteUsed(id)
+        if let tip = KeyTeacher.shared.noteUsed(id, byKey: byKey) { statusBar.teach(keys: tip.keys, tip.text) }
         let selected = targets().events
         let pitched = selected.filter { tree.events[$0].isPitched }
         let editor = ScoreEditor(tree)
@@ -2967,10 +3110,22 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         case "add.crescendo": apply(editor.toggleSpan(open: "\\<", close: "\\!", events: selected, name: "Crescendo"))
         case "add.decrescendo": apply(editor.toggleSpan(open: "\\>", close: "\\!", events: selected, name: "Decrescendo"))
         case "add.tie": apply(editor.togglePostEvent("~", events: pitched))
-        case "add.staccato": apply(editor.togglePostEvent("-.", events: pitched))
-        case "add.accent": apply(editor.togglePostEvent("->", events: pitched))
-        case "add.tenuto": apply(editor.togglePostEvent("--", events: pitched))
-        case "add.fermata": apply(editor.togglePostEvent("\\fermata", events: selected))
+        case _ where NotationMarks.mark(id) != nil: applyMark(NotationMarks.mark(id)!)
+        case "add.box": insertGraphic(id: "aleatoric-box", ghost: .box)
+        case "add.arrow": insertGraphic(id: "arrow", ghost: .arrow)
+        case "add.timeField": showTimeFieldPicker()
+        case "add.syncLine":
+            // A bar line takes no time: it never grows an unmetered bar.
+            if let first = selected.min() {
+                let edit = editor.toggleSyncLine(before: first)
+                let at = engravedPositions(tree.events[first].range), gone = edit.map(removedPositions) ?? []
+                let path = activeFile.url.path, before = activeFile.text
+                apply(edit, collection: true)
+                if activeFile.text != before {
+                    if gone.isEmpty { canvas.provisionalSpan(from: at, to: at, path: path, kind: .syncLine) }
+                    else { canvas.provisionalHide(gone, path: path) }
+                }
+            }
         case "add.dynamic": showDynamicPicker(events: selected)
         case "add.tuplet": showTupletPicker(events: selected)
         case "add.clef": showClefPicker(events: selected)
@@ -3007,7 +3162,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         case "edit.selectAll": NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: self)
         case "edit.up": perform(.move(.step(1)))
         case "edit.down": perform(.move(.step(-1)))
-        case "edit.duration": statusBar.flash("Type 1 2 4 8 16 32 in the score: it changes the selection, or arms the next note")
+        case "edit.duration": statusBar.flash("Type 1 2 4 8 16 32 (11 for a breve) in the score: it changes the selection, or arms the next note")
         case "edit.dot": perform(.toggleDot)
         case "edit.disarm":
             noteInput.arm(nil)
@@ -3116,7 +3271,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         case .errors: return "No errors: the score compiles cleanly"
         case .severalFiles: return "This score is a single file"
         case .scoreFocus: return "\(spec.title) works in the score: ⌘J to focus it"
-        case .supercollider: return "\(spec.title) works in the SuperCollider pane: ␣ p c shows it"
+        case .supercollider: return "\(spec.title) works in the SuperCollider pane: ⌃5 shows it"
         case .agentWorking: return "No agent is working"
         case .checkpoints: return Self.noCheckpointsMessage
         case .always: return spec.title
@@ -3155,9 +3310,11 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if event.type == .flagsChanged {
             help.optionChanged(isDown: flags == .option)
+            shiftChanged(isDown: flags.subtracting([.capsLock, .numericPad, .function]) == .shift)
             return false
         }
         help.optionChanged(isDown: false)
+        shiftChanged(isDown: false)
         if hasPendingNoteInput, event.charactersIgnoringModifiers?.lowercased() == "z", flags.contains(.command) {
             requestNoteHistory(redo: flags.contains(.shift))
             return true
@@ -4964,7 +5121,10 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         let moment = (here["selection"]?["at"]?["moment"] ?? here["moment"])?.string.flatMap(Rational.init(parsing:))
         let bar = here["selection"]?["at"]?["bar"]?.int ?? here["bar"]?.int
         let seconds = moment.flatMap { m in score.timingLog.map { TempoMap($0).seconds(at: m) } }
-        let point = PatchContext.Point(bar: bar, moment: moment, cue: cue, seconds: seconds)
+        // A selected cue is the point exactly: its own handler, not the one before.
+        let r = selectionUTF8()
+        let selectedCue = tree.cue(at: r.lowerBound).flatMap { $0.command == r ? $0.label : nil }
+        let point = PatchContext.Point(bar: bar, moment: moment, cue: cue ?? selectedCue, seconds: seconds)
         return PatchContext.describe(score: score.url, patch: patch, sheet: score.cueSheet, at: point,
                                      collections: score.timingLog.map(PatchContext.collections(in:)) ?? [], scoreContext: here,
                                      lexicon: SCLexicon.load(project: score.url.deletingLastPathComponent()))
@@ -5381,7 +5541,9 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
 
     /// The Lexicon pane's "Insert over Selection": the graphic from the
     /// first selected event to the last, its include wired into the root.
-    private func insertGraphic(_ entry: LexiconEntry) {
+    private func insertGraphic(_ entry: LexiconEntry) { insertGraphic(id: entry.id) }
+
+    private func insertGraphic(id: String, params: String = "()", ghost: ScoreCanvasView.SpanGhost? = nil) {
         let events = targets().events
         guard let first = events.min(), let last = events.max(), last > first else {
             statusBar.flash("Select the notes or skips the graphic should span (at least two)")
@@ -5389,12 +5551,16 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
             return
         }
         let text = editor.text
+        // The ghost: drawn at once from the notes' glyphs, before the edit.
+        let ghostFrom = engravedPositions(tree.events[first].range), ghostTo = engravedPositions(tree.events[last].range)
+        let ghostPath = activeFile.url.path
         let start = ScoreContext.lineAndCharacter(of: tree.events[first].range.lowerBound, in: text)
         let stop = ScoreContext.lineAndCharacter(of: tree.events[last].range.lowerBound, in: text)
         do {
-            let new = try GraphicEdit.insert(into: text, id: entry.id, params: "()", start: start, stop: stop)
+            let new = try GraphicEdit.insert(into: text, id: id, params: params, start: start, stop: stop)
             applyText(EngravingSettingsDocument.span(from: Array(text.utf8), to: Array(new.utf8)), to: activeFile,
-                      name: "Insert \(entry.id)")
+                      name: "Insert \(id)")
+            if let ghost { canvas.provisionalSpan(from: ghostFrom, to: ghostTo, path: ghostPath, kind: ghost) }
             let lex = Lexicon.load(Lexicon.standardScopes(project: score.url.deletingLastPathComponent()))
             let used = Set(score.files.flatMap { LexiconUse.find(in: $0.text).map(\.id) })
             try Data(lex.includeFile(for: used).utf8).write(to: score.url.deletingLastPathComponent().appendingPathComponent("lexicon.ily"), options: .atomic)
@@ -5404,7 +5570,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
                 applyText(EngravingSettingsDocument.span(from: Array(root.utf8), to: Array(withInclude.utf8)), to: score.root,
                           name: "Include the Lexicon")
             }
-            statusBar.flash("Inserted \(entry.id); its params are in the source")
+            statusBar.flash("Inserted \(id); its params are in the source")
         } catch {
             statusBar.flash("\(error)")
             NSSound.beep()
@@ -5775,6 +5941,20 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
     }
 
+    /// ⇧F: a time field over the selection, its duration picked or typed
+    /// ("12" becomes 12″).
+    private func showTimeFieldPicker() {
+        let presets = ["5″", "10″", "15″", "20″", "30″", "45″", "1′", "ca. 10″", "ca. 20″", "ca. 30″"]
+        showEntryPicker(placeholder: "Duration of the time field — or type one: 12, ca. 8″, 0′40″",
+                        presets: presets.map { ($0, $0, nil) },
+                        custom: { typed in
+                            let t = typed.trimmingCharacters(in: .whitespaces)
+                            return t.allSatisfy({ $0.isNumber || $0 == "." }) && !t.isEmpty ? t + "″" : t
+                        }) { [weak self] duration in
+            self?.insertGraphic(id: "time-field", params: "((duration . \"\(Self.escaped(duration))\"))", ghost: .timeField(duration))
+        }
+    }
+
     private func showTextPicker(events: [Int]) {
         let words = ["dolce", "espressivo", "cantabile", "legato", "leggiero", "sul pont.", "sul tasto", "pizz.", "arco",
                      "rit.", "accel.", "a tempo", "poco a poco"]
@@ -5850,6 +6030,44 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         setSelection(utf8: cue.command)
         window?.makeFirstResponder(canvas)
         statusBar.flash("\(name) · ⌫ deletes it")
+    }
+
+    private func isShowing(_ content: PaneContent) -> Bool {
+        let layout = panes.layout
+        return layout.contents.indices.contains { layout.contents[$0] == content && !layout.isCollapsed($0) }
+    }
+
+    /// A cue clicked while the patch is open and the .ly source is not: the
+    /// patch pane puts its caret on the first line of the cue's handler
+    /// (its `// @pondside cue` header, or a handler written outside the
+    /// markers). With the source open, the source keeps the link.
+    private func revealHandler(of cue: ScoreCue, clicked link: PointAndClickLocation) {
+        guard isShowing(.supercollider), !isShowing(.lilypond), let scPane else { return }
+        let cues = score.cueSheet?.cues.filter { $0.name == cue.label } ?? []
+        let sheetCue = cues.first { $0.source.map { PathMatching.same($0.file, link.path) && $0.line == link.line } ?? false }
+            ?? cues.first
+        let id = sheetCue?.id ?? "cue-\(cue.label)"
+        let handler = sheetCue?.handler ?? CueSheet.handlerName(cue.label)
+        var line = HandlerSync.handlerLine(id: id, handler: handler, in: scPane.editor.string)
+        // The pane may be showing another .scd: look in the score's patch too.
+        let patch = SuperColliderPane.initialFile(for: score.url).standardizedFileURL
+        if line == nil, scPane.fileURL != patch, let text = try? String(contentsOf: patch, encoding: .utf8),
+           HandlerSync.handlerLine(id: id, handler: handler, in: text) != nil {
+            scPane.open(patch)
+            line = HandlerSync.handlerLine(id: id, handler: handler, in: scPane.editor.string)
+        }
+        guard let line else {
+            statusBar.flash("Cue \(cue.label) selected · no handler for it in \(scPane.fileURL.lastPathComponent) · ⌫ deletes it")
+            return
+        }
+        let editor = scPane.editor
+        let source = SourceText(editor.string)
+        guard let r = source.lineRange(line + 1) else { return }
+        let caret = NSRange(location: source.utf16Offset(of: r.lowerBound), length: 0)
+        editor.setSelectedRange(caret)
+        editor.scrollRangeToVisible(caret)
+        editor.showFindIndicator(for: NSRange(location: caret.location, length: r.isEmpty ? 0 : source.utf16Offset(of: r.upperBound) - caret.location))
+        statusBar.flash("Cue \(cue.label) selected · its handler is at line \(line + 1) of \(scPane.fileURL.lastPathComponent) · ⌫ deletes it")
     }
 
     private func deleteCue(_ cue: ScoreCue) {
@@ -6418,7 +6636,7 @@ extension DocumentWindowController {
         let short = request.count > 28 ? String(request.prefix(27)) + "…" : request
         queuedRequests.append((short, run))
         let n = queuedRequests.count
-        statusBar.flash("Queued “\(short)”: \(n == 1 ? "it runs next" : "\(n) waiting") · ␣ e k stops them all")
+        statusBar.flash("Queued “\(short)”: \(n == 1 ? "it runs next" : "\(n) waiting") · ⌘⌥. stops them all")
         updateStatus()
     }
 
@@ -6440,7 +6658,7 @@ extension DocumentWindowController {
         updateStatus()
     }
 
-    /// Cancels whatever the agent is doing (⌘⌥., ␣ e k, the status bar's
+    /// Cancels whatever the agent is doing (⌘⌥., the status bar's
     /// Stop). A lens request is interrupted and its conversation kept, so
     /// the next request resumes it; a patch migration's process is ended.
     /// Files it already changed stay changed: ␣ e z puts them back.

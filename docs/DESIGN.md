@@ -812,12 +812,12 @@ terminal:
   until an engraving started after its last write has finished, so the
   reply never arrives over the old pages; then its one-line reply is
   flashed there. ⌘Z (or ␣ e z) puts back the files it changed, as
-  one undo step on the active file's stack, and ␣ e k stops it.
+  one undo step on the active file's stack, and ⌘⌥. stops it.
 - **One conversation per window** (`AgentSession`), so follow-ups ("taller",
   "the other one") have the earlier requests in context:
   - **Claude Code** runs as one process kept open (`claude -p --input-format
     stream-json`); each request is a message on its stdin. If the process
-    stops (␣ e k, 30 minutes idle, a crash), the next request starts it
+    stops (⌘⌥., 30 minutes idle, a crash), the next request starts it
     again with `--resume <session>`, and the conversation carries on.
   - **opencode** runs as one process kept open too: `opencode acp`, the
     Agent Client Protocol (JSON-RPC on stdin/stdout). Pondside sends
@@ -826,7 +826,7 @@ terminal:
     starts a new one, logged), then a `session/prompt` per request.
     `session/update` streams text and tool calls into the log and the status
     bar; `session/request_permission` is answered "allow" (as `--auto`);
-    ␣ e k sends `session/cancel` and the process keeps running. (`opencode
+    ⌘⌥. sends `session/cancel` and the process keeps running. (`opencode
     run --attach` wasn't reliable in 1.19.4; ACP is opencode's supported
     integration for editors.)
   - **No cutoff.** Both agents compact a long conversation themselves, so
@@ -852,7 +852,7 @@ as macOS settings windows do. The installer can install either agent
 (Claude Code or opencode) with the vendor's own script, pinned by version
 and script checksum (`scripts/installer/versions.env`).
 
-**Agent Log (⌘⌥A, ␣ v a).** Every agent run the app starts (lens requests,
+**Agent Log (⌘⌥A).** Every agent run the app starts (lens requests,
 patch refactors) is logged as JSONL in `~/Library/Logs/Pondside/agents.jsonl`
 (`AgentLog`, portable): the command line, the prompt, the context sent, each
 tool call and reply from the agent's event stream, stderr, exit status,
@@ -919,7 +919,10 @@ Edit › Ask the Patch Agent…, ␣ e p). Four decisions shape it:
    intent under each item (`patch_note`), each stamped with its code's
    hash and flagged stale when the code changes. The agent reads it first
    and opens only the lines it needs; ␣ e N starts a new conversation and
-   loses little.
+   loses little. What either agent works out about the tools themselves
+   (gotchas, syntax) goes in the discoveries files instead (docs/API.md,
+   "Discoveries"): the project's in every context, the global one in
+   Application Support behind `discovery_search`.
 2. **The point maps to a cue.** `patch_context` (the app's
    `document.patchContext`) gives the cue at or before the point, its
    handler's code numbered, its window until the next cue, what the
@@ -1111,7 +1114,7 @@ second score file.
 
 ### Engraving Settings
 
-File › Engraving Settings… (`⌘⇧E`, `␣ f s`) is a floating panel, because
+File › Engraving Settings… (`⌘⇧E`) is a floating panel, because
 people change a setting and watch the score. It holds LilyPond's
 score-wide settings in seven groups:
 
@@ -1174,6 +1177,10 @@ Separate silent layout tracks are mapped onto the musical boundaries;
 finite spacer `\repeat unfold` bodies are expanded, grouped bar checks
 need not match the music's bar checks, and `\pondsideLayout` keeps
 evaluated rhythmic slots anchored to the shared `pondsideTimeline`.
+A slot's written length need not match the time it stands for (a meter
+changed in unmetered entry leaves a layout skip at its old length), so
+`q`, `k` and collection moves read a layout voice's moments from its
+anchors, and a skip they split is rewritten in the time it covers.
 The lower-level source-only importer uses `\pondsideSpace` anchors.
 Automatic line/page policy and spacing sections stay local; explicit
 breaks at boundaries are collected from every supported stream.
@@ -1298,7 +1305,7 @@ the selected shared measure's definition.
 - **Panes:** the Lexicon pane (§4). Agents run in the Terminal pane:
   opening a score writes `.mcp.json`, `opencode.json` and `.codex/config.toml` beside it, so
   `claude` or `opencode` there reaches Pondside through `pondside mcp`.
-- **Pane collapse** (⌥C, `␣ p f`; 2026-11-05): a pane folds to its edge
+- **Pane collapse** (⌥C; 2026-11-05): a pane folds to its edge
   (the last to the trailing edge, the others to the leading edge) and the
   open panes share the window; at least one stays open. Each open pane has
   a small borderless button in the title bar strip above it, at the corner
@@ -1376,7 +1383,7 @@ score.
 
 ## 11. Score Setup: staves, cover page, notes and legend (2026-10-31)
 
-File › Score Setup… (`⌘⇧U`, `␣ f u`) is a floating panel like Engraving
+File › Score Setup… (`⌘⇧U`) is a floating panel like Engraving
 Settings, with four pages: Staves, Cover Page, Notes and Legend. It keeps
 no state. Each control is a minimal edit of the root, a file it includes,
 or `front-matter.ily`, undoable in that file's history.
@@ -1577,7 +1584,7 @@ handles on the legend's pages; ⎋ ends it.
   - A user's own `OPENCODE_CONFIG_CONTENT` still wins. Changing the model
     starts a new conversation. "opencode's default" leaves the choice to
     opencode's config.
-- **Stopping.** Edit › Stop Agent (⌘⌥., `␣ e k`, enabled only while an
+- **Stopping.** Edit › Stop Agent (⌘⌥., enabled only while an
   agent works), and a Stop Agent button in the status bar beside what the
   agent is doing.
   - A lens request is interrupted with `session/cancel`; the conversation is
@@ -1779,7 +1786,12 @@ carried it when nothing else (`\edesc`, a dynamic) rides on that skip
 (`ScoreEditor.deleteCue`). Labels are not renumbered: the patch's handlers
 are named by them (`~cue[\cue12]`). The patch gains the new cue's stub,
 and comments out a deleted cue's handler, at the next mockup
-(`HandlerSync`, docs/SUPERCOLLIDER.md).
+(`HandlerSync`, docs/SUPERCOLLIDER.md). With the patch pane open and the
+LilyPond source pane not, the click also puts the patch's caret on the
+first line of the cue's handler: its `// @pondside cue` header, else a
+handler written outside the markers (`HandlerSync.handlerLine`), opening
+the score's patch if the pane shows another `.scd`. With the source open,
+the source keeps the link.
 
 ## Appendix A. Corrections to the brief (decided 2026-10-27)
 
@@ -2104,3 +2116,74 @@ vocabulary (multi-word: `poco a p` → `poco a poco`), then commands; ⇥ or →
 accepts it. A dynamic ending the input is not completed. The menu's Add
 Expression takes the same syntax. A click on an expression selects it as a
 dynamic mark ("Expression"), so ⌫ deletes it.
+
+## 16. One-key notation and keys that teach themselves (2026-11-10)
+
+The leader chords were a second language to learn. Now nearly everything
+in the score is one key, and the leader (`␣`) keeps only rare commands
+with no quicker key (migrations, checkpoints, agent conversations, some
+SuperCollider items). `KeyboardAuditTests` fails if a command with a
+shortcut or a score key also has a chord.
+
+**Marks** (`PondsideCore/Editing/Marks.swift`, `NotationMarks`). Each key
+is a family. Pressing it again steps to the next variant and then removes
+the mark, and the status line names the next step ("Fermata · u again:
+short fermata"):
+
+| key | family |
+|---|---|
+| `'` | staccato → staccatissimo |
+| `"` | tenuto → portato |
+| `v` | accent → marcato |
+| `u` | fermata → short → square (`\longfermata`) → very long; rests too |
+| `/` | caesura (`\caesura`, railroad tracks) |
+| `o` | harmonic (`\flageolet`) → open |
+| `+` | stopped → snap pizzicato |
+| `n` | down-bow → up-bow |
+| `w` | trill → mordent → prall → turn |
+| `z` | tremolo, 3 → 2 → 1 strokes (`:N` from the note value) |
+| `l` | l.v. · `⇧G` glissando · `⇧W` arpeggio |
+
+**Score keys** (`ScoreKeys`). `t` tuplet. The ⇧ layer opens what its letter
+names: ⇧C clef, ⇧M meter, ⇧K key, ⇧T tempo, ⇧X text, ⇧D dynamics, ⇧N add
+bar, ⇧E edit in source, ⇧H hide. Contemporary notation: ⇧B aleatoric box,
+⇧A arrow (new Lexicon entry `arrow`, with optional `from`/`to` text such as
+"ord." and "s.p."), ⇧F time field (new entry `time-field`, a bracket with
+its duration in seconds; it is drawn only, so pair it with `timed-fermata`
+for playback), and ⇧S sync line (`\bar ";"` before the selection, dotted
+through every staff, takes no time). `⌘←` and `⌘→` go to the first and last
+note. Caps Lock alone never turns note letters into the ⇧ layer.
+
+**Teaching on the fly.**
+- The hint bar shows only what the current selection's keys do (nothing
+  selected, entering notes, a note, a rest, several notes, a collection, a
+  cue, a mark), with keys in the accent colour (`ScoreHints`).
+- Keys the user has used three times count as learned (`KeyLearning`,
+  stored in the app's preferences) and drop out of the bar, so the bar
+  moves on to keys not yet learned and gets less cluttered over time.
+- A command run from the menu, the palette or a chord shows "Next time
+  ⇧C Add Clef…" in the hint bar, at most three times per command.
+- Holding ⇧ alone in the score for half a second shows the whole ⇧ layer.
+- Menus come from the catalog and show each score key. Add groups its
+  items into Marks and Contemporary submenus.
+- The palette matches a title's initials ("as" Add Slur, "ge" Go to Error),
+  as the old chords did.
+
+**Shown at once.** Every one of these edits appears in the same frame,
+before LilyPond answers:
+- **Ghosts on the page** (`PageGhost`, `ScoreCanvasView.provisionalMark` and
+  `provisionalSpan`) are drawn in ghost ink, as the provisional notes are.
+  Each mark is its SMuFL glyph in Bravura (`MarkGhost`), or its words
+  (l.v., gliss.): above the note, on the stem for tremolo strokes, after
+  the note for caesuras and breath marks. Pressing the key again swaps the
+  ghost. Whatever the edit takes out of the source leaves the page at
+  once (`provisionalHide`). ⇧B, ⇧A, ⇧F and ⇧S draw a ghost box, arrow,
+  time-field bracket and dotted sync line from the selected notes' glyphs.
+  A mark typed as LilyPond after `\` (`\fermata⏎`, `^.`) gets the same
+  ghosts. The next engraving replaces all of them.
+- **The lens** reopens after every edit, as before. Its MusicXML now
+  carries fermata shapes, harmonics, arpeggios, glissandi, and the
+  caesuras and breath marks written after a note. Its renderer has no
+  trills, mordents, turns or single-note tremolos, and the graphics are
+  Lexicon entries it cannot draw. For those, the page ghost is the
+  preview.

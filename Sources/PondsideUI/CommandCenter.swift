@@ -105,6 +105,33 @@ final class CommandCenter {
     }
 }
 
+/// What the user has learnt of the keys (`KeyLearning`), kept in the app's
+/// preferences across windows and launches.
+@MainActor
+final class KeyTeacher {
+    static let shared = KeyTeacher()
+    private static let defaultsKey = "PondsideKeyLearning"
+    private(set) var learning: KeyLearning
+
+    private init() {
+        learning = KeyLearning(serialized: UserDefaults.standard.string(forKey: Self.defaultsKey) ?? "")
+    }
+
+    /// Notes a use; returns the key to teach when the command ran some
+    /// other way than its key and is worth a tip.
+    func noteUsed(_ id: CommandID, byKey: Bool) -> (keys: String, text: String)? {
+        learning.noteUsed(id, byKey: byKey)
+        var tip: (String, String)?
+        if !byKey, let spec = CommandCenter.shared.spec(id), learning.tip(after: spec) != nil {
+            tip = (spec.shortcut?.description ?? spec.keys.first ?? "", spec.title + (spec.shortcut == nil ? " (in the score)" : ""))
+        }
+        UserDefaults.standard.set(learning.serialized, forKey: Self.defaultsKey)
+        return tip
+    }
+
+    func isLearned(_ id: CommandID) -> Bool { learning.isLearned(id) }
+}
+
 /// Anything in the responder chain that runs catalog commands.
 @MainActor
 @objc protocol CommandResponder {

@@ -25,6 +25,20 @@ final class NoteInputTests: XCTestCase {
         XCTAssertEqual(input.armedDuration, DurationValue(log: 0))
     }
 
+    func testDoubleWholeNoteIsOneOneWithinTheWindow() {
+        var input = NoteInput()
+        XCTAssertEqual(input.handle(ch("1"), now: 0), [.setDuration(DurationValue(log: 0)), .buffer("1")])
+        XCTAssertEqual(input.handle(ch("1"), now: 0.3), [.setDuration(DurationValue(log: -1)), .buffer("")])
+        XCTAssertEqual(input.armedDuration?.text, "\\breve")
+        // After the window, "1" twice is a whole note twice.
+        _ = input.handle(ch("1"), now: 10)
+        XCTAssertEqual(input.handle(ch("1"), now: 20), [.setDuration(DurationValue(log: 0)), .buffer("1")])
+        // A dotted breve.
+        _ = input.handle(ch("1"), now: 20.2)
+        _ = input.handle(ch("."), now: 20.3)
+        XCTAssertEqual(input.armedDuration?.text, "\\breve.")
+    }
+
     func testPitchesRestsAndMoves() {
         var input = NoteInput()
         XCTAssertEqual(input.handle(ch("g"), now: 0), [.insertNote(step: 4)])
