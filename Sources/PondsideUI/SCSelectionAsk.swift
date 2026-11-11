@@ -1,12 +1,12 @@
 import AppKit
 
 /// A small mark beside lines selected in the SuperCollider editor, another
-/// way to the patch agent: faint until hovered, gone with the selection.
-/// Clicked, it opens into one line for a request about those lines
+/// way to the patch agent: visible beside the code, gone with the selection.
+/// Clicked, it opens into a growing request about those lines
 /// (↩ sends, ⎋ closes and returns to the code).
 @MainActor
 final class SCSelectionAsk: NSView, NSTextFieldDelegate {
-    static let chipSize = NSSize(width: 24, height: 20)
+    static let chipSize = NSSize(width: 28, height: 24)
     static let cardSize = NSSize(width: 400, height: 58)
 
     /// The request, when ↩ is pressed.
@@ -15,7 +15,10 @@ final class SCSelectionAsk: NSView, NSTextFieldDelegate {
     var onClose: (() -> Void)?
     /// Called when it opens, so the owner can place the card.
     var onExpand: (() -> Void)?
+    /// Typing or resizing should reveal the request in the editor.
+    var onTyping: (() -> Void)?
     private(set) var expanded = false
+    private var inputHeight: CGFloat = 24
 
     private let icon = NSImageView()
     private let field = NSTextField()
@@ -27,10 +30,14 @@ final class SCSelectionAsk: NSView, NSTextFieldDelegate {
         wantsLayer = true
         layer?.borderWidth = 1
         icon.image = NSImage(systemSymbolName: "sparkle", accessibilityDescription: "Ask the patch agent")
-        icon.symbolConfiguration = .init(pointSize: 10, weight: .medium)
+        icon.symbolConfiguration = .init(pointSize: 13, weight: .semibold)
         icon.contentTintColor = Theme.accent
         field.font = Theme.bodyFont
         field.placeholderString = "Ask the patch agent about these lines… e.g. slower attack, add a filter sweep"
+        field.usesSingleLineMode = false
+        field.cell?.wraps = true
+        field.cell?.isScrollable = false
+        field.maximumNumberOfLines = 4
         field.delegate = self
         field.focusRingType = .none
         field.bezelStyle = .roundedBezel
@@ -58,15 +65,16 @@ final class SCSelectionAsk: NSView, NSTextFieldDelegate {
 
     func collapse() {
         expanded = false
+        inputHeight = 24
         field.stringValue = ""
         field.isHidden = true
         caption.isHidden = true
         icon.isHidden = false
         setFrameSize(Self.chipSize)
         layer?.cornerRadius = Self.chipSize.height / 2
-        layer?.backgroundColor = Theme.chrome.withAlphaComponent(0.85).cgColor
-        layer?.borderColor = Theme.separator.cgColor
-        alphaValue = 0.45
+        layer?.backgroundColor = Theme.chrome.cgColor
+        layer?.borderColor = Theme.accent.withAlphaComponent(0.65).cgColor
+        alphaValue = 0.9
         toolTip = "Ask the patch agent about these lines"
         needsLayout = true
     }
@@ -93,8 +101,8 @@ final class SCSelectionAsk: NSView, NSTextFieldDelegate {
         let b = bounds
         let s = icon.intrinsicContentSize
         icon.frame = NSRect(x: (b.width - s.width) / 2, y: (b.height - s.height) / 2, width: s.width, height: s.height)
-        field.frame = NSRect(x: 8, y: 7, width: b.width - 16, height: 24)
-        caption.frame = NSRect(x: 11, y: 35, width: b.width - 22, height: 16)
+        field.frame = NSRect(x: 8, y: 7, width: b.width - 16, height: inputHeight)
+        caption.frame = NSRect(x: 11, y: 11 + inputHeight, width: b.width - 22, height: 16)
     }
 
     // MARK: Mouse
@@ -114,7 +122,7 @@ final class SCSelectionAsk: NSView, NSTextFieldDelegate {
 
     override func mouseExited(with event: NSEvent) {
         guard !expanded else { return }
-        animator().alphaValue = 0.45
+        animator().alphaValue = 0.9
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -128,6 +136,24 @@ final class SCSelectionAsk: NSView, NSTextFieldDelegate {
     override func accessibilityPerformPress() -> Bool {
         expand()
         return true
+    }
+
+    func controlTextDidChange(_ notification: Notification) {
+        guard expanded else { return }
+        let text = field.currentEditor()?.string ?? field.stringValue
+        let font = field.font ?? Theme.bodyFont
+        let lineHeight = ceil(font.ascender - font.descender + font.leading)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byWordWrapping
+        let measured = (text + " ").boundingRect(
+            with: NSSize(width: max(1, bounds.width - 24), height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: font, .paragraphStyle: paragraph]).height
+        inputHeight = max(24, min(ceil(measured), lineHeight * 4) + 6)
+        setFrameSize(NSSize(width: bounds.width, height: inputHeight + 34))
+        needsLayout = true
+        layoutSubtreeIfNeeded()
+        onTyping?()
     }
 
     // MARK: Keys
