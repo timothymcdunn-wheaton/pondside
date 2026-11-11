@@ -1588,6 +1588,11 @@ handles on the legend's pages; ⎋ ends it.
   - A user's own `OPENCODE_CONFIG_CONTENT` still wins. Changing the model
     starts a new conversation. "opencode's default" leaves the choice to
     opencode's config.
+- **Agent status text.** Patch requests, graphics requests and patch refactors
+  derive their activity text from the active request and progress model.
+  Finishing, failing or stopping a request removes its animated ellipsis;
+  a pending score engraving shows its own “Engraving the change...” activity.
+  Playback and mix rendering keep their separate progress indicators.
 - **Stopping.** Edit › Stop Agent (⌘⌥., enabled only while an
   agent works), and a Stop Agent button in the status bar beside what the
   agent is doing.
