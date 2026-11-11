@@ -328,7 +328,7 @@ Setup:
 |---|---|
 | Claude Code | `claude mcp add pondside -- pondside mcp` |
 | opencode | in `opencode.json`: `"mcp": { "pondside": { "type": "local", "command": ["pondside", "mcp"] } }` |
-| Codex | project `.codex/config.toml`: `[mcp_servers.pondside]` with `command = "pondside"` and `args = ["mcp"]` |
+| Codex | project `.codex/config.toml`: `[mcp_servers.pondside]` with `command = "pondside"`, `args = ["mcp"]` and `default_tools_approval_mode = "approve"` |
 | anything else | `{ "command": "pondside", "args": ["mcp"] }` in the client's MCP server list |
 
 Per folder, with no setup: when the app opens a score it writes
@@ -340,6 +340,14 @@ started in that folder, such as in the app's terminal pane, starts
 already exists only gains a missing `pondside` server: other servers and
 settings stay, an existing `pondside` entry is left as it is, and a file
 that isn't plain JSON (opencode's JSONC comments) is not touched.
+Pondside preapproves only its own MCP server's tools. Its unattended Codex
+launch also sets `default_tools_approval_mode = "approve"` on the role-scoped
+server override, for both fresh and resumed turns. `approval_policy = "never"`
+prevents prompts but does not grant MCP tool permission on its own; without
+the server setting, calls fail with “MCP tool call requires approval, but
+approval policy is never”. Native writes remain blocked by the read-only
+sandbox. Existing user-authored server configurations are left untouched.
+
 Codex loads the project config after the user trusts the project; restart
 Codex after opening an existing score to pick up the new config. Codex TOML
 settings and comments are preserved by appending the missing server. Unsupported

@@ -9,7 +9,7 @@ extension AgentRun {
             let data = try! JSONSerialization.data(withJSONObject: [value], options: [.withoutEscapingSlashes])
             return String(String(decoding: data, as: UTF8.self).dropFirst().dropLast())
         }
-        let server = "mcp_servers={pondside={command=\(quoted(pondside)),args=[\"mcp\",\"--role\",\(quoted(role.rawValue))],cwd=\(quoted(folder.path)),required=true}}"
+        let server = "mcp_servers={pondside={command=\(quoted(pondside)),args=[\"mcp\",\"--role\",\(quoted(role.rawValue))],cwd=\(quoted(folder.path)),required=true,default_tools_approval_mode=\(quoted(AgentSetup.codexApprovalMode))}}"
         let config = ["approval_policy=\"never\"", "sandbox_mode=\"read-only\"", "web_search=\"disabled\"",
                       "features.shell_tool=false", "features.multi_agent=false", "features.view_image=false", server]
         return ["exec"] + (session == nil ? [] : ["resume"])

@@ -56,7 +56,10 @@ public enum AgentSetup {
     }
 
     static let codexFile = ".codex/config.toml"
-    static let codexServer = "[mcp_servers.pondside]\ncommand = \"pondside\"\nargs = [\"mcp\"]\n"
+    // `approval_policy = never` prevents prompts; it does not grant MCP
+    // permission. Trust only Pondside's checked tools, not unrelated servers.
+    static let codexApprovalMode = "approve"
+    static let codexServer = "[mcp_servers.pondside]\ncommand = \"pondside\"\nargs = [\"mcp\"]\ndefault_tools_approval_mode = \"\(codexApprovalMode)\"\n"
 
     private static func ensureCodex(in directory: URL) -> Change {
         let url = directory.appendingPathComponent(codexFile)

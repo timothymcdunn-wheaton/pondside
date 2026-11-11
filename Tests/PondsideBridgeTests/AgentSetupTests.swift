@@ -87,6 +87,7 @@ final class AgentSetupTests: XCTestCase {
         let parsed = try TOML.parse(text)
         XCTAssertEqual(parsed["mcp_servers"]?["pondside"]?["command"]?.string, "pondside")
         XCTAssertEqual(parsed["mcp_servers"]?["pondside"]?["args"]?.array, [.string("mcp")])
+        XCTAssertEqual(parsed["mcp_servers"]?["pondside"]?["default_tools_approval_mode"]?.string, "approve")
         XCTAssertEqual(AgentSetup.ensure(in: dir).last?.outcome, .present)
         XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), text)
     }

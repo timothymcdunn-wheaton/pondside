@@ -12,6 +12,8 @@ final class CodexAgentTests: XCTestCase {
         XCTAssertTrue(args.contains("--ignore-user-config"))
         XCTAssertTrue(args.contains("--skip-git-repo-check"))
         XCTAssertTrue(args.contains("sandbox_mode=\"read-only\""))
+        XCTAssertTrue(args.contains("approval_policy=\"never\""))
+        XCTAssertTrue(args.contains { $0.hasPrefix("mcp_servers=") && $0.contains("default_tools_approval_mode=\"approve\"") })
         XCTAssertTrue(args.contains("features.shell_tool=false"))
         XCTAssertTrue(args.contains("web_search=\"disabled\""))
         XCTAssertTrue(args.contains { $0.contains("args=[\"mcp\",\"--role\",\"patch\"]") && $0.contains("required=true") })
@@ -23,6 +25,7 @@ final class CodexAgentTests: XCTestCase {
         XCTAssertEqual(Array(args.prefix(2)), ["exec", "resume"])
         XCTAssertEqual(Array(args.suffix(2)), ["thread-123", "again"])
         XCTAssertFalse(args.contains("--last"))
+        XCTAssertTrue(args.contains { $0.hasPrefix("mcp_servers=") && $0.contains("default_tools_approval_mode=\"approve\"") })
     }
     func testCodexEventsProduceReplyThreadAndActivity() {
         let output = #"{"type":"thread.started","thread_id":"thread-123"}"# + "\n"
