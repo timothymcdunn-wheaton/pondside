@@ -143,3 +143,16 @@ quirks, `global` for what holds in any score. Search first: the same title
 replaces its entry, so update one rather than add a near-duplicate. Not
 for what the request changed (that is the patch doc's notes) or what
 a skill already says.
+
+## Inspecting project checkpoints
+
+For earlier score versions or regressions, `history_list` with the root
+`.ly` lists Pondside checkpoints. `history_read` with a revision lists its
+files; adding `path` reads the saved text, even for a file since deleted.
+`history_diff` compares `from` with `to`, or current disk contents when
+`to` is omitted. These tools only read Pondside's separate history; they
+do not restore or edit files. New checkpoints cover authored project text,
+including `.ly`/`.ily`, `.scd` patches, custom dependencies and notes; binaries,
+generated files and Pondside configuration are excluded. Older checkpoints
+may contain only score files. Apply any requested change through `edit` and
+keep the same role, selection scope and file contracts.

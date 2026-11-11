@@ -6,10 +6,16 @@ import PondsideCore
 ///
 /// A separate git repository per score, kept outside the project (its
 /// `GIT_DIR` under the app's support folder, its work tree the score's
-/// folder), records only the score's `.ly`/`.ily` files. The user's repo,
+/// folder), records authored project text (including the patch), excluding
+/// generated files, binaries and app configuration. The user's repo,
 /// index and folder are never written; deleting the history loses nothing
 /// but the checkpoints.
 public struct ShadowHistory: Sendable {
+    public static var defaultRoot: URL? {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("Pondside/History", isDirectory: true)
+    }
+
     public let gitDir: URL
     public let workTree: URL
     public let git: String
@@ -64,6 +70,12 @@ public struct ShadowHistory: Sendable {
     /// Returns whether a checkpoint was made.
     @discardableResult
     public func checkpoint(_ files: [URL], message: String = "checkpoint") async throws -> Bool {
+        try await HistoryCheckpointQueue.shared.perform(key: gitDir) {
+            try await self.recordFiles(files, message: message)
+        }
+    }
+
+    private func recordFiles(_ files: [URL], message: String) async throws -> Bool {
         if !FileManager.default.fileExists(atPath: gitDir.path) {
             try FileManager.default.createDirectory(at: gitDir.deletingLastPathComponent(), withIntermediateDirectories: true)
             _ = try await run(["init", "--quiet"])
@@ -78,6 +90,43 @@ public struct ShadowHistory: Sendable {
         return commit.status == 0
     }
 
+    /// Snapshot all authored text, including additions, deletions and renames.
+    /// Previously tracked generated files are removed from new snapshots only.
+    @discardableResult
+    public func checkpointProject(message: String = "checkpoint") async throws -> Bool {
+        try await HistoryCheckpointQueue.shared.perform(key: gitDir) {
+            try await self.recordProject(message: message)
+        }
+    }
+
+    private func recordProject(message: String) async throws -> Bool {
+        let files = try ProjectHistoryFiles.files(in: workTree)
+        if !FileManager.default.fileExists(atPath: gitDir.path) {
+            try FileManager.default.createDirectory(at: gitDir.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let initialized = try await run(["init", "--quiet"])
+            guard initialized.status == 0 else { throw Failure(initialized.stderrString) }
+        }
+        let tracked = try await run(["ls-files", "-z"])
+        guard tracked.status == 0 else { throw Failure(tracked.stderrString) }
+        let paths = try files.map { try relativePath($0) }
+        let included = Set(paths)
+        let removed = tracked.stdoutString.split(separator: "\0").map(String.init).filter { !included.contains($0) }
+        if !removed.isEmpty {
+            let removedResult = try await run(["--literal-pathspecs", "rm", "--cached", "--quiet", "--ignore-unmatch", "--"] + removed)
+            guard removedResult.status == 0 else { throw Failure(removedResult.stderrString) }
+        }
+        if !paths.isEmpty {
+            let added = try await run(["--literal-pathspecs", "add", "--force", "--"] + paths)
+            guard added.status == 0 else { throw Failure(added.stderrString) }
+        }
+        let status = try await run(["diff", "--cached", "--quiet", "--exit-code"])
+        guard status.status != 0 else { return false }
+        guard status.status == 1 else { throw Failure(status.stderrString) }
+        let commit = try await run(["commit", "--quiet", "-m", message])
+        guard commit.status == 0 else { throw Failure(commit.stderrString) }
+        return true
+    }
+
     /// Newest first.
     public func checkpoints(limit: Int = 100) async throws -> [Checkpoint] {
         guard FileManager.default.fileExists(atPath: gitDir.path) else { return [] }
@@ -88,16 +137,73 @@ public struct ShadowHistory: Sendable {
         }
     }
 
-    /// The text of `file` at `revision`.
+    /// Resolve in the shadow repository, never in the user's repository.
+    public func resolveRevision(_ revision: String) async throws -> String {
+        guard FileManager.default.fileExists(atPath: gitDir.path) else {
+            throw Failure("No checkpoints yet: Pondside makes them as you edit.")
+        }
+        let out = try await run(["rev-parse", "--verify", "--end-of-options", "\(revision)^{commit}"])
+        guard out.status == 0 else { throw Failure("no checkpoint \(revision)") }
+        return out.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func relativePath(_ file: URL) throws -> String {
+        let path = file.standardizedFileURL.path
+        guard path.hasPrefix(workTree.path + "/") else { throw Failure("history files must be inside the score's folder") }
+        return String(path.dropFirst(workTree.path.count + 1))
+    }
+
+    /// Files stored at a checkpoint, including ones no longer on disk.
+    public func files(at revision: String) async throws -> [String] {
+        let commit = try await resolveRevision(revision)
+        let out = try await run(["ls-tree", "-r", "-z", "--name-only", commit, "--"])
+        guard out.status == 0 else { throw Failure("could not list files at \(revision)") }
+        return out.stdoutString.split(separator: "\0").map(String.init)
+    }
+
+    /// The text of `file` at `revision`; the file need not still exist.
     public func text(of file: URL, at revision: String) async throws -> String {
-        let path = String(file.standardizedFileURL.path.dropFirst(workTree.path.count + 1))
-        let out = try await run(["show", "\(revision):\(path)"])
+        let path = try relativePath(file)
+        let commit = try await resolveRevision(revision)
+        let out = try await run(["show", "\(commit):\(path)"])
         guard out.status == 0 else { throw Failure("no \(path) at \(revision)") }
+        if out.stdout.starts(with: [0xff, 0xfe]) || out.stdout.starts(with: [0xfe, 0xff]),
+           let text = String(data: out.stdout, encoding: .utf16) { return text }
+        return out.stdoutString
+    }
+
+    /// A unified diff between checkpoints, or from one to files on disk.
+    /// Only files already tracked by Pondside's history participate.
+    public func diff(from revision: String, to other: String? = nil, file: URL? = nil) async throws -> String {
+        let commit = try await resolveRevision(revision)
+        var args = ["--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-color", commit]
+        if let other { args.append(try await resolveRevision(other)) }
+        args.append("--")
+        if let file { args.append(try relativePath(file)) }
+        let out = try await run(args)
+        guard out.status == 0 else { throw Failure("could not compare checkpoint \(revision)") }
         return out.stdoutString
     }
 
     public struct Failure: Error, CustomStringConvertible {
         public var description: String
         init(_ d: String) { description = d }
+    }
+}
+
+/// Debounces may cancel while a Git commit is running. Each snapshot finishes
+/// before the next writer starts, even when its original caller is cancelled.
+private actor HistoryCheckpointQueue {
+    static let shared = HistoryCheckpointQueue()
+    private var pending: [URL: Task<Bool, Error>] = [:]
+
+    func perform(key: URL, operation: @escaping @Sendable () async throws -> Bool) async throws -> Bool {
+        let previous = pending[key]
+        let task = Task {
+            _ = try? await previous?.value
+            return try await operation()
+        }
+        pending[key] = task
+        return try await task.value
     }
 }

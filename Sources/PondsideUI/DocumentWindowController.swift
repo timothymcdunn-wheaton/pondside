@@ -6441,6 +6441,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
     /// the typing pauses, unless the code is plainly unfinished (a bracket or
     /// string still open); a render that fails keeps the last mix.
     private func patchSaved(_ url: URL, text: String) {
+        score.scheduleCheckpoint(after: .seconds(30))
         guard let patch = score.patchURL else { return }
         let folder = patch.deletingLastPathComponent().standardizedFileURL.path + "/"
         guard url.standardizedFileURL == patch.standardizedFileURL || url.standardizedFileURL.path.hasPrefix(folder) else { return }

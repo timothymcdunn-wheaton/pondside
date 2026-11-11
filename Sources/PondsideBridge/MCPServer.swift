@@ -30,10 +30,12 @@ public actor MCPServer {
     }
 
     let role: Role?
+    let historyRoot: URL?
 
-    public init(project: URL, role: Role? = nil) {
+    public init(project: URL, role: Role? = nil, historyRoot: URL? = ShadowHistory.defaultRoot) {
         self.project = project
         self.role = role
+        self.historyRoot = historyRoot
     }
 
     // MARK: Transport
@@ -234,6 +236,7 @@ public actor MCPServer {
     skill://lilypond-contemporary-notation, skill://lilypond-electronics-staff; lexicon://guide/entries only \
     when no existing entry or combination will do. Lexicon: lexicon://index, lexicon://entry/{id}, \
     lexicon://impl/{id}; a skill's files are skill://<skill>/<path>.
+    \(historyInstructions)
     \(Discoveries.howTo)
     """
     }
@@ -269,7 +272,17 @@ public actor MCPServer {
     reports errors and the cue's levels). Then keep the doc current: patch_note on what you changed, with \
     intent, not code. Follow skill://sc-patch-editing. warn_user when something fails; ask_user only when \
     two readings really differ.
+    \(historyInstructions)
     \(Discoveries.howTo)
+    """
+
+    static let historyInstructions = """
+    Project checkpoints: history_list (root .ly), history_read (revision, then path from its file list), \
+    history_diff (from revision, optionally to another; otherwise compares with disk). These read \
+    Pondside's separate history, not the user's Git repository, and never restore files. Only files \
+    actually checkpointed are available: authored project text, including the patch; generated files, \
+    binaries and Pondside configuration are excluded. Older checkpoints may contain only score files. Use them \
+    for earlier versions or regressions; apply any requested changes with edit under your normal scope.
     """
 
     // MARK: Skills
@@ -372,6 +385,15 @@ public actor MCPServer {
                                               "required": ["new"]]],
                           "root": ["type": "string", "description": "The score's root .ly, when editing an .ily (for the check)"]],
              required: ["file", "edits"]),
+        Tool(name: "history_list", description: "List Pondside's project checkpoints, newest first, with revision, date and message. Read-only; uses the separate checkpoint history, never the user's Git repository. Checkpoints cover authored project text, including .ly/.ily and .scd files; generated files, binary files and Pondside configuration are excluded.",
+             properties: ["file": file, "limit": ["type": "integer", "minimum": 1, "maximum": 100, "description": "Maximum checkpoints (default 20)"]], required: ["file"]),
+        Tool(name: "history_read", description: "Inspect a Pondside checkpoint without restoring it. With no path, lists the files stored at the revision. With path, returns its exact text, even if the file no longer exists on disk. Paths are relative to the root score's folder.",
+             properties: ["file": file, "revision": ["type": "string", "description": "Checkpoint revision from history_list (or HEAD)"],
+                          "path": ["type": "string", "description": "Checkpoint file path from the stored file list; omit to list files"]], required: ["file", "revision"]),
+        Tool(name: "history_diff", description: "Read a unified diff from a Pondside checkpoint to another checkpoint, or to the current files on disk when to is omitted. Does not restore or edit anything. Only files tracked in Pondside's checkpoint history participate; path optionally selects one file.",
+             properties: ["file": file, "from": ["type": "string", "description": "Starting checkpoint revision"],
+                          "to": ["type": "string", "description": "Ending checkpoint revision; omit for the files on disk"],
+                          "path": ["type": "string", "description": "One file relative to the score's folder; omit for all checkpointed files"]], required: ["file", "from"]),
         Tool(name: "check", description: "Diagnostics (file, line, column, message) from LilyPond itself. When the app has the score open, waits for its engraving of the files as they are now (about a second, warm); otherwise compiles.",
              properties: ["file": file], required: ["file"]),
         Tool(name: "query", description: "List a score's musical events in order: kind, absolute pitches (Dutch names, c' = middle C), duration, and source line:character, for precise edits.",
@@ -495,8 +517,46 @@ public actor MCPServer {
         return lily
     }
 
+    func projectHistory(_ name: String, _ args: JSONValue) async throws -> String {
+        let score = try path(args)
+        guard score.pathExtension.lowercased() == "ly" else { throw ToolFailure("file must be the root .ly score") }
+        guard let historyRoot else { throw ToolFailure("no Application Support folder for Pondside history") }
+        let history = ShadowHistory(score: score, root: historyRoot)
+        func storedPath() throws -> URL? {
+            guard let path = args["path"]?.string else { return nil }
+            guard !path.isEmpty, !path.hasPrefix("/"), !path.split(separator: "/").contains("..") else {
+                throw ToolFailure("path must be relative to the score's folder, without ..")
+            }
+            return history.workTree.appendingPathComponent(path).standardizedFileURL
+        }
+        switch name {
+        case "history_list":
+            let limit = args["limit"]?.int ?? 20
+            guard (1...100).contains(limit) else { throw ToolFailure("limit must be between 1 and 100") }
+            let checkpoints = try await history.checkpoints(limit: limit)
+            return JSONValue.object(["checkpoints": .array(checkpoints.map {
+                ["revision": .string($0.revision), "date": .string($0.date), "message": .string($0.message)]
+            })]).jsonString(pretty: true)
+        case "history_read":
+            guard let revision = args["revision"]?.string else { throw ToolFailure("missing argument: revision") }
+            let resolved = try await history.resolveRevision(revision)
+            if let file = try storedPath() {
+                return JSONValue.object(["revision": .string(resolved), "path": .string(args["path"]?.string ?? ""),
+                                         "text": .string(try await history.text(of: file, at: resolved))]).jsonString(pretty: true)
+            }
+            return JSONValue.object(["revision": .string(resolved),
+                                     "files": .array(try await history.files(at: resolved).map(JSONValue.string))]).jsonString(pretty: true)
+        default:
+            guard let from = args["from"]?.string else { throw ToolFailure("missing argument: from") }
+            let diff = try await history.diff(from: from, to: args["to"]?.string, file: try storedPath())
+            return JSONValue.object(["diff": .string(diff)]).jsonString(pretty: true)
+        }
+    }
+
     func callTool(_ name: String, _ args: JSONValue) async throws -> String {
         switch name {
+        case "history_list", "history_read", "history_diff":
+            return try await projectHistory(name, args)
         case "check":
             let source = try path(args)
             if let fromApp = await appCheck(source) { return fromApp }

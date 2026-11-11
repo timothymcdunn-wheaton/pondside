@@ -364,12 +364,54 @@ offered.
 | `graphics` | `patch_context`, `patch_doc`, `patch_note`, `patch_check`, `sc_lexicon_*`, `patch_migrate` |
 | `patch` | `check`, `query`, `render`, `lexicon_*`, `graphic_preview`, `graphic_insert`, `patch_migrate` |
 
+### Project history for agents
+
+Both agent roles can inspect Pondside's checkpoints through `history_list`,
+`history_read` and `history_diff`, even when the app is closed. Pass the root
+`.ly` file to select its history. List revisions, list a revision's stored
+files, then read a path or compare revisions. A file need not still be in
+the include graph or on disk to read its saved text.
+
+These tools only read the separate repository under Application
+Support/Pondside/History; they do not create checkpoints, restore files,
+or touch the user's Git repository. Diffs to disk include only files
+already tracked by Pondside's history. New checkpoints contain authored
+project text, including `.ly`/`.ily`, `.scd` patches, custom dependencies and
+notes. Older checkpoints may contain only score files. Missing
+revisions and paths return tool errors. Changes requested after inspecting
+history still go through `edit`, with the usual role and contract checks.
+
+### Checkpoint contents
+
+The app snapshots authored text throughout the root score's folder on open,
+every 30 seconds while open, after saves settle, and on close. Scanning and
+Git run off the main thread. Additions, deletions and renames are captured;
+files outside the include graph are included. Symlinks are skipped. UTF-8
+and BOM-marked UTF-16 text are recognized; binary controls and known binary
+formats (including WAV/audio, MIDI, PDF and images) are excluded.
+
+The shared `ProjectHistoryFiles` policy excludes `renders/`, `generated/`,
+build/cache/VCS/agent metadata directories and `Pondside/` exports/recovery;
+`pondside.toml`, `.mcp.json`, `opencode.json`, `.codex/` and other agent
+configuration; generated `lexicon.ily`, graphics/collection kits, cue dumps,
+patch-doc outlines, `dependencies/pondside.scd` and `sc-lexicon.scd`; text
+marked as automatically generated; and LilyPond SVG/PS/TeX exports beside
+the matching score. Authored front matter, custom dependencies, notes,
+discoveries and Lexicon entries remain eligible. Excluded files already
+present in legacy history disappear from new snapshots without rewriting
+old checkpoints or deleting anything on disk. The existing Revert to
+Checkpoint UI and CLI restore still restore the score's currently loaded
+LilyPond files; use history reads and normal scoped edits for other text.
+
 ### Tools
 
 | Tool | Arguments | Returns |
 |---|---|---|
 | `edit` | `file`, `edits: [{ old?, new, from_line?, to_line? }]`, `root?` | applies every edit or none: `old` is exact text, unique in the file (the contexts' `412| ` prefixes are stripped if copied); `from_line`…`to_line` replaces whole lines as the contexts number them, and with `old` too checks they still say it (else says where `old` is now). No reading the file first. For `.ly`/`.ily` it then returns `check`'s result (the app's engraving; `root` for an `.ily` when the app isn't open); for `.scd`, a pointer to `patch_check`. Pondside's own `pondside.scd`, `sc-lexicon.scd` and a generated `lexicon.ily` are refused (an entry is changed with `lexicon_propose`) |
 | `check` | `file` | `{ ok, pages, diagnostics: [{ severity, file, line, column, message }], overflows?, log? }`. `overflows`: with `\autoLineBreaksOff`, the systems that run into the right margin, `[{ page, mm_past_margin, first: { file, line, column }, message }]` (no spacing setting narrows them: move a bar or narrow the content). On failure, `log` is the bounded tail of LilyPond's own log, including Guile backtraces the parser cannot locate. When the app has the score open: the app's engraving of the files as they are now (`from: "the running app"`, about a second), else a compile |
+| `history_list` | `file` (root `.ly`), `limit?` (1–100; default 20) | `{ checkpoints: [{ revision, date, message }] }`, newest first; empty when no checkpoints exist |
+| `history_read` | `file`, `revision`, `path?` | with no `path`: `{ revision, files }`, paths relative to the score's folder; with a `path`: `{ revision, path, text }`, including a file since deleted from disk |
+| `history_diff` | `file`, `from`, `to?`, `path?` | `{ diff }`, a unified diff between checkpoints, or from `from` to current disk contents if `to` is omitted; `path` optionally selects one file |
 | `query` | `file`, `from_line?`, `to_line?` | events in order: `{ kind, text, line, character, pitches, duration, explicitDuration }` |
 | `render` | `file`, `format?` (`pdf`·`svg`·`png`), `out?` | `{ files }` |
 | `cues` | `file`, `rate?` | cues.json (below) |

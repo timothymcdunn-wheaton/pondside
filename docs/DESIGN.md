@@ -1818,9 +1818,20 @@ the source keeps the link.
    `~/Library/Application Support/Pondside/History` (its work tree the
    score's folder, so nothing is written into the project, not even a
    `.pondside/` folder, and no consent is needed). A checkpoint follows 30 s
-   after the last save and on close; `pondside history` lists, shows and
+   after the last save, on open/close, and every 30 s while open;
+   scanning and Git run in the background. `pondside history` lists, shows and
    restores, and File ▸ Revert to Checkpoint… (`␣ f h`) checkpoints the
    current state, then restores a chosen checkpoint as one undoable edit.
+   Both agents can inspect the same history through read-only MCP tools:
+   `history_list`, `history_read` and `history_diff`. They list revisions and
+   saved paths, read earlier text (including files since deleted), and
+   compare checkpoints or current disk contents. They never restore files
+   or use the user's repository. New snapshots cover authored project text,
+   including the patch, custom dependencies and notes, with additions and
+   deletions; `ProjectHistoryFiles` excludes binaries, generated outputs and
+   Pondside configuration (docs/API.md, "Checkpoint contents"). Old snapshots
+   remain intact. Edits inferred from history retain the agent's normal
+   scope and contract checks.
    Checkpoints need a git that runs (`ShadowHistory.workingGit`: on macOS
    `/usr/bin/git` is only a stub until the Command Line Tools are
    installed); without one nothing is kept and the command is greyed, with
