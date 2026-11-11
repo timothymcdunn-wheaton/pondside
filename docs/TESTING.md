@@ -170,3 +170,14 @@ chord members, pitch edits that preserve unselected notes, combined cue
 deletion, exact history restoration, unmetered selection preservation, and
 explicit selections in the notation lens. Page and lens modifier handling
 still require a manual macOS interaction check; the UI target is compile checked.
+
+### Project checkpoint history
+
+`ProjectCheckpointTests` covers authored project text (including SC patches
+and custom dependencies), binary/generated/configuration exclusions, deleted
+and renamed files, legacy generated files leaving new snapshots while old
+revisions remain intact, and serialized concurrent writers. `MCPHistoryTests`
+checks both agent roles over MCP: revision lists, saved paths/text, checkpoint
+and disk diffs, bad paths/revisions, empty history, and no changes to project
+files or the user's Git HEAD/index. Fixtures use temporary project/history
+roots; they never use the real Application Support history.

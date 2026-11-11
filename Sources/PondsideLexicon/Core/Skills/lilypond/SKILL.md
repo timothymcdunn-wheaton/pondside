@@ -121,3 +121,16 @@ Custom stencils, callbacks and music functions are where LilyPond is most powerf
 - Rendered and looked at every page the change can affect (for a global override: all pages).
 - No collisions at the zoom level where they would show (250+ dpi crops).
 - If the score drives audio/cues (lilypond-supercollider), any change to durations, rests, tempos or hidden tempos moves the cues: Pondside re-times them on the next engraving (`score.cues`); say that the times moved.
+
+## Inspecting project checkpoints
+
+For earlier score versions or regressions, `history_list` with the root
+`.ly` lists Pondside checkpoints. `history_read` with a revision lists its
+files; adding `path` reads the saved text, even for a file since deleted.
+`history_diff` compares `from` with `to`, or current disk contents when
+`to` is omitted. These tools only read Pondside's separate history; they
+do not restore or edit files. New checkpoints cover authored project text,
+including `.ly`/`.ily`, `.scd` patches, custom dependencies and notes; binaries,
+generated files and Pondside configuration are excluded. Older checkpoints
+may contain only score files. Apply any requested change through `edit` and
+keep the same role, selection scope and file contracts.

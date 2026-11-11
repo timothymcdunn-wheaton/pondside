@@ -460,7 +460,7 @@ func historyCommand(_ args: Arguments) async throws -> Int32 {
     }
     if let rev = args.options["restore"] {
         let files = SourceGraph.load(root: source).files.map(\.url)
-        try await history.checkpoint(files, message: "before restoring \(rev)")
+        try await history.checkpointProject(message: "before restoring \(rev)")
         for f in files {
             guard let text = try? await history.text(of: f, at: rev) else { continue }
             try Data(text.utf8).write(to: f, options: .atomic)

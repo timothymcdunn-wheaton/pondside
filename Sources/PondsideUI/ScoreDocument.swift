@@ -150,6 +150,7 @@ final class ScoreDocument {
     private var storeTask: Task<Void, Never>?
     /// Checkpoints of the score's files, half a minute after the last save.
     private var historyTask: Task<Void, Never>?
+    private var historySweepTask: Task<Void, Never>?
     /// One mockup render at a time; an engraving during it asks for one more.
     private var mockupRunning = false {
         didSet { if mockupRunning != oldValue { delegate?.documentStatusDidChange(self) } }
@@ -248,6 +249,15 @@ final class ScoreDocument {
     func open() {
         opened = true
         for f in files { startWatching(f) }
+        // Capture authored files changed outside the score/patch editors too.
+        scheduleCheckpoint(after: .zero)
+        historySweepTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                guard !Task.isCancelled, let self else { return }
+                await self.checkpointNow(message: "checkpoint")
+            }
+        }
         showCachedRender()
         Task {
             let installs = await ToolchainStore.shared.installs()
@@ -306,21 +316,23 @@ final class ScoreDocument {
         pending?.cancel()
         await pending?.value
         guard let history else { return }
-        let urls = files.map(\.url)
-        _ = try? await history.checkpoint(urls, message: message)
+        let task = Task.detached(priority: .background) {
+            _ = try? await history.checkpointProject(message: message)
+        }
+        historyTask = task
+        await task.value
     }
 
     /// A checkpoint in the shadow history (never the user's own git repo).
-    private func scheduleCheckpoint(after delay: Duration) {
+    func scheduleCheckpoint(after delay: Duration) {
         guard let root = Self.historyRoot else { return }
         historyTask?.cancel()
         let url = url
-        let urls = files.map(\.url)
         let detection = Self.detectCheckpointGit()
         historyTask = Task.detached(priority: .background) {
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled, let git = await detection.value else { return }
-            try? await ShadowHistory(score: url, root: root, git: git).checkpoint(urls)
+            _ = try? await ShadowHistory(score: url, root: root, git: git).checkpointProject()
         }
     }
 
@@ -332,6 +344,8 @@ final class ScoreDocument {
 
     func close() {
         opened = false
+        historySweepTask?.cancel()
+        historySweepTask = nil
         flushPendingSaves()
         scheduleCheckpoint(after: .zero)
         renderTask?.cancel()
