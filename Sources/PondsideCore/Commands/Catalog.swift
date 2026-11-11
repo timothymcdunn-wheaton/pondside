@@ -53,6 +53,8 @@ public enum CommandCatalog {
                     requires: .severalFiles, shortcut: KeyStroke("[", [.command, .shift])),
         CommandSpec("go.error", "Go to Error", "Jump to the next compiler error in the source", category: "Go", requires: .errors,
                     shortcut: KeyStroke("'", .command)),
+        CommandSpec("go.previousError", "Previous Error", "Jump to the previous compiler error across the score's files", category: "Go", requires: .errors,
+                    shortcut: KeyStroke("'", [.command, .shift])),
         CommandSpec("go.cue", "Go to Cue…", "Jump to an electronics cue in the source and the score", category: "Go",
                     chords: ["gc"]),
         CommandSpec("go.first", "Go to First Note", "Select the first note of the file", category: "Go",

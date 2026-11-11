@@ -6,6 +6,12 @@ import PondsideCore
 @MainActor
 final class StatusBarView: NSView {
     private let dot = NSView()
+    private let errorControls = NSStackView()
+    private let previousErrorButton = NSButton()
+    private let nextErrorButton = NSButton()
+    var onPreviousError: () -> Void = {}
+    var onNextError: () -> Void = {}
+    private lazy var errorsCollapsed = errorControls.widthAnchor.constraint(equalToConstant: 0)
     private let statusLabel = StatusBarView.label(Theme.secondaryText)
     private let hintsLabel = StatusBarView.label(Theme.secondaryText.withAlphaComponent(0.8))
     private let rightLabel = StatusBarView.label(Theme.secondaryText)
@@ -67,7 +73,37 @@ final class StatusBarView: NSView {
         stopButton.translatesAutoresizingMaskIntoConstraints = false
         stopButton.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        for v in [separator, dot, statusLabel, stopButton, hintsLabel, rightLabel] as [NSView] { addSubview(v) }
+        // Plain, labelled actions beside the compile indicator, like Stop Agent.
+        errorControls.orientation = .horizontal
+        errorControls.spacing = 8
+        errorControls.translatesAutoresizingMaskIntoConstraints = false
+        for (button, title, symbol, action) in [
+            (previousErrorButton, "Previous Error", "chevron.up", #selector(previousErrorClicked)),
+            (nextErrorButton, "Next Error", "chevron.down", #selector(nextErrorClicked)),
+        ] {
+            button.title = title
+            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            button.imagePosition = .imageLeading
+            button.isBordered = false
+            button.font = Theme.secondaryFont
+            button.contentTintColor = Theme.error
+            button.attributedTitle = NSAttributedString(string: title,
+                attributes: [.font: Theme.secondaryFont, .foregroundColor: Theme.text])
+            button.setAccessibilityLabel(title)
+            button.target = self
+            button.action = action
+            button.refusesFirstResponder = true
+            button.setContentCompressionResistancePriority(.required, for: .horizontal)
+            errorControls.addArrangedSubview(button)
+        }
+        previousErrorButton.toolTip = "Jump to the previous LilyPond error, including other score files (⇧⌘'). Wraps at the beginning."
+        nextErrorButton.toolTip = "Jump to the next LilyPond error, including other score files (⌘'). Wraps at the end."
+        previousErrorButton.isHidden = true
+        nextErrorButton.isHidden = true
+        errorControls.isHidden = true
+        errorsCollapsed.isActive = true
+
+        for v in [separator, dot, errorControls, statusLabel, stopButton, hintsLabel, rightLabel] as [NSView] { addSubview(v) }
         NSLayoutConstraint.activate([
             separator.topAnchor.constraint(equalTo: topAnchor),
             separator.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -79,7 +115,9 @@ final class StatusBarView: NSView {
             dot.widthAnchor.constraint(equalToConstant: 8),
             dot.heightAnchor.constraint(equalToConstant: 8),
 
-            statusLabel.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 8),
+            errorControls.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 8),
+            errorControls.centerYAnchor.constraint(equalTo: centerYAnchor),
+            statusLabel.leadingAnchor.constraint(equalTo: errorControls.trailingAnchor, constant: 8),
             statusLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
             statusLabel.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, multiplier: 0.55),
 
@@ -104,6 +142,18 @@ final class StatusBarView: NSView {
         stopButton.isHidden = !working
         stopCollapsed.isActive = !working
     }
+
+    func setErrorNavigationVisible(_ visible: Bool) {
+        guard errorControls.isHidden == visible else { return }
+        errorsCollapsed.isActive = false
+        previousErrorButton.isHidden = !visible
+        nextErrorButton.isHidden = !visible
+        errorControls.isHidden = !visible
+        errorsCollapsed.isActive = !visible
+    }
+
+    @objc private func previousErrorClicked() { onPreviousError() }
+    @objc private func nextErrorClicked() { onNextError() }
 
     @objc private func stopClicked() { onStopAgent() }
 
