@@ -2214,3 +2214,15 @@ Agent requests carry explicit selected source ranges. Note requests include
 only selected event text, while patch requests for multiple cues include each
 cue's complete patch context in `selected_cues` (handler, time and dependencies).
 The from/to summary is context; it does not select intervening notes or cues.
+
+### Navigating LilyPond errors
+
+When LilyPond reports errors, the status bar offers plain Previous Error
+and Next Error buttons beside its compile indicator. The Go menu and
+palette expose the same actions (⌘' next, ⇧⌘' previous), without leader
+chords. Each jump reveals the source pane, switches to the included file
+if necessary, selects the underlined token and shows the message with its
+file, line and position in the error sequence. Navigation follows source
+order across all score files and wraps at either end. Errors without a
+source location fall back to compiler output when none can be located.
+The controls disappear when the score has no compiler errors.

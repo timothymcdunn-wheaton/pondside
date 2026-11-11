@@ -411,6 +411,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         help.registerReveal(transport.mixControl, "view.playMix")
 
         statusBar.translatesAutoresizingMaskIntoConstraints = false
+        statusBar.onNextError = { [weak self] in self?.run("go.error") }
+        statusBar.onPreviousError = { [weak self] in self?.run("go.previousError") }
         statusBar.onStopAgent = { [weak self] in self?.stopAgent() }
         content.addSubview(split)
         content.addSubview(statusBar)
@@ -2413,6 +2415,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         }
         statusBar.setActivities(score.activities + (meterProbes > 0 ? ["Measuring bar..."] : []) + (agentNote.map { [$0] } ?? []))
         statusBar.setAgentWorking(agentWorking)
+        statusBar.setErrorNavigationVisible(commandContext.hasErrors)
         statusBar.set(status: score.status, detail: firstErrorText(), zoom: canvas.zoom, toolchain: lily, note: note,
                       stale: score.showingCachedRender)
         firstEngraving.setActive(canvas.pages.isEmpty && score.status == .compiling)
@@ -2445,7 +2448,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
             hints = ScoreHints.hints(for: hintSelection, learning: learning)
             if hasSelection, !learning.isLearned(Self.shiftLayerID) { hints.append(Hint("hold ⇧", "more")) }
         }
-        if case .errors = score.status { hints.insert(Hint("errors", "are underlined in the source"), at: 0) }
+        if case .errors = score.status { hints.insert(Hint("Next Error", "in the status bar jumps to the source"), at: 0) }
         if canvas.legendInView || activeFile.url.lastPathComponent == FrontMatter.fileName {
             hints.insert(Hint("␣ f a", "arrange legend", "file.arrangeLegend"), at: 0)
         }
@@ -3126,6 +3129,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         case "go.nextFile": nextFile(nil)
         case "go.previousFile": previousFile(nil)
         case "go.error": goToError()
+        case "go.previousError": goToError(backwards: true)
         case "go.cue": showCuePicker()
         case "go.first":
             if let i = tree.events.firstIndex(where: { $0.acceptsNoteEntry }) { selectEvents([i]) }
@@ -6192,22 +6196,38 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         }
     }
 
-    private func goToError() {
-        let errors = score.files.flatMap { f in
-            f.diagnostics.filter { $0.severity == .error || $0.severity == .fatal }.map { (file: f, diagnostic: $0) }
+    private func goToError(backwards: Bool = false) {
+        let errors = score.files.enumerated().flatMap { fileIndex, file in
+            file.diagnostics.filter { $0.severity == .error || $0.severity == .fatal }
+                .map { (fileIndex: fileIndex, file: file, diagnostic: $0) }
         }
         guard !errors.isEmpty else { return }
-        let caret = editor.textView.selectedRange().location
-        // The next error after the caret in this file, else the first elsewhere.
-        let here = errors.filter { $0.file === activeFile }
-            .compactMap { e in Self.location(of: e.diagnostic, in: e.file).map { (e, $0) } }
-            .sorted { $0.1 < $1.1 }
-        let target = here.first { $0.1 > caret }?.0 ?? errors.first { $0.file !== activeFile } ?? here.first?.0 ?? errors[0]
-        if target.file !== activeFile { showFile(target.file) }
-        guard let loc = Self.location(of: target.diagnostic, in: target.file) else { return }
+        let located = errors.compactMap { error in
+            Self.location(of: error.diagnostic, in: error.file).map {
+                (error: error, location: DiagnosticNavigation.Location(file: error.fileIndex, offset: $0))
+            }
+        }.sorted { $0.location < $1.location }
+        // Some compiler failures have no source position. Still show their output.
+        guard !located.isEmpty else {
+            revealPane(.compilerOutput)
+            statusBar.flash(errors[0].diagnostic.message)
+            return
+        }
+        let here = DiagnosticNavigation.Location(
+            file: score.files.firstIndex(where: { $0 === activeFile }) ?? 0,
+            offset: editor.textView.selectedRange().location)
+        guard let index = DiagnosticNavigation.target(in: located.map(\.location), from: here, backwards: backwards) else { return }
+        let target = located[index]
+        revealPane(.lilypond)
+        if target.error.file !== activeFile { showFile(target.error.file) }
+        let source = SourceText(editor.text)
+        let start = source.index(utf16Offset: target.location.offset)
+        let end = LilyLexing.tokenRange(in: source.string, at: start).upperBound
+        editor.select(NSRange(location: target.location.offset,
+                              length: max(0, source.utf16Offset(of: end) - target.location.offset)))
         window?.makeFirstResponder(editor.textView)
-        editor.select(NSRange(location: loc, length: 0))
-        statusBar.flash(target.diagnostic.message)
+        let position = source.position(of: start)
+        statusBar.flash("Error \(index + 1) of \(located.count) · \(target.error.file.displayName):\(position.line) — \(target.error.diagnostic.message)")
     }
 
     /// Where a diagnostic points in the file's current text (UTF-16).
