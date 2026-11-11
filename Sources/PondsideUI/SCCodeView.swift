@@ -73,7 +73,14 @@ final class SCCodeView: NSTextView {
         popup.onAccept = { [weak self] item in self?.accept(item) }
         ask.isHidden = true
         addSubview(ask)
-        ask.onExpand = { [weak self] in self?.placeAsk() }
+        ask.onExpand = { [weak self] in
+            self?.placeAsk()
+            self?.revealAsk()
+        }
+        ask.onTyping = { [weak self] in
+            self?.placeAsk()
+            self?.revealAsk()
+        }
         ask.onClose = { [weak self] in
             guard let self else { return }
             self.placeAsk()
@@ -375,7 +382,7 @@ final class SCCodeView: NSTextView {
         placeAsk()
         ask.alphaValue = 0
         ask.isHidden = false
-        ask.animator().alphaValue = 0.45
+        ask.animator().alphaValue = 0.9
     }
 
     func hideAsk() {
@@ -405,7 +412,7 @@ final class SCCodeView: NSTextView {
     }
 
     /// Collapsed: just after the last selected line. Open: under it, or
-    /// above the selection when there's no room below.
+    /// above its last line when the document ends below it.
     private func placeAsk() {
         guard let r = askRange, let lm = layoutManager else { return }
         let ns = string as NSString
@@ -418,13 +425,12 @@ final class SCCodeView: NSTextView {
         }
         let last = rect(max(r.location, end - 1))
         let visible = visibleRect
-        var f = NSRect(origin: .zero, size: ask.expanded ? SCSelectionAsk.cardSize : SCSelectionAsk.chipSize)
+        var f = NSRect(origin: .zero, size: ask.expanded ? ask.frame.size : SCSelectionAsk.chipSize)
         if ask.expanded {
             f.origin.x = max(visible.minX + 8, min(last.minX, visible.maxX - f.width - 8))
             f.origin.y = last.maxY + 4
-            if f.maxY > visible.maxY - 4 {
-                let first = rect(r.location)
-                f.origin.y = max(visible.minY + 4, first.minY - f.height - 4)
+            if f.maxY > bounds.maxY - 4 {
+                f.origin.y = max(bounds.minY + 4, last.minY - f.height - 4)
             }
         } else {
             f.origin.x = max(visible.minX + 4, min(last.maxX + 10, visible.maxX - f.width - 6))
@@ -432,6 +438,12 @@ final class SCCodeView: NSTextView {
         }
         ask.frame = f.integral
         window?.invalidateCursorRects(for: ask)
+    }
+
+    /// Only opening and typing bring the card back; manual scrolling stays free.
+    private func revealAsk() {
+        guard ask.expanded, !ask.isHidden else { return }
+        scrollToVisible(ask.frame.insetBy(dx: -4, dy: -4))
     }
 
     override func resignFirstResponder() -> Bool {
