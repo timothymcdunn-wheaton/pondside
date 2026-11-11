@@ -52,7 +52,14 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     private var chord = ChordRecognizer()
     /// The unattended agent finishing a patch migration, while it runs.
     private var agentHandle: AgentRun.Handle?
-    private var agentNote: String?
+    /// Derive activity text from live work, rather than retaining the last
+    /// progress message after a patch, graphics request or refactor ends.
+    private var agentNote: String? {
+        if agentWorking, let p = agentProgress {
+            return p.total > 0 ? "\(p.label): \(p.fixed)/\(p.total) · \(p.doing)..." : "\(p.label) · \(p.doing)..."
+        }
+        return agentRender == nil ? nil : "Engraving the change..."
+    }
     /// Meter probes still running (`MeterProbe`), shown as a status activity.
     private var meterProbes = 0
     /// The latest meter request: an older probe never applies its edit.
@@ -4744,7 +4751,6 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
             guard let self else { return }
             self.agentHandle = nil
             self.agentProgress = nil
-            self.agentNote = nil
             self.updateStatus()
             self.score.renderMix()
             defer { self.runNextQueuedRequest() }
@@ -4762,10 +4768,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
     /// "Claude Code fixing score.scd: 3/7 · editing...", in the status bar;
     /// without a count for a request ("Claude Code: “taller” · editing...").
     private func showAgentProgress() {
-        guard let p = agentProgress else { return }
-        let note = p.total > 0 ? "\(p.label): \(p.fixed)/\(p.total) · \(p.doing)..." : "\(p.label) · \(p.doing)..."
-        guard note != agentNote else { return }
-        agentNote = note
+        guard agentWorking, agentProgress != nil else { return }
         updateStatus()
     }
 
@@ -5417,7 +5420,6 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
                 self.awaitAgentRender(written: written, log: log, then: report)
             } else {
                 self.canvas.endWork()
-                self.agentNote = nil
                 self.updateStatus()
                 report()
             }
@@ -5429,7 +5431,6 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
             if let self { log.log("render", String(format: "Engraved · %.1f s", log.elapsed), detail: "\(self.score.status)") }
             done()
         })
-        agentNote = "Engraving the change..."
         updateStatus()
         // The watcher polls; don't wait for its next tick.
         score.revalidate()
@@ -5462,7 +5463,6 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         agentRenderTimeout?.cancel()
         agentRenderTimeout = nil
         canvas.endWork()
-        agentNote = nil
         updateStatus()
         wait.done()
     }
