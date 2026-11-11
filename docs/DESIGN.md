@@ -1789,6 +1789,21 @@ lend it `4*0`). A moment inside a note moves to where the note ends. A cue
 already at that moment is selected instead of doubled. The old chord
 (Space a q) is gone: `add.cue` has only the key.
 
+Cue selections support ⌘C, ⌘X and ⌘V on the score, including Command-clicked
+sets in one voice. Copy stores a LilyPond fragment with the relative gaps
+between cues; paste places the first at the selected music's start on the cue
+voice, retaining those gaps and the `\ecueToCaesura` variant. Cut retains labels
+and patch-handler identity; labels still present when pasted get fresh numbers.
+A cue already at a destination moment refuses the entire paste, including when
+a sounding note forces placement to its ending. Pasting a single `\ecue` command
+copied from source works too. No handler code travels on the clipboard.
+
+Delete and Cut hide cue boxes immediately; paste and `q` show numbered cue
+annotations until engraving replaces them. Cue previews follow source changes,
+so undo restores removed boxes, hides pasted annotations, and redo restores
+those annotations before engraving. Edits and their inverses preserve the
+LilyPond source byte for byte through the existing undo system.
+
 LilyPond links a cue's box to its `\ecue`, so a click selects
 `\ecue "N"` (`SyntaxTree.cue(at:)`); ⌫ deletes it, and the `s4*0` that
 carried it when nothing else (`\edesc`, a dynamic) rides on that skip

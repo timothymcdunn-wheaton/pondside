@@ -755,6 +755,33 @@ final class ScoreCanvasView: NSView {
         }
     }
 
+    /// Cue annotations are keyed by identity so cutting a cue before its
+    /// first engraving removes the annotation as well as any engraved ink.
+    func provisionalCues(_ cues: [ScoreCue], appearances: [Range<Int>: CueStaves.Appearance],
+                         at positions: Set<SourcePosition>, path: String) {
+        for (view, byPosition) in linked(positions, path: path) {
+            guard let graphics = byPosition.values.first, let bounds = EngravedPage.bounds(of: graphics) else { continue }
+            for cue in cues {
+                if let appearance = appearances[cue.command] { view.cueBadges[appearance] = (cue.label, bounds) }
+            }
+        }
+    }
+
+    func setVisibleCueAnnotations(_ appearances: Set<CueStaves.Appearance>) {
+        for view in pageViews { view.visibleCueAppearances = appearances }
+    }
+
+    /// Replace, rather than accumulate, cue removals so undo restores ink
+    /// immediately and moving a cue keeps its old box hidden.
+    func setRemovedCues(_ positions: Set<SourcePosition>, path: String) {
+        for view in pageViews { view.removedCues[path] = [] }
+        for (view, byPosition) in linked(positions, path: path) {
+            // A cue's markup is linked as a whole. Note-companion heuristics
+            // can mistake a cue number for a notehead and hide nearby music.
+            view.removedCues[path] = Set(byPosition.values.flatMap { $0 })
+        }
+    }
+
     /// Provisional rendering of a mark: its glyph (Bravura, as the lens
     /// draws it) on each note, in ghost ink, until the engraving lands. A
     /// second press replaces the ghost on that note; nil only clears it.
@@ -871,6 +898,8 @@ private final class PageView: NSView {
             removed = []
             highlights = []
             badges = []
+            cueBadges = [:]
+            removedCues = [:]
             ghosts = []
             legendDrag = nil
             playhead = nil
@@ -920,6 +949,11 @@ private final class PageView: NSView {
     /// Glyphs the provisional deletion has taken out of the page.
     var removed: Set<Graphic> = [] { didSet { if removed != oldValue { needsDisplay = true } } }
     var badges: [(Rect, String)] = [] { didSet { needsDisplay = true } }
+    var removedCues: [String: Set<Graphic>] = [:] { didSet { if removedCues != oldValue { needsDisplay = true } } }
+    var visibleCueAppearances = Set<CueStaves.Appearance>() {
+        didSet { if visibleCueAppearances != oldValue { needsDisplay = true } }
+    }
+    var cueBadges: [CueStaves.Appearance: (label: String, bounds: Rect)] = [:] { didSet { needsDisplay = true } }
     /// Marks and graphics not yet engraved, in page coordinates.
     var ghosts: [PageGhost] = [] { didSet { updateGhosts() } }
     private let ghostOverlay = PageGhostView()
@@ -1237,7 +1271,8 @@ private final class PageView: NSView {
                 if !transform.isIdentity { moving.append((g, transform)) }
             }
         }
-        rendered.draw(in: ctx, visible: visible, excluding: moving.isEmpty ? removed : removed.union(moving.map(\.0)))
+        let excluded = removed.union(removedCues.values.reduce(into: Set<Graphic>()) { $0.formUnion($1) })
+        rendered.draw(in: ctx, visible: visible, excluding: moving.isEmpty ? excluded : excluded.union(moving.map(\.0)))
         for (g, t) in moving where !g.isHidden {
             ctx.saveGState()
             ctx.concatenate(CGAffineTransform(a: t.a, b: t.b, c: t.c, d: t.d, tx: t.e, ty: t.f))
@@ -1272,7 +1307,10 @@ private final class PageView: NSView {
             }
             ctx.restoreGState()
         }
-        for (r, text) in badges {
+        let cueAnnotations = Dictionary(grouping: cueBadges.filter { visibleCueAppearances.contains($0.key) }, by: { $0.value.bounds }).map { bounds, cues in
+            (bounds, "cue " + cues.map { $0.value.label }.sorted().joined(separator: ", "))
+        }
+        for (r, text) in badges + cueAnnotations {
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: NSFont.monospacedSystemFont(ofSize: Theme.secondarySize, weight: .semibold),
                 .foregroundColor: NSColor.white,

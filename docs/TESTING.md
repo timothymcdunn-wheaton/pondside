@@ -25,6 +25,8 @@ check the skipped tests before claiming success.
   accidental visibility/entry and contextual glyph toggling (`AccidentalTests`),
   the command catalog and keyboard audit, chronological input-draft edit
   mapping, exact undo/redo source and selection restoration, and constrained
+  cue clipboard timing, label collisions, command variants, cross-file paste,
+  managed layout anchors and reversible edits (`CueClipboardTests`), and
   content edits without unrelated project audits
   (`UnmeteredInputPlanTests`), pane layouts (including the
   Agent Log toggle), engraving settings, the lens, SuperCollider parsing,
