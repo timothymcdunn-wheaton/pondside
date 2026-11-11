@@ -248,7 +248,7 @@ public enum LensScoreBuilder {
         return LensBlockFinder.block(in: tree, at: tree.events[target].range.lowerBound) != nil
     }
 
-    public static func build(tree: SyntaxTree, selection: Range<Int>, radius: Int = 4, structure: SyntaxTree? = nil) -> LensScoreWindow? {
+    public static func build(tree: SyntaxTree, selection: Range<Int>, radius: Int = 4, structure: SyntaxTree? = nil, selectedEvents: [Int]? = nil) -> LensScoreWindow? {
         guard let target = targetEvent(tree: tree, selection: selection),
               let block = LensBlockFinder.block(in: tree, at: tree.events[target].range.lowerBound)
         else { return nil }
@@ -271,7 +271,7 @@ public enum LensScoreBuilder {
 
         // A range selection (⇧←/→) keeps every event it covers in the
         // window, so the lens can mark the same passage as the score.
-        var selected = tree.eventIndices(overlapping: selection).filter { tree.events[$0].kind != .lyric }
+        var selected = (selectedEvents ?? tree.eventIndices(overlapping: selection)).filter { tree.events[$0].kind != .lyric }
         if !selected.contains(target) { selected.append(target) }
         let selectedMeasures = selected.compactMap { event in
             timeline.events.first { $0.sourceEvent == event }?.measureIndex

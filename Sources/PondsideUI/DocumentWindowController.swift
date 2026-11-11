@@ -202,7 +202,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     private func lensContent() -> LensScoreWindow? {
         if let draft = inputProvisional { return draft.value.lens }
         let selection = selectionUTF8()
-        let selected = tree.eventIndices(overlapping: selection)
+        let selected = targets().events + targets().notes.compactMap { tree.notes[$0].event }
         if var cached = cachedLens, cached.source == tree.text, cached.structure == score.root.text,
            let target = selected.first ?? tree.eventIndex(at: selection.lowerBound),
            cached.window.events.contains(where: { $0.sourceEvent == target }),
@@ -214,7 +214,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
             cachedLens = cached
             return cached.window
         }
-        guard let content = LensScoreBuilder.build(tree: tree, selection: selection, structure: score.root.tree) else { return nil }
+        guard let content = LensScoreBuilder.build(tree: tree, selection: selection, structure: score.root.tree, selectedEvents: selected) else { return nil }
         cachedLens = (tree.text, score.root.text, content)
         return content
     }
@@ -476,9 +476,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
 
     // MARK: Selection model
     //
-    // The text selection is the single source of truth. Selecting in the
-    // score selects the characters of the chosen events; score operations
-    // act on whatever events the text selection covers. Highlights are
+    // The source editor's text selections are the transient selection model.
+    // Score operations act on the union of these ranges, excluding the gaps. Highlights are
     // derived from it, through the engraving map while the canvas still
     // shows the previous engraving.
 
@@ -599,7 +598,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         let displayedText = displayedTree.text
         let displayedHistory = inputHistory
         let displayedVersion = inputProvisional?.sequence ?? inputCommittedCount
-        lens.onSelectEvent = { [weak self] index, extend in
+        lens.onSelectEvent = { [weak self] index, extend, toggle in
             guard let self else { return }
             if self.hasPendingNoteInput, displayedTree.events.indices.contains(index) {
                 let offset = displayedTree.events[index].range.lowerBound
@@ -610,7 +609,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
                     for (version, change) in history?.changes ?? [] where version > displayedVersion && change.file == displayedFile.path {
                         mapped = change.edits.mapOffset(mapped)
                     }
-                    self.selectLensEvent(at: mapped, in: self.tree.text, file: displayedFile, extending: extend)
+                    self.selectLensEvent(at: mapped, in: self.tree.text, file: displayedFile, extending: extend, toggling: toggle)
                 }
                 return
             }
@@ -623,7 +622,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
             self.mouseInsertion = nil
             let anchor = extend ? (self.lensSelectionAnchor ?? self.targets().events.first ?? index) : index
             self.lensSelectionAnchor = anchor
-            self.selectEvents([min(anchor, index), max(anchor, index)])
+            if toggle { self.toggleSelection(self.tree.events[index].range) }
+            else { self.selectEvents([min(anchor, index), max(anchor, index)]) }
             self.showLens(closesOnRender: false, navigating: true)
             self.window?.makeFirstResponder(self.canvas)
         }
@@ -810,21 +810,19 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    /// What score operations act on: whole events, or a single chord
-    /// member when the selection lies inside one.
+    /// Exact source ranges, including discontiguous selections.
+    private func selectionRangesUTF8() -> [Range<Int>] {
+        editor.textView.selectedRanges.map { value in
+            let r = value.rangeValue
+            let a = OffsetConversion.utf8(fromUTF16: r.location, in: editor.text)
+            let b = OffsetConversion.utf8(fromUTF16: NSMaxRange(r), in: editor.text)
+            return a..<max(a, b)
+        }
+    }
+
     private func targets() -> (events: [Int], notes: [Int]) {
-        let r = selectionUTF8()
-        if !r.isEmpty, let n = tree.notes.firstIndex(where: { $0.role == .event && $0.spelledRange.lowerBound <= r.lowerBound && r.upperBound <= $0.spelledRange.upperBound }),
-           let e = tree.notes[n].event, tree.events[e].kind == .chord {
-            return ([], [n])
-        }
-        if r.isEmpty {
-            if let e = tree.eventIndex(at: r.lowerBound), tree.events[e].range.upperBound > r.lowerBound || tree.events[e].range.isEmpty {
-                return ([e], [])
-            }
-            return ([], [])
-        }
-        return (tree.eventIndices(overlapping: r), [])
+        let selected = SourceSelection(ranges: selectionRangesUTF8()).targets(in: tree)
+        return (selected.events, selected.notes)
     }
 
     private func setSelection(utf8 range: Range<Int>, scroll: Bool = true) {
@@ -835,6 +833,26 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         editor.select(NSRange(location: a, length: b - a), scroll: scroll)
         scoreIsDriving = false
         refreshHighlight(reveal: scroll)
+    }
+
+    private func setSelections(_ ranges: [Range<Int>], scroll: Bool = true) {
+        let selection = SourceSelection(ranges: ranges)
+        let text = editor.text
+        scoreIsDriving = true
+        editor.textView.selectedRanges = selection.ranges.map { r in
+            let a = OffsetConversion.utf16(fromUTF8: r.lowerBound, in: text)
+            let b = OffsetConversion.utf16(fromUTF8: r.upperBound, in: text)
+            return NSValue(range: NSRange(location: a, length: b - a))
+        }
+        scoreIsDriving = false
+        if scroll { editor.textView.scrollRangeToVisible(editor.textView.selectedRange()) }
+        refreshHighlight(reveal: scroll)
+        AppRPC.shared.publish("selection.changed", rpcSelection)
+    }
+
+    private func toggleSelection(_ range: Range<Int>) {
+        let current = SourceSelection(ranges: selectionRangesUTF8())
+        setSelections(current.toggling(range, in: tree).ranges)
     }
 
     private func selectEvents(_ indices: [Int]) {
@@ -903,7 +921,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
             scheduleEmptyCollectionCheck()
         }
         let selected = targets()
-        hasSelection = !selected.events.isEmpty || !selected.notes.isEmpty
+        hasSelection = !selected.events.isEmpty || !selected.notes.isEmpty || !selectedCues().isEmpty
         // A selected time signature (in a shared bar's definition, say)
         // holds no event, yet ⌫ deletes it.
         if !hasSelection, selectedTimeSignature() != nil || selectedTempo() != nil { hasSelection = true }
@@ -932,7 +950,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
             return
         }
         var positions = Set<SourcePosition>()
-        if !r.isEmpty {
+        let ranges = selectionRangesUTF8().count > 1 ? selectionRangesUTF8() : [r]
+        for r in ranges where !r.isEmpty {
             let a = map.engravedOffset(forCurrent: OffsetConversion.utf16(fromUTF8: r.lowerBound, in: text))
             let b = map.engravedOffset(forCurrent: OffsetConversion.utf16(fromUTF8: r.upperBound, in: text))
             for l in linkOffsets where l.offset >= a && l.offset < max(b, a + 1) { positions.insert(l.position) }
@@ -1044,7 +1063,9 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         let replacement = String(decoding: newBytes[lo..<newHi], as: UTF8.self)
         let a = OffsetConversion.utf16(fromUTF8: lo, in: old)
         let b = OffsetConversion.utf16(fromUTF8: hi, in: old)
-        let beforeSelection = NoteSelection(file: activeFile.url, range: selectionUTF8(), entering: enteringNotes)
+        let wasDiscontiguous = selectionRangesUTF8().count > 1
+        let selectedMembers = targets().notes.map { edit.edits.mapOffset(tree.notes[$0].name.lowerBound) }
+        let beforeSelection = NoteSelection(file: activeFile.url, range: selectionUTF8(), entering: enteringNotes, ranges: selectionRangesUTF8())
         let beforeSources = Dictionary(uniqueKeysWithValues: score.files.map { ($0.url, $0.text) })
         let manager = activeFile.undoManager
         // Score commands own their source and selection snapshots. Ordinary
@@ -1066,10 +1087,14 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         }
         if selected.isEmpty {
             setSelection(utf8: lo..<lo, scroll: false)
+        } else if wasDiscontiguous {
+            let members = selectedMembers.compactMap { offset in new.notes.first { $0.name.lowerBound == offset } }
+            let memberEvents = Set(members.compactMap(\.event))
+            setSelections(selected.filter { !memberEvents.contains($0) }.map { new.events[$0].range } + members.map(\.spelledRange))
         } else {
             selectEvents(selected)
         }
-        let afterSelection = NoteSelection(file: activeFile.url, range: selectionUTF8(), entering: enteringNotes)
+        let afterSelection = NoteSelection(file: activeFile.url, range: selectionUTF8(), entering: enteringNotes, ranges: selectionRangesUTF8())
         registerNoteUndo(expected: beforeSources, replacements: [activeFile.url: tree.text], before: beforeSelection, after: afterSelection,
                          manager: manager, name: edit.name, token: NoteUndoToken())
         showLens(closesOnRender: true)
@@ -1674,6 +1699,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         var file: URL
         var range: Range<Int>
         var entering: Bool
+        var ranges: [Range<Int>]? = nil
     }
     @MainActor private final class NoteUndoToken { var valid = true }
     private var inputUndoTokens: [(sequence: Int, token: NoteUndoToken)] = []
@@ -1709,7 +1735,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    private func selectLensEvent(at oldOffset: Int, in oldText: String, file: URL, extending: Bool) {
+    private func selectLensEvent(at oldOffset: Int, in oldText: String, file: URL, extending: Bool, toggling: Bool) {
         guard activeFile.url == file else { return }
         let map = EngravingMap(engraved: oldText, current: tree.text)
         let oldUTF16 = OffsetConversion.utf16(fromUTF8: oldOffset, in: oldText)
@@ -1719,7 +1745,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         mouseInsertion = nil
         let anchor = extending ? (lensSelectionAnchor ?? targets().events.first ?? index) : index
         lensSelectionAnchor = anchor
-        selectEvents([min(anchor, index), max(anchor, index)])
+        if toggling { toggleSelection(tree.events[index].range) }
+        else { selectEvents([min(anchor, index), max(anchor, index)]) }
         showLens(closesOnRender: false, navigating: true)
         window?.makeFirstResponder(canvas)
     }
@@ -1736,7 +1763,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
             inputBase = score.inputSnapshot()
             inputDraftFiles = inputBase!.files
             inputHistory = InputHistory()
-            inputDraftSelection = NoteSelection(file: activeFile.url, range: selectionUTF8(), entering: enteringNotes)
+            inputDraftSelection = NoteSelection(file: activeFile.url, range: selectionUTF8(), entering: enteringNotes, ranges: selectionRangesUTF8())
             inputWriteFailed = false
             editor.textView.isEditable = false
         }
@@ -1745,7 +1772,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
 
     private func enqueueUnmeteredEdit(_ edit: ScoreEdit) {
         guard beginInputDraft() else { return }
-        pendingNotes.append((.content(edit), ""))
+        pendingNotes.append((.content(edit, discontiguous: selectionRangesUTF8().count > 1), ""))
         startInputPreparation()
     }
 
@@ -1803,7 +1830,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
                     guard !Task.isCancelled, !self.inputWriteFailed else { break }
                     if self.enteringNotes, let last = value.lens.selected.max() { self.pointInputCursor(&value, at: last) }
                     self.inputPreparedCount += 1
-                    let newSelection = NoteSelection(file: self.activeFile.url, range: value.plan.selectionRange, entering: self.enteringNotes)
+                    let newSelection = NoteSelection(file: self.activeFile.url, range: value.plan.selectionRange, entering: self.enteringNotes, ranges: value.plan.selectionRanges)
                     if case .restore = request { /* inverse was registered synchronously by NSUndoManager */ }
                     else if let previousSelection {
                         let before = Dictionary(uniqueKeysWithValues: files.map { (URL(fileURLWithPath: $0.id), $0.tree.text) })
@@ -1862,7 +1889,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
                     for (url, text) in prepared.replacements { self.editor.mergeExternal(text, into: url, registeringUndo: false) }
                     self.applyingStructuralEdit = false
                     self.rebuildEngravingMap()
-                    self.setSelection(utf8: prepared.plan.selectionRange, scroll: false)
+                    self.setSelections(prepared.plan.selectionRanges ?? [prepared.plan.selectionRange], scroll: false)
                     AppRPC.shared.publish("score.changed", ["path": .string(self.activeFile.url.path), "by": .string("app")])
                 } catch {
                     self.keepInputRecovery()
@@ -1892,7 +1919,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         inputUndoTokens = []
         inputDraftSelection = nil
         if !inputWriteFailed, let final = inputProvisional {
-            if selectionUTF8() != final.value.plan.selectionRange { setSelection(utf8: final.value.plan.selectionRange, scroll: false) }
+            if selectionRangesUTF8() != (final.value.plan.selectionRanges ?? [final.value.plan.selectionRange]) { setSelections(final.value.plan.selectionRanges ?? [final.value.plan.selectionRange], scroll: false) }
             cachedLens = (tree.text, score.root.text, final.value.lens)
         }
         inputBase = nil
@@ -2019,8 +2046,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
                 statusBar.flash("Insertion point cleared")
                 return
             }
-            if let cue = selectedCue() {
-                deleteCue(cue)
+            if !selectedCues().isEmpty {
+                deleteCues(selectedCues())
                 return
             }
             if let mark = selectedSlurMark() {
@@ -2425,7 +2452,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     private var hintSelection: ScoreHints.Selection {
         if mouseInsertion != nil || noteInput.armedDuration != nil || enteringNotes { return .entering }
         guard hasSelection else { return .none }
-        if selectedCue() != nil { return .cue }
+        if !selectedCues().isEmpty { return .cue }
         if selectedCollection() != nil { return .collection }
         if selectedSlurMark() != nil || selectedMark() != nil || selectedTempo() != nil || selectedTimeSignature() != nil { return .mark }
         let events = Set(targets().events)
@@ -2583,10 +2610,10 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
 
 extension DocumentWindowController: ScoreCanvasDelegate {
     func canvas(_ canvas: ScoreCanvasView, didClick link: PointAndClickLocation?,
-                at page: Int?, point: Point?, extending: Bool) {
+                at page: Int?, point: Point?, extending: Bool, toggling: Bool) {
         enteringNotes = false
         if hasPendingNoteInput {
-            afterNoteInput { [weak self] in self?.canvas(canvas, didClick: link, at: page, point: point, extending: extending) }
+            afterNoteInput { [weak self] in self?.canvas(canvas, didClick: link, at: page, point: point, extending: extending, toggling: toggling) }
             return
         }
         // A normal click is always note-oriented. A graphic's command link is
@@ -2597,6 +2624,7 @@ extension DocumentWindowController: ScoreCanvasDelegate {
                 statusBar.flash("That object comes from \((link.path as NSString).lastPathComponent), outside this score's files")
                 return
             }
+            let toggling = toggling && file === activeFile
             if file !== activeFile {
                 showFile(file)
                 statusBar.flash("Editing \(file.displayName)")
@@ -2609,7 +2637,8 @@ extension DocumentWindowController: ScoreCanvasDelegate {
             if !extending, file === activeFile {
                 let scoreEditor = ScoreEditor(tree)
                 if let cue = tree.cue(at: offset) {
-                    selectCue(cue, name: "Cue \(cue.label) selected")
+                    if toggling { toggleSelection(cue.command) }
+                    else { selectCue(cue, name: "Cue \(cue.label) selected") }
                     revealHandler(of: cue, clicked: link)
                     return
                 }
@@ -2644,11 +2673,11 @@ extension DocumentWindowController: ScoreCanvasDelegate {
                 refreshHighlight(reveal: false)
                 return
             }
-            if extending {
+            if extending && !toggling {
                 let current = selectionUTF8()
                 range = min(current.lowerBound, range.lowerBound)..<max(current.upperBound, range.upperBound)
             }
-            setSelection(utf8: range)
+            if toggling { toggleSelection(range) } else { setSelection(utf8: range) }
             lensSelectionAnchor = targets().events.first
             if lens?.isOpen == true { showLens(closesOnRender: false, navigating: true) }
             window?.makeFirstResponder(canvas)
@@ -2675,6 +2704,7 @@ extension DocumentWindowController: ScoreCanvasDelegate {
     /// The slur the selection is: exactly one of its marks (`(`, `\(`, or
     /// their `)`), as a click on the slur or the source selects it.
     private func selectedSlurMark() -> ScoreEditor.SlurMark? {
+        guard selectionRangesUTF8().count == 1 else { return nil }
         let r = selectionUTF8()
         guard !r.isEmpty, let mark = ScoreEditor(tree).slurMark(at: r.lowerBound), mark.range == r else { return nil }
         return mark
@@ -2693,6 +2723,7 @@ extension DocumentWindowController: ScoreCanvasDelegate {
     /// The articulation, dynamic, hairpin or other mark the selection is,
     /// exactly, as a click on it selects it.
     private func selectedMark() -> ScoreEditor.Mark? {
+        guard selectionRangesUTF8().count == 1 else { return nil }
         let r = selectionUTF8()
         guard !r.isEmpty, let mark = ScoreEditor(tree).mark(at: r.lowerBound), mark.range == r else { return nil }
         return mark
@@ -2700,6 +2731,7 @@ extension DocumentWindowController: ScoreCanvasDelegate {
 
     /// The tempo mark (`\tempo …`) the selection is, exactly.
     private func selectedTempo() -> Range<Int>? {
+        guard selectionRangesUTF8().count == 1 else { return nil }
         let r = selectionUTF8()
         guard !r.isEmpty, let tempo = ScoreEditor(tree).tempoMark(at: r.lowerBound), tempo == r else { return nil }
         return tempo
@@ -2724,6 +2756,7 @@ extension DocumentWindowController: ScoreCanvasDelegate {
 
     /// The time signature (`\time n/d`) the selection is, exactly.
     private func selectedTimeSignature() -> Range<Int>? {
+        guard selectionRangesUTF8().count == 1 else { return nil }
         let r = selectionUTF8()
         guard !r.isEmpty, let time = ScoreEditor(tree).timeSignature(at: r.lowerBound), time == r else { return nil }
         return time
@@ -3525,8 +3558,14 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
             return ["line": .number(Double(p.line)), "character": .number(Double(p.character))]
         }
         let selected = String(decoding: Array(text.utf8)[r], as: UTF8.self)
+        let ranges: [JSONValue] = selectionRangesUTF8().map { range in
+            ["start": position(range.lowerBound), "end": position(range.upperBound),
+             "text": .string(String(decoding: Array(text.utf8)[range], as: UTF8.self))]
+        }
         return ["path": .string(activeFile.url.path), "start": position(r.lowerBound), "end": position(r.upperBound),
-                "text": .string(selected), "events": .array(targets().events.map { .string(tree.string(tree.events[$0].range)) })]
+                "text": .string(selected), "ranges": .array(ranges),
+                "cues": .array(selectedCues().map { .string($0.label) }),
+                "events": .array(targets().events.map { .string(tree.string(tree.events[$0].range)) })]
     }
 
     private static let dynamics = ["ppp", "pp", "p", "mp", "mf", "f", "ff", "fff", "fp", "sf", "sfz", "rfz"]
@@ -3557,7 +3596,10 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
             }
             o["selection"] = sectionSelection(section, timing: timing, staffName: o["staff"]?.string)
         }
-        if section == nil, let system = systemOfSelection(text: text) { o["system"] = system }
+        if section == nil {
+            o["selection"] = rpcSelection
+            if let system = systemOfSelection(text: text) { o["system"] = system }
+        }
         context = .object(o)
         return context
     }
@@ -4290,7 +4332,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
                 controller.enteringNotes = before.entering
                 controller.mouseInsertion = nil
                 controller.pendingNotes.append((.restore(texts: Dictionary(uniqueKeysWithValues: restore.map { ($0.key.path, $0.value) }),
-                                                        selection: before.range, name: name), ""))
+                                                        selection: before.range, name: name, ranges: before.ranges), ""))
                 controller.startInputPreparation()
             }
         }
@@ -4941,6 +4983,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         var file: String
         var text: String
         var range: Range<Int>
+        var ranges: [Range<Int>]
         var events: [String]
         var files: [(path: String, text: String)]
         var root: (path: String, text: String)
@@ -4948,7 +4991,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         var system: JSONValue?
 
         func matches(_ other: NotesRequestSnapshot) -> Bool {
-            file == other.file && range == other.range && text == other.text
+            file == other.file && ranges == other.ranges && range == other.range && text == other.text
         }
 
         /// `score_context` at the selection's start, plus the selection itself:
@@ -4977,16 +5020,22 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
             let tree = SyntaxTree(text)
             let lastStart = tree.eventIndex(at: last).map { tree.events[$0].range.lowerBound } ?? range.lowerBound
             let utf8 = Array(text.utf8)
-            let selected = String(decoding: utf8[min(range.lowerBound, utf8.count)..<min(range.upperBound, utf8.count)], as: UTF8.self)
+            let selected = ranges.map { r in
+                String(decoding: utf8[min(r.lowerBound, utf8.count)..<min(r.upperBound, utf8.count)], as: UTF8.self)
+            }.joined(separator: "\n…\n")
             o["selection"] = [
                 "kind": "notes",
+                "ranges": .array(ranges.map { r in
+                    ["from": end(r.lowerBound), "to": end(r.upperBound), "text": .string(tree.string(r))]
+                }),
+                "discontiguous": .bool(ranges.count > 1),
                 "from": end(range.lowerBound),
                 "to": end(lastStart),
                 "events": .array(events.prefix(200).map(JSONValue.string)),
                 "count": .number(Double(events.count)),
                 "text": .string(selected.count > 4000 ? String(selected.prefix(4000)) + " …" : selected),
             ]
-            o["hint"] = nil
+            o["hint"] = ranges.count > 1 ? "Only the explicit selection ranges are targets; notes in the gaps are unselected." : nil
             if let system { o["system"] = system }
             return .object(o)
         }
@@ -4996,13 +5045,14 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         guard hasNoteSelection else { return nil }
         let t = targets()
         let text = editor.text
-        var range = selectionUTF8()
+        let ranges = selectionRangesUTF8()
+        var range = (ranges.first?.lowerBound ?? 0)..<(ranges.last?.upperBound ?? 0)
         // A caret on a note means that note.
         if range.isEmpty, let e = t.events.first { range = tree.events[e].range }
-        let events = t.events.isEmpty ? t.notes.map { tree.string(tree.notes[$0].spelledRange) }
-            : t.events.map { tree.string(tree.events[$0].range) }
+        let selectedRanges = (t.events.map { tree.events[$0].range } + t.notes.map { tree.notes[$0].spelledRange }).sorted { $0.lowerBound < $1.lowerBound }
+        let events = selectedRanges.map { tree.string($0) }
         let path = activeFile.url.path
-        return NotesRequestSnapshot(file: path, text: text, range: range, events: events,
+        return NotesRequestSnapshot(file: path, text: text, range: range, ranges: selectionRangesUTF8().count > 1 ? selectionRangesUTF8() : [range], events: events,
             files: score.files.map { (path: $0.url.path, text: $0.url.path == path ? text : $0.text) },
             root: (path: score.root.url.path, text: score.root.url.path == path ? text : score.root.text),
             cues: score.cueSheet, system: systemOfSelection(text: text))
@@ -5061,13 +5111,18 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         let agent = Self.agent(UserDefaults.standard.string(forKey: Self.agentKey))
         let context = rpcPatchContext(cue: nil)
         let cue = context["cue"]?["name"]?.string
-        let title = cue.map { "cue \($0) in \(patch.lastPathComponent)" } ?? patch.lastPathComponent
+        let selectedLabels = selectedCues().map(\.label)
+        let title = selectedLabels.count > 1 ? "\(selectedLabels.count) cues in \(patch.lastPathComponent)"
+            : cue.map { "cue \($0) in \(patch.lastPathComponent)" } ?? patch.lastPathComponent
         requestPopover.mode = .patch
         configureLensModes(requestPopover)
         let at = context["point"]?["seconds"]?.number.map { String(format: " at %.2f s", $0) } ?? ""
         let after = context["cue"]?["point_after_cue"]?.number.map { $0 > PatchContext.waitThreshold ? String(format: ", %.2f s after it", $0) : "" } ?? ""
         requestPopover.detail = "The patch agent changes \(patch.lastPathComponent)" + (cue.map { " in cue \($0)'s handler" } ?? "")
             + at + after + ".\nTry: more reverb here · a grain cloud on this chord, denser over 20 s · fade the delay out by cue 14"
+        if selectedLabels.count > 1 {
+            requestPopover.detail = "The patch agent changes the handlers for cues " + selectedLabels.joined(separator: ", ") + "."
+        }
         requestPopover.placeholder = "Describe the electronics here… e.g. more reverb, a grain cloud on this chord"
         requestPopover.onSubmit = { [weak self] request in
             guard let self else { return }
@@ -5125,9 +5180,21 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         let r = selectionUTF8()
         let selectedCue = tree.cue(at: r.lowerBound).flatMap { $0.command == r ? $0.label : nil }
         let point = PatchContext.Point(bar: bar, moment: moment, cue: cue ?? selectedCue, seconds: seconds)
-        return PatchContext.describe(score: score.url, patch: patch, sheet: score.cueSheet, at: point,
+        var result = PatchContext.describe(score: score.url, patch: patch, sheet: score.cueSheet, at: point,
                                      collections: score.timingLog.map(PatchContext.collections(in:)) ?? [], scoreContext: here,
                                      lexicon: SCLexicon.load(project: score.url.deletingLastPathComponent()))
+        if cue == nil, selectedCues().count > 1, case var .object(object) = result {
+            object["selected_cues"] = .array(selectedCues().map { selected in
+                PatchContext.describe(score: score.url, patch: patch, sheet: score.cueSheet,
+                    at: PatchContext.Point(cue: selected.label),
+                    collections: score.timingLog.map(PatchContext.collections(in:)) ?? [], scoreContext: here,
+                    lexicon: SCLexicon.load(project: score.url.deletingLastPathComponent()))
+            })
+            object["selection"] = rpcSelection
+            object["selection_instruction"] = "The request targets every cue in selected_cues. Intervening cues are unselected."
+            result = .object(object)
+        }
+        return result
     }
 
     /// The patch's files: what a patch request may change and ⌘Z restores.
@@ -6051,10 +6118,9 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
     }
 
     /// The cue the selection is, exactly (its `\ecue "12"`), as a click on its box selects it.
-    private func selectedCue() -> ScoreCue? {
-        let r = selectionUTF8()
-        guard !r.isEmpty, let cue = tree.cue(at: r.lowerBound), cue.command == r else { return nil }
-        return cue
+    private func selectedCues() -> [ScoreCue] {
+        let ranges = selectionRangesUTF8()
+        return tree.cues.filter { ranges.contains($0.command) }
     }
 
     private func selectCue(_ cue: ScoreCue, name: String) {
@@ -6103,14 +6169,14 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         statusBar.flash("Cue \(cue.label) selected · its handler is at line \(line + 1) of \(scPane.fileURL.lastPathComponent) · ⌫ deletes it")
     }
 
-    private func deleteCue(_ cue: ScoreCue) {
+    private func deleteCues(_ cues: [ScoreCue]) {
         let gone = highlighted
-        let edit = ScoreEditor(tree).deleteCue(cue, parse: structuralFile(activeFile).parse)
-        apply(edit)
+        let edit = ScoreEditor(tree).deleteCues(cues, parse: structuralFile(activeFile).parse)
+        apply(edit, collection: true)
         if edit != nil {
             canvas.provisionalDelete(gone, path: activeFile.url.path)
             refreshHighlight(reveal: false)
-            statusBar.flash("Cue \(cue.label) deleted")
+            statusBar.flash("\(cues.count) cue\(cues.count == 1 ? "" : "s") deleted")
         }
     }
 

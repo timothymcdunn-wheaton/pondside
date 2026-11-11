@@ -66,13 +66,20 @@ extension SyntaxTree {
 extension ScoreEditor {
     /// Deletes a cue (and its empty carrier skip); every other note keeps its pitch.
     public func deleteCue(_ cue: ScoreCue, parse: ((String) -> SyntaxTree)? = nil) -> ScoreEdit? {
+        deleteCues([cue], parse: parse)
+    }
+
+    /// Deletes a discontiguous set of cues in one edit, preserving all other music.
+    public func deleteCues(_ cues: [ScoreCue], parse: ((String) -> SyntaxTree)? = nil) -> ScoreEdit? {
+        guard let cue = cues.min(by: { $0.command.lowerBound < $1.command.lowerBound }) else { return nil }
+        let removed = SourceSelection(ranges: cues.map(\.removal)).ranges
         let parse = parse ?? { SyntaxTree($0, language: tree.events.first?.language ?? .nederlands) }
-        guard var edit = finishingCollectionEdit([TextEdit(cue.removal, "")], removed: [cue.removal], carrier: nil,
-                                                 pitches: [], name: "Delete Cue \(cue.label)", parse: parse) else { return nil }
+        guard var edit = finishingCollectionEdit(removed.map { TextEdit($0, "") }, removed: removed, carrier: nil,
+                                                 pitches: [], name: cues.count == 1 ? "Delete Cue \(cue.label)" : "Delete Cues", parse: parse) else { return nil }
         // The music before it (else after it) in its voice stays selected.
         let voice = CollectionTimeline.topLevelValue(containing: cue.command.lowerBound, in: tree)
         func inVoice(_ e: Int) -> Bool {
-            !cue.removal.contains(tree.events[e].range.lowerBound) && tree.events[e].kind != .lyric
+            !removed.contains(where: { $0.contains(tree.events[e].range.lowerBound) }) && tree.events[e].kind != .lyric
                 && voice.map { $0.contains(tree.events[e].range.lowerBound) } ?? true
         }
         let neighbour = tree.events.indices.last { inVoice($0) && tree.events[$0].range.upperBound <= cue.removal.lowerBound }

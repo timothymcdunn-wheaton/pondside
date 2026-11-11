@@ -11,8 +11,8 @@ import SheetMusicUI
 @MainActor
 final class LensScoreHostView: NSView {
     var enteringNotes = false
-    var onSelectEvent: ((Int, Bool) -> Void)?
-    private var displayedSelectionHandler: ((Int, Bool) -> Void)?
+    var onSelectEvent: ((Int, Bool, Bool) -> Void)?
+    private var displayedSelectionHandler: ((Int, Bool, Bool) -> Void)?
     /// A slur was clicked: its opening event and whether it is a phrasing slur.
     var onSelectSlur: ((Int, Bool) -> Void)?
     /// A mark other than a slur was clicked: its event and kind.
@@ -103,7 +103,7 @@ final class LensScoreHostView: NSView {
         }
     }
 
-    private func install(_ lens: LensScoreWindow, score: Score, document: LayoutDocument, options: ScoreViewOptions, selectionHandler: ((Int, Bool) -> Void)?) {
+    private func install(_ lens: LensScoreWindow, score: Score, document: LayoutDocument, options: ScoreViewOptions, selectionHandler: ((Int, Bool, Bool) -> Void)?) {
         displayedSelectionHandler = selectionHandler
         displayedSlurHandler = onSelectSlur
         displayedMarkHandler = onSelectMark
@@ -188,17 +188,17 @@ final class LensScoreHostView: NSView {
         }
         if case .graceNote(let grace)? = document.editingHitTest(at: point, activeVoice: 0, nearMissTolerance: 4),
            let source = LensScoreAdapter.event(at: grace, in: lensWindow, score: renderedScore) {
-            displayedSelectionHandler?(source.sourceEvent, event.modifierFlags.contains(.shift))
+            displayedSelectionHandler?(source.sourceEvent, event.modifierFlags.contains(.shift), event.modifierFlags.contains(.command))
         } else if let item = document.editingHitTest(at: point, activeVoice: 0, nearMissTolerance: 4),
            let source = lensWindow.events.first(where: { source in
                guard source.measureIndex == item.measureIndex,
                      let element = LensScoreAdapter.element(of: source, in: lensWindow, score: renderedScore) else { return false }
                return element.slot == item.voiceIndex && element.index == item.elementIndex
            }) {
-            displayedSelectionHandler?(source.sourceEvent, event.modifierFlags.contains(.shift))
+            displayedSelectionHandler?(source.sourceEvent, event.modifierFlags.contains(.shift), event.modifierFlags.contains(.command))
         } else if let measure = document.editingMeasureHit(at: point),
                   let source = lensWindow.events.first(where: { $0.measureIndex == measure.measureIndex && $0.notes.isEmpty }) {
-            displayedSelectionHandler?(source.sourceEvent, event.modifierFlags.contains(.shift))
+            displayedSelectionHandler?(source.sourceEvent, event.modifierFlags.contains(.shift), event.modifierFlags.contains(.command))
         }
     }
 

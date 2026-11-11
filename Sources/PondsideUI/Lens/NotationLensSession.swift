@@ -41,7 +41,7 @@ protocol NotationLensSession: AnyObject {
     var enteringNotes: Bool { get set }
     var armedDuration: String { get set }
     var armedAccidental: Int? { get set }
-    var onSelectEvent: ((Int, Bool) -> Void)? { get set }
+    var onSelectEvent: ((Int, Bool, Bool) -> Void)? { get set }
     /// A slur in the lens was clicked: its opening event, and whether it is a phrasing slur.
     var onSelectSlur: ((Int, Bool) -> Void)? { get set }
     /// A dynamic, hairpin, articulation or fermata in the lens was clicked:
