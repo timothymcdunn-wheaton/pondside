@@ -2176,7 +2176,9 @@ note. Caps Lock alone never turns note letters into the ⇧ layer.
 **Shown at once.** Every one of these edits appears in the same frame,
 before LilyPond answers:
 - **Ghosts on the page** (`PageGhost`, `ScoreCanvasView.provisionalMark` and
-  `provisionalSpan`) are drawn in ghost ink, as the provisional notes are.
+  `provisionalSpan`) are drawn in ghost ink with a synchronized opacity pulse until engraving
+  replaces them. Reduce Motion keeps them steady. Provisional note previews
+  stay light and steady, so rapid note input does not fill the page with motion.
   Each mark is its SMuFL glyph in Bravura (`MarkGhost`), or its words
   (l.v., gliss.): above the note, on the stem for tremolo strokes, after
   the note for caesuras and breath marks. Pressing the key again swaps the

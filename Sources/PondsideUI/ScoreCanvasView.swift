@@ -920,7 +920,8 @@ private final class PageView: NSView {
     var removed: Set<Graphic> = [] { didSet { if removed != oldValue { needsDisplay = true } } }
     var badges: [(Rect, String)] = [] { didSet { needsDisplay = true } }
     /// Marks and graphics not yet engraved, in page coordinates.
-    var ghosts: [PageGhost] = [] { didSet { needsDisplay = true } }
+    var ghosts: [PageGhost] = [] { didSet { updateGhosts() } }
+    private let ghostOverlay = PageGhostView()
     /// The selection's outline, on its own layer: selecting never redraws the music.
     var highlights: [Rect] = [] { didSet { if highlights != oldValue { updateHighlights() } } }
     private let highlightLayer = CAShapeLayer()
@@ -973,6 +974,9 @@ private final class PageView: NSView {
         layerContentsRedrawPolicy = .onSetNeedsDisplay
         hiddenHover.alphaValue = 0
         addSubview(hiddenHover)
+        ghostOverlay.frame = bounds
+        ghostOverlay.autoresizingMask = [.width, .height]
+        addSubview(ghostOverlay)
         workLayer.isHidden = true
         workLayer.zPosition = 1
         layer?.addSublayer(workLayer)
@@ -1000,7 +1004,7 @@ private final class PageView: NSView {
         playheadCap.fillColor = Theme.accent.cgColor
         displayOptionsObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.updateWork(); self?.updatePlayhead(); self?.updateCollectionAnchor() }
+            MainActor.assumeIsolated { self?.updateWork(); self?.updatePlayhead(); self?.updateCollectionAnchor(); self?.updateGhosts() }
         }
         let shadow = NSShadow()
         shadow.shadowColor = NSColor.black.withAlphaComponent(0.55)
@@ -1023,7 +1027,15 @@ private final class PageView: NSView {
             updatePlayhead()
             updateCollectionAnchor()
             updateHighlights()
+            updateGhosts()
         }
+    }
+
+    private func updateGhosts() {
+        ghostOverlay.ghosts = ghosts
+        ghostOverlay.viewBox = rendered?.page.viewBox
+        ghostOverlay.updatePulse()
+        ghostOverlay.needsDisplay = true
     }
 
     private func updateHighlights() {
@@ -1245,8 +1257,7 @@ private final class PageView: NSView {
 
         let accent = Theme.accent
 
-        // Provisional marks use ink, not the accent: the preview is meant to
-        // look like the engraving that is about to land, not like a UI ghost.
+        // Note previews stay steady and light, even when marks are pulsing.
         let ink = NSColor.black
         if !provisional.isEmpty {
             ctx.saveGState()
@@ -1258,13 +1269,6 @@ private final class PageView: NSView {
                 }
                 drawLedgers(for: glyph, in: ctx, color: ink)
             }
-            ctx.restoreGState()
-        }
-        if !ghosts.isEmpty {
-            ctx.saveGState()
-            ctx.scaleBy(x: s, y: s)
-            ctx.translateBy(x: -vb.x, y: -vb.y)
-            for ghost in ghosts { ghost.draw(in: ctx, ink: ink.withAlphaComponent(0.55)) }
             ctx.restoreGState()
         }
         for (r, text) in badges {
@@ -1637,6 +1641,55 @@ private final class HiddenHoverView: NSView {
     }
 }
 
+
+/// A separate backing layer lets all pending marks breathe together without
+/// redrawing the score or animating the much more numerous note previews.
+@MainActor
+private final class PageGhostView: NSView {
+    var ghosts: [PageGhost] = []
+    var viewBox: Rect?
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .onSetNeedsDisplay
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func updatePulse() {
+        isHidden = ghosts.isEmpty
+        guard !ghosts.isEmpty, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            layer?.removeAnimation(forKey: "pondside.ghost")
+            return
+        }
+        // Preserve the phase when another mark joins or replaces a ghost.
+        guard layer?.animation(forKey: "pondside.ghost") == nil else { return }
+        let pulse = CABasicAnimation(keyPath: "opacity")
+        pulse.fromValue = 1
+        pulse.toValue = 0.35
+        pulse.duration = 0.65
+        pulse.autoreverses = true
+        pulse.repeatCount = .infinity
+        pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        layer?.add(pulse, forKey: "pondside.ghost")
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext,
+              let viewBox, viewBox.width > 0 else { return }
+        let scale = bounds.width / viewBox.width
+        ctx.saveGState()
+        ctx.scaleBy(x: scale, y: scale)
+        ctx.translateBy(x: -viewBox.x, y: -viewBox.y)
+        for ghost in ghosts { ghost.draw(in: ctx, ink: NSColor.black.withAlphaComponent(0.55)) }
+        ctx.restoreGState()
+    }
+}
 
 /// A mark or graphic drawn before LilyPond engraves it, in page
 /// coordinates (y down), in ghost ink.
