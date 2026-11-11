@@ -50,7 +50,7 @@ final class AgentRequestPopover: NSObject, NSPopoverDelegate, NSTextViewDelegate
 
         prompt.stringValue = placeholder ?? "Describe what you want… e.g. grainy swell"
         prompt.font = Theme.bodyFont
-        prompt.textColor = .placeholderTextColor
+        prompt.textColor = Theme.glassSecondaryText
         prompt.isHidden = false
         prompt.translatesAutoresizingMaskIntoConstraints = false
         field.font = Theme.bodyFont
@@ -60,6 +60,12 @@ final class AgentRequestPopover: NSObject, NSPopoverDelegate, NSTextViewDelegate
         field.isSelectable = agent != nil
         field.focusRingType = .default
         field.setAccessibilityLabel("Describe a change to \(title)")
+        // This input sits on dark chrome regardless of the host appearance.
+        // Set both the view and typing attributes: NSTextView otherwise
+        // falls back to black when the field is emptied or reopened.
+        field.backgroundColor = Theme.editorBackground
+        field.textColor = Theme.text
+        field.insertionPointColor = Theme.accent
         field.isRichText = false
         field.allowsUndo = true
         field.minSize = .zero
@@ -74,8 +80,9 @@ final class AgentRequestPopover: NSObject, NSPopoverDelegate, NSTextViewDelegate
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byWordWrapping
         field.defaultParagraphStyle = paragraph
-        field.typingAttributes = [.font: Theme.bodyFont, .paragraphStyle: paragraph]
+        field.typingAttributes = [.font: Theme.bodyFont, .foregroundColor: Theme.text, .paragraphStyle: paragraph]
         field.frame = NSRect(x: 0, y: 0, width: size.width - 20, height: 0)
+        inputScroll.backgroundColor = Theme.editorBackground
         inputScroll.documentView = field
         inputScroll.hasVerticalScroller = true
         inputScroll.hasHorizontalScroller = false
