@@ -34,15 +34,8 @@ final class AnswerPanel: NSPanel, NSTextFieldDelegate {
     override var canBecomeKey: Bool { true }
 
     private func build(title: String, markdown: String) {
-        let glass = NSVisualEffectView()
-        glass.material = .hudWindow
-        glass.blendingMode = .behindWindow
-        glass.state = .active
-        glass.wantsLayer = true
-        glass.layer?.cornerRadius = 16
-        glass.layer?.masksToBounds = true
-        glass.layer?.borderWidth = 1
-        glass.layer?.borderColor = NSColor(white: 1, alpha: 0.08).cgColor
+        // Keep the blur visible, but cap the brightness even over white paper.
+        let glass = GlassView(cornerRadius: 16, dimOpacity: 0.8)
         contentView = glass
 
         // Header: the icon, the title, and who is speaking.
@@ -99,7 +92,7 @@ final class AnswerPanel: NSPanel, NSTextFieldDelegate {
 
         // Footer: ask more, or close.
         followUp.placeholderAttributedString = NSAttributedString(string: "Ask a follow-up…", attributes: [
-            .font: NSFont.systemFont(ofSize: 14), .foregroundColor: NSColor(white: 0.55, alpha: 1),
+            .font: NSFont.systemFont(ofSize: 14), .foregroundColor: Theme.glassSecondaryText,
         ])
         followUp.font = .systemFont(ofSize: 14)
         followUp.textColor = NSColor(white: 0.94, alpha: 1)
@@ -209,8 +202,8 @@ final class AnswerPanel: NSPanel, NSTextFieldDelegate {
     }
 }
 
-/// The small Markdown an answer uses, set flush right with a ragged left
-/// edge (code blocks stay flush left, so indentation reads): ### headings,
+/// The small Markdown an answer uses, set flush left with a ragged right
+/// edge, preserving code indentation: ### headings,
 /// bulleted and numbered lists, quotes,
 /// fenced code, and **bold**, *italic*, `code` and links inline.
 @MainActor
@@ -330,7 +323,7 @@ enum AnswerMarkdown {
 
     private static func prose() -> NSParagraphStyle {
         let p = NSMutableParagraphStyle()
-        p.alignment = .right
+        p.alignment = .left
         p.hyphenationFactor = 0.3
         p.lineHeightMultiple = 1.28
         p.paragraphSpacing = 11
@@ -339,7 +332,7 @@ enum AnswerMarkdown {
 
     private static func headingStyle() -> NSParagraphStyle {
         let p = NSMutableParagraphStyle()
-        p.alignment = .right
+        p.alignment = .left
         p.paragraphSpacingBefore = 6
         p.paragraphSpacing = 6
         return p
@@ -347,7 +340,7 @@ enum AnswerMarkdown {
 
     private static func listStyle() -> NSParagraphStyle {
         let p = NSMutableParagraphStyle()
-        p.alignment = .right
+        p.alignment = .left
         p.hyphenationFactor = 0.3
         p.lineHeightMultiple = 1.25
         p.tabStops = [NSTextTab(textAlignment: .left, location: 20)]
@@ -359,7 +352,7 @@ enum AnswerMarkdown {
 
     private static func quoteStyle() -> NSParagraphStyle {
         let p = NSMutableParagraphStyle()
-        p.alignment = .right
+        p.alignment = .left
         p.lineHeightMultiple = 1.25
         p.tabStops = [NSTextTab(textAlignment: .left, location: 16)]
         p.headIndent = 16
