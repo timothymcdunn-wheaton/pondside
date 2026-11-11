@@ -105,10 +105,11 @@ public enum CueStaves {
     /// The voice the score keeps its cues in: the music variable holding the
     /// most; else one named for them (`electronicsCues`); else the staff
     /// the score keeps its collections on. Nil: none.
-    public static func cueVoice(trees: [SyntaxTree]) -> CollectionStaves.Voice? {
+    public static func cueVoice(trees: [SyntaxTree], preferredName: String? = nil) -> CollectionStaves.Voice? {
         let staves = CollectionStaves.voices(trees: trees)
         var best: (voice: CollectionStaves.Voice, count: Int)?
         var named: CollectionStaves.Voice?
+        var preferred: CollectionStaves.Voice?
         for (f, tree) in trees.enumerated() {
             let cues = tree.cues
             let children = tree.root.children
@@ -122,12 +123,13 @@ public enum CueStaves {
                 let staff = staves.first { $0.name == key }
                 let voice = CollectionStaves.Voice(staff: staff?.staff ?? -1, file: f, name: key, value: value.range,
                                                    staffFile: staff?.staffFile ?? f, declaration: staff?.declaration ?? value.range)
+                if key == preferredName { preferred = voice }
                 let count = cues.filter { value.range.contains($0.command.lowerBound) }.count
                 if count > (best?.count ?? 0) { best = (voice, count) }
                 if named == nil, key.lowercased().hasSuffix("cues") { named = voice }
             }
         }
-        return best?.voice ?? named ?? CollectionStaves.collectionStaff(trees: trees)
+        return preferred ?? best?.voice ?? named ?? CollectionStaves.collectionStaff(trees: trees)
     }
 
     public struct Placement: Sendable {
@@ -148,21 +150,54 @@ public enum CueStaves {
     public static func insert(label: String, at offset: Int, file: Int, into target: CollectionStaves.Voice,
                               trees: [SyntaxTree], parse: @escaping (Int, String) -> SyntaxTree) -> Placement? {
         guard trees.indices.contains(file), trees.indices.contains(target.file) else { return nil }
-        let root = trees.first
+        guard let here = CollectionTimeline(tree: trees[file], root: trees.first, at: offset)?.moment(at: offset) else { return nil }
+        return insert(command: "\\ecue \"\(label)\"", label: label, moment: here, into: target, trees: trees, parse: parse)
+    }
+
+    static func insert(command: String, label: String, moment here: LensFraction, into target: CollectionStaves.Voice,
+                       trees: [SyntaxTree], parse: @escaping (Int, String) -> SyntaxTree) -> Placement? {
         let destination = trees[target.file]
-        guard let here = CollectionTimeline(tree: trees[file], root: root, at: offset)?.moment(at: offset),
-              let timeline = CollectionTimeline(tree: destination, root: root, at: target.value.lowerBound + 1) else { return nil }
+        guard let timeline = CollectionTimeline(tree: destination, root: trees.first, at: target.value.lowerBound + 1) else { return nil }
         if let same = destination.cues.first(where: { target.value.contains($0.command.lowerBound)
             && timeline.moment(at: $0.command.lowerBound) == here }) {
             return Placement(edits: [:], file: target.file, label: same.label, snapped: false, voiceName: target.name, existing: same)
         }
         guard let (spot, snapped) = timeline.spot(at: here) else { return nil }
-        let text = "s4*0\\ecue \"\(label)\""
+        if let snapped, let same = destination.cues.first(where: { target.value.contains($0.command.lowerBound)
+            && timeline.moment(at: $0.command.lowerBound) == snapped }) {
+            return Placement(edits: [:], file: target.file, label: same.label, snapped: true, voiceName: target.name, existing: same)
+        }
+        let text = "s4*0" + command
         let (inserted, _, _) = timeline.insertion(of: text, at: spot, timed: true)
         guard let edit = ScoreEditor(destination).finishingCollectionEdit(inserted, removed: [], carrier: nil, pitches: [],
                                                                          name: "Add Cue \(label)",
                                                                          parse: { parse(target.file, $0) }) else { return nil }
         return Placement(edits: [target.file: edit.edits], file: target.file, label: label, snapped: snapped != nil,
                          voiceName: target.name, existing: nil)
+    }
+}
+
+extension CueStaves {
+    /// The identity and musical location of a cue as it appears on the page.
+    /// Source ranges can move while this stays equal, e.g. edits before a cue.
+    public struct Appearance: Sendable, Hashable {
+        public var command: String
+        public var moment: LensFraction
+        public var voice: String
+    }
+
+    public static func appearances(in tree: SyntaxTree, root: SyntaxTree? = nil) -> [Range<Int>: Appearance] {
+        var result: [Range<Int>: Appearance] = [:]
+        var timelines: [Range<Int>: CollectionTimeline] = [:]
+        for cue in tree.cues {
+            guard let value = CollectionTimeline.topLevelValue(containing: cue.command.lowerBound, in: tree) else { continue }
+            if timelines[value] == nil { timelines[value] = CollectionTimeline(tree: tree, root: root, at: cue.command.lowerBound) }
+            guard let moment = timelines[value]?.moment(at: cue.command.lowerBound) else { continue }
+            // The assignment's name, stable as byte offsets shift.
+            let assignment = tree.root.children.last { $0.kind == .assignment && $0.range.upperBound <= value.lowerBound }
+            let voice = assignment?.children.first.map { tree.string($0.range) } ?? ""
+            result[cue.command] = Appearance(command: tree.string(cue.command), moment: moment, voice: voice)
+        }
+        return result
     }
 }

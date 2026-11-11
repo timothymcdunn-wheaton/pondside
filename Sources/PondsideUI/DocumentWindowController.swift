@@ -906,7 +906,54 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         editor.showSyntax(runs)
     }
 
+    /// Cache the engraved snapshot, so typing does not repeatedly parse old source.
+    private var engravedCueCache: [URL: (text: String, tree: SyntaxTree, appearances: [Range<Int>: CueStaves.Appearance])] = [:]
+
+    private var currentCueCache: [URL: (text: String, root: String, appearances: Set<CueStaves.Appearance>)] = [:]
+
+    private func reconcileCueFeedback() {
+        var visible = Set<CueStaves.Appearance>()
+        for file in score.files {
+            if currentCueCache[file.url]?.text != file.text || currentCueCache[file.url]?.root != score.root.text {
+                let appearances = file.text.contains("\\ecue") ? Set(CueStaves.appearances(in: file.tree, root: score.root.tree).values) : []
+                currentCueCache[file.url] = (file.text, score.root.text, appearances)
+            }
+            let current = currentCueCache[file.url]?.appearances ?? []
+            visible.formUnion(current)
+            guard let old = file.engravedText, old.contains("\\ecue") else {
+                canvas.setRemovedCues([], path: file.url.path)
+                continue
+            }
+            if engravedCueCache[file.url]?.text != old {
+                let parsed = SyntaxTree(old)
+                engravedCueCache[file.url] = (old, parsed, CueStaves.appearances(in: parsed, root: score.root.tree))
+            }
+            guard let cached = engravedCueCache[file.url] else { continue }
+            let oldCues = cached.tree.cues
+            let source = SourceText(old)
+            var removed = Set<SourcePosition>()
+            let currentCommands = Set(file.tree.cues.map { file.tree.string($0.command) })
+            for cue in oldCues {
+                if let appearance = cached.appearances[cue.command] {
+                    if current.contains(appearance) { continue }
+                } else if currentCommands.contains(cached.tree.string(cue.command)) {
+                    continue
+                }
+                let start = OffsetConversion.utf16(fromUTF8: cue.command.lowerBound, in: old)
+                let end = OffsetConversion.utf16(fromUTF8: cue.command.upperBound, in: old)
+                for position in file.linkedPositions {
+                    if let offset = source.index(of: position).map({ source.utf16Offset(of: $0) }), offset >= start, offset < end {
+                        removed.insert(position)
+                    }
+                }
+            }
+            canvas.setRemovedCues(removed, path: file.url.path)
+        }
+        canvas.setVisibleCueAnnotations(visible)
+    }
+
     private func rebuildEngravingMap() {
+        reconcileCueFeedback()
         cachedLens = nil
         highlightSyntax()
         guard let engraved = activeFile.engravedText else {
@@ -1118,6 +1165,20 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     @discardableResult
     private func copyNotation() -> Bool {
         synchronizeScoreSource()
+        let cues = selectedCues()
+        if !cues.isEmpty {
+            guard let clip = CueClipboard.copy(cues, in: tree, root: score.root.tree) else {
+                statusBar.flash("Select cues in one voice to copy")
+                return false
+            }
+            NSPasteboard.general.clearContents()
+            guard NSPasteboard.general.setString(clip.text, forType: .string) else {
+                statusBar.flash("Could not access the clipboard")
+                return false
+            }
+            statusBar.flash("Cues copied · select music and ⌘V puts them there")
+            return true
+        }
         if let tempo = selectedTempo() {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(tree.string(tempo), forType: .string)
@@ -1144,8 +1205,11 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
 
     private func cutNotation() {
         if hasPendingNoteInput { afterNoteInput { [weak self] in self?.cutNotation() }; return }
+        synchronizeScoreSource()
+        let cues = selectedCues()
         let tempo = selectedTempo()
         guard copyNotation() else { return }
+        if !cues.isEmpty { deleteCues(cues, cutting: true); return }
         enteringNotes = false
         // The ghost: what was cut leaves the page at once, as ⌫ does.
         let gone = highlighted, path = activeFile.url.path, before = activeFile.text
@@ -1163,6 +1227,10 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     private func pasteNotation() {
         if hasPendingNoteInput { afterNoteInput { [weak self] in self?.pasteNotation() }; return }
         synchronizeScoreSource()
+        if let text = NSPasteboard.general.string(forType: .string), let clip = CueClipboard.read(text) {
+            pasteCues(clip)
+            return
+        }
         guard let text = NSPasteboard.general.string(forType: .string),
               let anchor = targets().events.max() else {
             statusBar.flash("Select where to paste notation")
@@ -6112,7 +6180,10 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         let ghostPath = activeFile.url.path, ghostAt = firstHighlighted()
         if destination !== activeFile { showFile(destination) }
         guard applyStructural(changes, name: "Add Cue \(label)") else { return }
-        if let ghostAt { canvas.provisionalBadge([ghostAt], path: ghostPath, text: "cue \(label)") }
+        if let ghostAt {
+            canvas.provisionalCues(tree.cues.filter { $0.label == label }, appearances: CueStaves.appearances(in: tree, root: score.root.tree),
+                                   at: [ghostAt], path: ghostPath)
+        }
         enteringNotes = false
         if let made = tree.cues.first(where: { $0.label == label }) {
             selectCue(made, name: "Cue \(label) on \\\(placed.voiceName)\(placed.snapped ? " where the note there ends" : "")")
@@ -6173,15 +6244,47 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         statusBar.flash("Cue \(cue.label) selected · its handler is at line \(line + 1) of \(scPane.fileURL.lastPathComponent) · ⌫ deletes it")
     }
 
-    private func deleteCues(_ cues: [ScoreCue]) {
-        let gone = highlighted
-        let edit = ScoreEditor(tree).deleteCues(cues, parse: structuralFile(activeFile).parse)
+    private func deleteCues(_ cues: [ScoreCue], cutting: Bool = false) {
+        if hasPendingNoteInput { afterNoteInput { [weak self] in self?.deleteCues(cues, cutting: cutting) }; return }
+        let before = activeFile.text
+        var edit = ScoreEditor(tree).deleteCues(cues, parse: structuralFile(activeFile).parse)
+        if cutting { edit?.name = "Cut Cues" }
+        enteringNotes = false
         apply(edit, collection: true)
-        if edit != nil {
-            canvas.provisionalDelete(gone, path: activeFile.url.path)
+        if activeFile.text != before {
+            reconcileCueFeedback()
             refreshHighlight(reveal: false)
-            statusBar.flash("\(cues.count) cue\(cues.count == 1 ? "" : "s") deleted")
+            statusBar.flash("\(cues.count) cue\(cues.count == 1 ? "" : "s") \(cutting ? "cut" : "deleted")")
         }
+    }
+
+    private func pasteCues(_ clip: CueClipboard) {
+        let files = score.files
+        let parsers = files.map { structuralFile($0) }
+        let trees = parsers.map(\.tree)
+        guard CueStaves.defined(texts: files.map(\.text)),
+              let file = files.firstIndex(where: { $0 === activeFile }),
+              let first = targets().events.min(),
+              let target = CueStaves.cueVoice(trees: trees, preferredName: clip.voiceName),
+              let placed = CueStaves.paste(clip, at: tree.events[first].range.lowerBound, file: file, into: target,
+                                          trees: trees, parse: { parsers[$0].parse($1) }) else {
+            statusBar.flash("Select music with room on the cue voice · existing cues are kept")
+            NSSound.beep()
+            return
+        }
+        let path = activeFile.url.path, at = firstHighlighted()
+        let destination = files[placed.file]
+        let changes = placed.edits.map { StructuralEditing.Change(file: files[$0.key].url.path, edits: $0.value) }
+        if destination !== activeFile { showFile(destination) }
+        guard applyStructural(changes, name: "Paste Cues") else { return }
+        enteringNotes = false
+        let made = tree.cues.filter { placed.labels.contains($0.label) }
+        if let at {
+            canvas.provisionalCues(made, appearances: CueStaves.appearances(in: tree, root: score.root.tree), at: [at], path: path)
+        }
+        setSelections(made.map(\.command))
+        window?.makeFirstResponder(canvas)
+        statusBar.flash("Pasted cues " + placed.labels.joined(separator: ", ") + (placed.snapped ? " · placed at note endings" : ""))
     }
 
     /// The menu's way to the `\\mf dolce⏎` expression typed in the score.
