@@ -16,6 +16,15 @@ final class SCCodeView: NSTextView {
     private let popup = SCCompletionPopup()
     private var completion: SCCompletion.Result?
 
+    /// A request for the patch agent about the selected lines (the chip
+    /// beside them): the request and the selection it was asked about.
+    var onAsk: ((String, NSRange) -> Void)?
+    /// Who answers, for the chip's caption ("patch agent (Claude Code)").
+    var askAgent: () -> String = { "the patch agent" }
+    private let ask = SCSelectionAsk()
+    private var askRange: NSRange?
+    private var askTask: Task<Void, Never>?
+
     static func make() -> SCCodeView {
         // TextKit 1: colouring and flashes use temporary attributes.
         let storage = NSTextStorage()
@@ -62,6 +71,20 @@ final class SCCodeView: NSTextView {
         defaultParagraphStyle = paragraph
         typingAttributes[.paragraphStyle] = paragraph
         popup.onAccept = { [weak self] item in self?.accept(item) }
+        ask.isHidden = true
+        addSubview(ask)
+        ask.onExpand = { [weak self] in self?.placeAsk() }
+        ask.onClose = { [weak self] in
+            guard let self else { return }
+            self.placeAsk()
+            self.window?.makeFirstResponder(self)
+        }
+        ask.onSubmit = { [weak self] text in
+            guard let self, let r = self.askRange else { return }
+            self.hideAsk()
+            self.window?.makeFirstResponder(self)
+            self.onAsk?(text, r)
+        }
     }
 
     func load(_ text: String) {
@@ -257,6 +280,7 @@ final class SCCodeView: NSTextView {
 
     /// Called after every user edit.
     func textChanged(typed: String?) {
+        hideAsk()
         recolor()
         if let typed, let c = typed.unicodeScalars.last,
            CharacterSet.alphanumerics.contains(c) || c == "." || c == "~" || c == "_" {
@@ -268,6 +292,7 @@ final class SCCodeView: NSTextView {
     }
 
     func selectionChanged() {
+        scheduleAsk()
         showMatchingBracket()
         updateSignature()
         // Typing moves the caret one past the old prefix (and then
@@ -312,6 +337,101 @@ final class SCCodeView: NSTextView {
         guard shouldChangeText(in: range, replacementString: item.label) else { return }
         super.insertText(item.label, replacementRange: range)
         updateSignature()
+    }
+
+    // MARK: The selection's chip
+
+    /// Whole lines, or a span across lines, with code in it: a word or a
+    /// caret never shows the chip.
+    static func asksAbout(_ text: String, _ range: NSRange) -> Bool {
+        let ns = text as NSString
+        guard range.length > 0, NSMaxRange(range) <= ns.length else { return false }
+        let s = ns.substring(with: range)
+        return s.contains("\n") && s.contains { !$0.isWhitespace }
+    }
+
+    /// The chip appears once the selection settles (the mouse is up), so a
+    /// drag doesn't drag it along.
+    private func scheduleAsk() {
+        let sel = selectedRange()
+        if ask.expanded, sel == askRange { return }
+        askTask?.cancel()
+        hideAsk()
+        guard onAsk != nil, Self.asksAbout(string, sel) else { return }
+        askTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(280))
+            guard !Task.isCancelled, let self, self.selectedRange() == sel else { return }
+            if NSEvent.pressedMouseButtons != 0 { self.scheduleAsk(); return }
+            self.showAsk(for: sel)
+        }
+    }
+
+    private func showAsk(for range: NSRange) {
+        askRange = range
+        ask.collapse()
+        let lines = Self.lines(of: range, in: string)
+        ask.captionText = (lines.lowerBound == lines.upperBound ? "Line \(lines.lowerBound)" : "Lines \(lines.lowerBound)–\(lines.upperBound)")
+            + " · \(askAgent()) · ↩ go  ⎋ close"
+        placeAsk()
+        ask.alphaValue = 0
+        ask.isHidden = false
+        ask.animator().alphaValue = 0.45
+    }
+
+    func hideAsk() {
+        askTask?.cancel()
+        askTask = nil
+        guard !ask.isHidden || ask.expanded else { return }
+        let hadFocus = window?.firstResponder is NSText && (window?.firstResponder as? NSView)?.isDescendant(of: ask) == true
+        ask.collapse()
+        ask.isHidden = true
+        askRange = nil
+        if hadFocus { window?.makeFirstResponder(self) }
+    }
+
+    /// 1-based first and last line of `range`; a trailing newline (a
+    /// triple-clicked line) doesn't count the line after it.
+    static func lines(of range: NSRange, in text: String) -> ClosedRange<Int> {
+        let ns = text as NSString
+        var end = NSMaxRange(range)
+        while end > range.location + 1, ns.character(at: end - 1) == 10 { end -= 1 }
+        func line(_ at: Int) -> Int {
+            var n = 1, i = 0
+            while i < at { if ns.character(at: i) == 10 { n += 1 }; i += 1 }
+            return n
+        }
+        let first = line(range.location)
+        return first...max(first, line(max(range.location, end - 1)))
+    }
+
+    /// Collapsed: just after the last selected line. Open: under it, or
+    /// above the selection when there's no room below.
+    private func placeAsk() {
+        guard let r = askRange, let lm = layoutManager else { return }
+        let ns = string as NSString
+        guard NSMaxRange(r) <= ns.length else { hideAsk(); return }
+        var end = NSMaxRange(r)
+        while end > r.location + 1, ns.character(at: end - 1) == 10 { end -= 1 }
+        let o = textContainerOrigin
+        func rect(_ char: Int) -> NSRect {
+            lm.lineFragmentUsedRect(forGlyphAt: lm.glyphIndexForCharacter(at: char), effectiveRange: nil).offsetBy(dx: o.x, dy: o.y)
+        }
+        let last = rect(max(r.location, end - 1))
+        let visible = visibleRect
+        var f = NSRect(origin: .zero, size: ask.expanded ? SCSelectionAsk.cardSize : SCSelectionAsk.chipSize)
+        if ask.expanded {
+            f.origin.x = max(visible.minX + 8, min(last.minX, visible.maxX - f.width - 8))
+            f.origin.y = last.maxY + 4
+            if f.maxY > visible.maxY - 4 {
+                let first = rect(r.location)
+                f.origin.y = max(visible.minY + 4, first.minY - f.height - 4)
+            }
+        } else {
+            f.origin.x = max(visible.minX + 4, min(last.maxX + 10, visible.maxX - f.width - 6))
+            f.origin.y = last.midY - f.height / 2
+        }
+        ask.frame = f.integral
+        window?.invalidateCursorRects(for: ask)
     }
 
     override func resignFirstResponder() -> Bool {

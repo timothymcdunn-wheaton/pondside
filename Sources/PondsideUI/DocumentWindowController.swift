@@ -5131,9 +5131,9 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
     }
 
     /// The patch's files: what a patch request may change and ⌘Z restores.
-    private func patchFiles(_ patch: URL) -> [URL: String] {
+    private func patchFiles(_ patch: URL, also extra: URL? = nil) -> [URL: String] {
         var out: [URL: String] = [:]
-        for url in [patch] + PatchMigration.dependencies(of: patch) + [PatchDoc.url(patch: patch)] {
+        for url in [patch] + PatchMigration.dependencies(of: patch) + [PatchDoc.url(patch: patch)] + (extra.map { [$0] } ?? []) {
             if let t = try? String(contentsOf: url, encoding: .utf8) { out[url.standardizedFileURL] = t }
         }
         return out
@@ -5170,7 +5170,8 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         let session = patchSession ?? AgentSession(agent: agent, folder: score.url.deletingLastPathComponent(), pondside: pondside, role: .patch)
         patchSession = session
         patchIdle?.cancel()
-        let snapshot = patchFiles(patch)
+        let requested = context["requested_file"]?.string.map { URL(fileURLWithPath: $0) }
+        let snapshot = patchFiles(patch, also: requested)
         let scoreBefore = Dictionary(score.files.map { ($0.url.standardizedFileURL, $0.text) }, uniquingKeysWith: { a, _ in a })
         requestRunning = true
         canvas.beginWork(label: "Patch agent working…")
@@ -5198,7 +5199,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
                 try? await Task.sleep(for: .seconds(30 * 60))
                 if !Task.isCancelled { session?.close() }
             }
-            let now = self.patchFiles(patch)
+            let now = self.patchFiles(patch, also: requested)
             let changed = Set(now.keys.filter { now[$0] != snapshot[$0] && snapshot[$0] != nil })
             // The score is the other agent's: say so if this one touched it.
             let strays = scoreBefore.filter { url, text in (try? String(contentsOf: url, encoding: .utf8)) != text }.keys
@@ -5231,6 +5232,38 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
                 : line + cost + (changed.isEmpty ? "" : "   ⌘Z undo   ⌘⌥P play the mix"))
             self.runNextQueuedRequest()
         }
+    }
+
+    /// A request from the chip beside lines selected in the SuperCollider
+    /// pane: the patch agent changes those lines (and others only as the
+    /// request needs), with the code around them as context.
+    private func runSelectionPatchRequest(_ request: String, file: URL, range: NSRange, text: String) {
+        guard let patch = score.patchURL else {
+            statusBar.flash("This score has no Pondside patch: File › Make Patch Pondside-Ready… (␣ f m)")
+            return
+        }
+        guard let agent = Self.agent(UserDefaults.standard.string(forKey: Self.agentKey))
+                ?? AgentRun.choose(preference: UserDefaults.standard.string(forKey: Self.agentKey), model: Self.opencodeModel) else {
+            statusBar.flash("No agent: choose one in Settings (⌘,)")
+            return
+        }
+        let lines = SCCodeView.lines(of: range, in: text)
+        let all = text.components(separatedBy: "\n")
+        func numbered(_ r: ClosedRange<Int>) -> String {
+            let r = max(1, r.lowerBound)...min(all.count, max(1, r.upperBound))
+            return r.map { "\($0)| \(all[$0 - 1])" }.joined(separator: "\n")
+        }
+        let fields: [String: JSONValue] = [
+            "scope": "selection",
+            "score": .string(score.url.path),
+            "patch": .string(patch.path),
+            "requested_file": .string(file.path),
+            "lines": .string("\(lines.lowerBound)-\(lines.upperBound)"),
+            "selected_code": .string(numbered(lines)),
+            "around": .string(numbered((lines.lowerBound - 20)...(lines.upperBound + 20))),
+            "contract": .string(PatchContract.notice),
+        ]
+        runPatchRequest(request, agent: agent, patch: patch, context: .object(fields), general: true)
     }
 
     /// ␣ e N: the patch agent's next request starts a new conversation (the
@@ -6300,6 +6333,13 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         help.register(pane.stopButton, "sc.stop")
         help.register(pane.ideButton, "sc.openInIDE")
         pane.openInIDE = { [weak self] in self?.openInSuperColliderIDE() }
+        pane.onAsk = { [weak self] request, file, range, text in
+            self?.runSelectionPatchRequest(request, file: file, range: range, text: text)
+        }
+        pane.editor.askAgent = {
+            let agent = Self.agent(UserDefaults.standard.string(forKey: Self.agentKey))
+            return agent.map { "patch agent (\($0.harness.title))" } ?? "the patch agent"
+        }
         scPane = pane
         return pane
     }

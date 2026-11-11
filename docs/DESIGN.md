@@ -910,7 +910,11 @@ tools insist on a read first. Now:
 **The patch agent.** A request at a point in the score about the
 electronics ("more reverb here", "a grain cloud on this chord") goes to a
 second agent with its own conversation (⇥ from the lens's request line, or
-Edit › Ask the Patch Agent…, ␣ e p). Four decisions shape it:
+Edit › Ask the Patch Agent…, ␣ e p). In the SuperCollider pane, selecting
+lines puts a faint chip beside the last one; clicked, it opens into a
+request line about those lines (context `scope: "selection"`: the
+selected code and 20 lines around it, numbered; ⌘Z covers that file too).
+Four decisions shape it:
 1. **The patch doc is the memory, not the conversation.** A conversation
    is compacted, reset, or lost when the model changes. `patch/score.patch.md`
    holds an outline built from the code on every read (`PatchOutline`:

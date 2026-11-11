@@ -44,6 +44,19 @@ final class SuperColliderPane: NSView, NSTextViewDelegate {
     var flash: ((String) -> Void)?
     /// After each save of the file in the pane (as you type).
     var onSave: ((URL, String) -> Void)?
+    /// A request for the patch agent from the chip beside selected lines:
+    /// the request, the file (saved first), the selection and the text.
+    var onAsk: ((String, URL, NSRange, String) -> Void)? {
+        didSet {
+            editor.onAsk = onAsk.map { ask in
+                { [weak self] request, range in
+                    guard let self else { return }
+                    self.flushSave()
+                    ask(request, self.fileURL, range, self.editor.string)
+                }
+            }
+        }
+    }
 
     /// `cues`: the score's latest cue sheet, for the stubs of a new patch.
     init(score: URL, cues: CueSheet? = nil) {
@@ -106,6 +119,7 @@ final class SuperColliderPane: NSView, NSTextViewDelegate {
         flushSave()
         watcher?.stop()
         fileURL = url.standardizedFileURL
+        editor.hideAsk()
         undo = UndoManager()
         let text = (try? String(contentsOf: fileURL, encoding: .utf8)) ?? ""
         lastWritten = FileManager.default.fileExists(atPath: fileURL.path) ? text : nil

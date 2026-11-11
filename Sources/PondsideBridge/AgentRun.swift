@@ -634,7 +634,7 @@ public struct AgentRun: Sendable {
 
     static func patchPromptBody(request: String, context: String, score: URL, patch: URL, followUp: Bool, general: Bool) -> String {
         if general {
-            return PatchContract.notice + "\n\nGeneral patch request: \(request)\nProject context (scope is the requested file/project, not a cue window):\n\(context)\nUse the atomic edit tool, then patch_check once and patch_note. Keep the response to one short line."
+            return PatchContract.notice + "\n\nGeneral patch request: \(request)\nProject context (scope is the requested file/project, not a cue window; when its scope is \"selection\", the user selected lines of requested_file in the editor and asked about them: change those lines, and others only as the request needs):\n\(context)\nUse the atomic edit tool, then patch_check once and patch_note. Keep the response to one short line."
         }
         if followUp {
             return """
