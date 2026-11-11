@@ -327,11 +327,18 @@ pondsideCollectionVoice = \with {
          pitch
          (ly:make-music-relative! (make-sequential-music notes) pitch))))
 
+% Text written on a note: LilyPond takes no text scripts on one head of a
+% chord, so the collection carries them (above or below the whole row).
+#(define (pondside-collection-text? m) (music-is-of-type? m 'text-script-event))
+
 collection =
 #(define-music-function (music) (ly:music?)
    (let* ((notes (extract-typed-music music 'note-event))
           (n (length notes))
-          (zero (ly:make-duration 2 0 0)))
+          (zero (ly:make-duration 2 0 0))
+          (texts (append-map (lambda (note)
+                               (filter pondside-collection-text? (ly:music-property note 'articulations)))
+                             notes)))
      (if (zero? n)
          (make-music 'SequentialMusic 'elements '())
          (make-music
@@ -353,7 +360,13 @@ collection =
                                         'collection-size n)))
                      ; point-and-click: each note links to its own pitch
                      (ly:music-set-property! m 'origin (ly:music-property note 'origin))
+                     ; what is written on a note (articulations, tweaks) stays on it
+                     (let ((arts (remove pondside-collection-text? (ly:music-property note 'articulations)))
+                           (tweaks (ly:music-property note 'tweaks)))
+                       (if (pair? arts) (ly:music-set-property! m 'articulations arts))
+                       (if (pair? tweaks) (ly:music-set-property! m 'tweaks tweaks)))
                      m))
                  notes (iota n))
+            texts
             (list (make-music 'NoteGroupingEvent 'span-direction START)
                   (make-music 'NoteGroupingEvent 'span-direction STOP))))))))
