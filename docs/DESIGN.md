@@ -2193,3 +2193,19 @@ before LilyPond answers:
   trills, mordents, turns or single-note tremolos, and the graphics are
   Lexicon entries it cannot draw. For those, the page ghost is the
   preview.
+
+## 17. Discontiguous selection
+
+Command-click toggles a note or cue on the page, or a note in the Notation
+Lens. Shift-click continues to select a passage. The source editor's native
+multiple selections hold the exact UTF-8 ranges; highlights and edit targets
+use their union and exclude gaps. Selection is transient, never saved as score
+state. A normal click replaces the selection; changing source files starts a
+new selection in that file. Cue Delete removes all selected cues in one edit.
+Note edits and undo/redo preserve separate ranges, including through the
+unmetered input worker. The notation lens highlights only selected events.
+
+Agent requests carry explicit selected source ranges. Note requests include
+only selected event text, while patch requests for multiple cues include each
+cue's complete patch context in `selected_cues` (handler, time and dependencies).
+The from/to summary is context; it does not select intervening notes or cues.

@@ -7,7 +7,7 @@ import SheetMusicLayoutApple
 protocol ScoreCanvasDelegate: AnyObject {
     /// The user clicked a linked glyph (or empty paper: nil), at a page point.
     func canvas(_ canvas: ScoreCanvasView, didClick link: PointAndClickLocation?,
-                at page: Int?, point: Point?, extending: Bool)
+                at page: Int?, point: Point?, extending: Bool, toggling: Bool)
     /// The user clicked a graphic with ⌥ held (no drag): show its source.
     func canvas(_ canvas: ScoreCanvasView, didClickGraphic link: PointAndClickLocation)
     /// Whether a link is a graphic's `\\start…` command (for ⌥ selection).
@@ -631,14 +631,15 @@ final class ScoreCanvasView: NSView {
         let link = v.rendered?.page.hitTest(p, tolerance: tolerance, excluding: v.removed, byOutline: byOutline)?.link
             ?? v.rendered?.page.regionHit(p, excluding: v.removed, byOutline: byOutline)?.link
         let extending = event.modifierFlags.contains(.shift)
+        let toggling = event.modifierFlags.contains(.command)
         if let link, let page = v.rendered?.page, delegate?.canvas(self, isGraphicLink: link) != true {
             // Outline what was clicked now, from its own glyphs, and put it on
             // screen before the source is looked up; the selection's own
             // highlight replaces it a moment later.
             let glyphs = page.linkedGraphics(at: link.position).filter { $0.link?.path == link.path && !v.removed.contains($0) }
             if !glyphs.isEmpty {
-                if !extending { for other in pageViews where other !== v { other.highlights = [] } }
-                v.highlights = (extending ? v.highlights : []) + glyphs.map(\.bounds)
+                if !extending && !toggling { for other in pageViews where other !== v { other.highlights = [] } }
+                v.highlights = ((extending || toggling) ? v.highlights : []) + glyphs.map(\.bounds)
                 if !extending, let m = momentMap?.moment(of: link) {
                     setCollectionAnchor(momentMap?.position(at: m), reveal: false)
                     onAnchorMoment?(m)
@@ -646,7 +647,7 @@ final class ScoreCanvasView: NSView {
                 CATransaction.flush()
             }
         }
-        delegate?.canvas(self, didClick: link, at: pageViews.firstIndex { $0 === v }, point: p, extending: extending)
+        delegate?.canvas(self, didClick: link, at: pageViews.firstIndex { $0 === v }, point: p, extending: extending, toggling: toggling)
     }
 
     /// Provisional rendering: ghost noteheads where the given notes are
@@ -855,7 +856,7 @@ final class ScoreCanvasView: NSView {
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         clearGraphicSection()
-        delegate?.canvas(self, didClick: nil, at: nil, point: nil, extending: false)
+        delegate?.canvas(self, didClick: nil, at: nil, point: nil, extending: false, toggling: false)
     }
 }
 

@@ -766,7 +766,7 @@ calls a method from the shell.
 | `app.version` | | name, version, socket path |
 | `app.documents` | | each open score: `root`, `files`, `active` file, `status`, `started` (when the latest compile began, Unix seconds), `diagnostics` (its errors) |
 | `document.text` | `path?` | `{ path, text }`: the app's current text, including unsaved edits |
-| `document.selection` | `path?` | `{ path, start, end, text, events }`, with positions as `{ line, character }` |
+| `document.selection` | `path?` | `{ path, start, end, text, events, ranges, cues }`, with positions as `{ line, character }` |
 | `document.context` | `path?`, `line?`, `character?` | the selection's (or that point's) `score_context`, with `system: { first, last, next }` from the engraving |
 | `document.log` | `path?` | the bounded tail of the last LilyPond log for the score, for a failure whose diagnostic has no location |
 | `document.patchContext` | `path?`, `line?`, `character?`, `cue?` | the selection's (or that point's, or that cue's) `patch_context`; an error when the score has no Pondside patch |
@@ -786,3 +786,15 @@ Events, sent as notifications to subscribers:
 | `score.changed` | `{ path, by }`, where `by` is `app` (typed in Pondside) or `disk` (another tool wrote the file) |
 | `compile.finished` | the score's summary, as in `app.documents` |
 | `selection.changed` | the selection, as in `document.selection` |
+
+The app's `document.selection` and `selection.changed` include `ranges`, an
+array of `{ start, end, text }` for the exact selected source ranges, and
+`cues`, the labels of selected cue commands. With multiple ranges the legacy
+`start`, `end`, and `text` describe the primary range; `events` includes the
+union of selected events without intervening events. `document.context`
+includes this object as `selection` unless a graphic section is selected.
+The lens's note requests likewise carry exact `selection.ranges` with
+`from`, `to`, and `text`, plus `discontiguous`. Patch context for multiple
+selected cues adds `selected_cues`, an array of complete per-cue patch
+contexts, and the exact source `selection`. Agents should use these ranges
+and cue contexts as targets; the enclosing span supplies context only.

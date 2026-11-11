@@ -46,7 +46,8 @@ public enum UnmeteredInputTransaction {
         let plan = try UnmeteredInputPlan.prepare([request], files: files, root: root, active: active, anchor: anchor)
         guard let tree = plan.files.first(where: { $0.id == active })?.tree,
               let structure = plan.files.first(where: { $0.id == root })?.tree,
-              let lens = LensScoreBuilder.build(tree: tree, selection: plan.selectionRange, structure: structure) else {
+              let lens = LensScoreBuilder.build(tree: tree, selection: plan.selectionRange, structure: structure,
+                  selectedEvents: plan.selectionRanges.map { SourceSelection(ranges: $0).targets(in: tree).events }) else {
             throw StructuralEditing.Failure("The proposed note cannot be shown in the notation lens.")
         }
         return Proposal(plan: plan, tree: tree, lens: lens)

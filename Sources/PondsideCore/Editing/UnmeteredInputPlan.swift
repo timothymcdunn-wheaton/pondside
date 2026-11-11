@@ -3,9 +3,9 @@
 public enum UnmeteredInputPlan {
     public enum Request: Sendable {
         /// A constrained ScoreEditor content edit against the current draft.
-        case content(ScoreEdit)
+        case content(ScoreEdit, discontiguous: Bool = false)
         /// Exact source revisions and selection saved by note undo/redo.
-        case restore(texts: [String: String], selection: Range<Int>, name: String)
+        case restore(texts: [String: String], selection: Range<Int>, name: String, ranges: [Range<Int>]? = nil)
         /// Resolve against the latest draft anchor while persistence catches up.
         case action(InputAction)
         case insert(step: Int?, duration: DurationValue, octave: Int?, accidental: Int?)
@@ -14,6 +14,7 @@ public enum UnmeteredInputPlan {
         public var files: [StructuralEditing.File]
         public var selection: Int
         public var selectionRange: Range<Int>
+        public var selectionRanges: [Range<Int>]? = nil
         public var name: String
         /// Chronological, minimal edits for mapping clicks through a draft.
         public var changes: [StructuralEditing.Change]
@@ -21,8 +22,10 @@ public enum UnmeteredInputPlan {
 
     public static func prepare(_ requests: [Request], files: [StructuralEditing.File], root: String,
                                active: String, anchor initialAnchor: Int) throws -> Result {
-        if requests.count == 1, case let .restore(texts, selection, name) = requests[0] {
-            return try restoring(texts, selection: selection, name: name, files: files, active: active)
+        if requests.count == 1, case let .restore(texts, selection, name, ranges) = requests[0] {
+            var result = try restoring(texts, selection: selection, name: name, files: files, active: active)
+            result.selectionRanges = ranges
+            return result
         }
         var files = files
         guard let index = files.firstIndex(where: { $0.id == active }) else { throw StructuralEditing.Failure("The input file is no longer open.") }
@@ -31,13 +34,14 @@ public enum UnmeteredInputPlan {
         var anchor = initialAnchor
         var selection = files[index].tree.events[anchor].range.lowerBound
         var actionName: String?
+        var discontiguous = false
         var selectedAnchors = [selection]
         for request in requests {
             let tree = files[index].tree
             let edit: ScoreEdit?
             switch request {
             case .restore: throw StructuralEditing.Failure("History restoration must be prepared as its own revision.")
-            case .content(let content): edit = content; actionName = content.name
+            case .content(let content, let separate): edit = content; actionName = content.name; discontiguous = separate
             case .action(let action):
                 let editor = ScoreEditor(tree)
                 switch action {
@@ -84,7 +88,9 @@ public enum UnmeteredInputPlan {
         if let last = requests.last, case .insert = last { range = selection..<selection }
         else if let first = selected.min(), let last = selected.max() { range = final.events[first].range.lowerBound..<final.events[last].range.upperBound }
         else { range = selection..<selection }
-        return Result(files: files, selection: selection, selectionRange: range, name: name, changes: transformations)
+        var result = Result(files: files, selection: selection, selectionRange: range, name: name, changes: transformations)
+        if discontiguous { result.selectionRanges = selected.map { final.events[$0].range } }
+        return result
     }
 
     /// Restoring an already constructed revision must not resize it again or

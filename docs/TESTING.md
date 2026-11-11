@@ -161,3 +161,10 @@ nothing with opencode's free models.
 
 The end-to-end runs done by hand on 2026-10-31 (Claude Code 2.1.316,
 opencode 1.19.4) followed these steps and are the template.
+
+`SourceSelectionTests` covers discontiguous note and cue targets,
+Command-click addition/removal (including a note inside a selected passage),
+chord members, pitch edits that preserve unselected notes, combined cue
+deletion, exact history restoration, unmetered selection preservation, and
+explicit selections in the notation lens. Page and lens modifier handling
+still require a manual macOS interaction check; the UI target is compile checked.
