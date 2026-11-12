@@ -1,4 +1,5 @@
 import Foundation
+import PondsideCore
 
 /// The `edit` tool's edits: exact text, or whole lines as score_context and
 /// patch_context number them, applied together or not at all. An agent
@@ -23,6 +24,32 @@ public enum FileEdit {
         init(_ d: String) { description = d }
     }
 
+    /// Agent calls must guard their context; the unguarded primitive remains
+    /// available for plans already prepared against an explicit snapshot.
+    public static func guarded(_ changes: [Change], to text: String, revision: String? = nil) throws -> (text: String, lines: ClosedRange<Int>) {
+        if let revision {
+            guard revision == ContentHash(text).description else {
+                throw Failure("The file changed since that revision. Read the latest text and retry; nothing was written.")
+            }
+        } else {
+            guard changes.allSatisfy({ $0.old != nil }) else {
+                throw Failure("Every edit needs old text as a guard, or the file's expected_revision. Line numbers alone can overwrite newer changes.")
+            }
+            let starts = lineStarts(text)
+            for change in changes {
+                guard let from = change.fromLine, let old = change.old,
+                      from >= 1, let to = change.toLine ?? change.fromLine, to >= from, to <= starts.count else { continue }
+                let upper = text[starts[to - 1]...].firstIndex(of: "\n") ?? text.endIndex
+                let actual = String(text[starts[from - 1]..<upper])
+                let expected = unnumbered(old) ?? old
+                guard actual == expected else {
+                    throw Failure("Lines \(from)–\(to) changed since the supplied old text (including whitespace). Refresh the context and retry; nothing was written.")
+                }
+            }
+        }
+        return try apply(changes, to: text)
+    }
+
     /// The new text, and the lines (in it) the edits cover.
     public static func apply(_ changes: [Change], to text: String) throws -> (text: String, lines: ClosedRange<Int>) {
         guard !changes.isEmpty else { throw Failure("no edits") }
@@ -44,7 +71,7 @@ public enum FileEdit {
                 // with the space after the context's "N|" shifts new too, and
                 // that shift is taken back out of new.
                 var new = unnumbered(c.new) ?? c.new
-                if let old = c.old, !old.isEmpty {
+                if let old = c.old {
                     let now = String(text[lower..<upper])
                     let expected = unnumbered(old) ?? old
                     let nowLines = trimmedBlankLines(now), oldLines = trimmedBlankLines(expected)

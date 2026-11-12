@@ -13,6 +13,13 @@ public enum ProjectSourceTransaction {
     public static func replace(expected: [URL: ContentHash], replacements: [URL: String],
                                willWrite: (URL, String) -> Void = { _, _ in },
                                write: (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) }) throws {
+        try FileRevisionGuard.withLocks(for: Array(expected.keys)) {
+            try replaceLocked(expected: expected, replacements: replacements, willWrite: willWrite, write: write)
+        }
+    }
+
+    private static func replaceLocked(expected: [URL: ContentHash], replacements: [URL: String],
+                                      willWrite: (URL, String) -> Void, write: (Data, URL) throws -> Void) throws {
         guard replacements.keys.allSatisfy({ expected[$0] != nil }) else {
             throw Failure("A project edit refers to a file outside its revision snapshot.")
         }
@@ -32,6 +39,9 @@ public enum ProjectSourceTransaction {
                     throw Failure("\(url.lastPathComponent) changed while the project edit was being prepared.")
                 }
                 willWrite(url, text)
+                guard try Data(contentsOf: url) == original else {
+                    throw Failure("\(url.lastPathComponent) changed just before saving. Retry against the latest text.")
+                }
                 try write(Data(text.utf8), url)
                 written.append(url)
             }

@@ -372,6 +372,34 @@ offered.
 | `graphics` | `patch_context`, `patch_doc`, `patch_note`, `patch_check`, `sc_lexicon_*`, `patch_migrate` |
 | `patch` | `check`, `query`, `render`, `lexicon_*`, `graphic_preview`, `graphic_insert`, `patch_migrate` |
 
+### Concurrent quick edits
+
+Every MCP `edit` hunk must carry `old` text, or the call must carry the
+complete file's `expected_revision` (the `ContentHash` value returned by
+`document.text`; FNV-1a 64 over UTF-8, displayed as 16 lowercase hex digits).
+Line numbers alone are refused. `score_context` also returns the source
+file's `revision`; `graphic_insert` requires it to protect positional
+insertions. Without a whole-file revision, line guards
+match the exact old text, including whitespace, after stripping numbered
+context prefixes. All hunks still address the same original snapshot.
+
+MCP `edit` and `graphic_insert` changes to open projects use `document.applyEdit`: contract validation runs
+off the main thread, then the app rechecks disk revisions and unsaved score
+and patch buffers in one main-actor commit. A rejected, interrupted or
+unsupported app request fails; it never falls back to writing behind the
+app. With no matching open project, the MCP server performs a revision-checked
+transaction directly. Source and patch saves and these transactions share
+short, nonblocking per-file locks across Pondside processes and recheck
+revisions before replacement. Busy or stale edits are rejected for retry.
+
+Both source editors preserve dirty buffers when another program writes the
+file. The patch pane uses the existing conflict choices, Use the File on
+Disk / Keep My Edits, and keeps unique Recovery copies. File switching,
+closing and quitting stop when a patch draft cannot be safely saved. Clean
+external reloads remain undoable minimal edits. Locks coordinate Pondside
+writers; an unrelated editor writing without the protocol can still race
+an atomic replacement. Checkpoints and recovery copies remain the fallback.
+
 ### Project history for agents
 
 Both agent roles can inspect Pondside's checkpoints through `history_list`,
@@ -415,7 +443,7 @@ LilyPond files; use history reads and normal scoped edits for other text.
 
 | Tool | Arguments | Returns |
 |---|---|---|
-| `edit` | `file`, `edits: [{ old?, new, from_line?, to_line? }]`, `root?` | applies every edit or none: `old` is exact text, unique in the file (the contexts' `412| ` prefixes are stripped if copied); `from_line`…`to_line` replaces whole lines as the contexts number them, and with `old` too checks they still say it (else says where `old` is now). No reading the file first. For `.ly`/`.ily` it then returns `check`'s result (the app's engraving; `root` for an `.ily` when the app isn't open); for `.scd`, a pointer to `patch_check`. Pondside's own `pondside.scd`, `sc-lexicon.scd` and a generated `lexicon.ily` are refused (an entry is changed with `lexicon_propose`) |
+| `edit` | `file`, `edits: [{ old?, new, from_line?, to_line? }]`, `expected_revision?`, `root?` | applies every edit or none: `old` is exact text, unique in the file (the contexts' `412| ` prefixes are stripped if copied); `from_line`…`to_line` replaces whole lines as the contexts number them, and requires `old` to check they still say it unless `expected_revision` guards the complete file (else says where `old` is now). No reading the file first. For `.ly`/`.ily` it then returns `check`'s result (the app's engraving; `root` for an `.ily` when the app isn't open); for `.scd`, a pointer to `patch_check`. Pondside's own `pondside.scd`, `sc-lexicon.scd` and a generated `lexicon.ily` are refused (an entry is changed with `lexicon_propose`) |
 | `check` | `file` | `{ ok, pages, diagnostics: [{ severity, file, line, column, message }], overflows?, log? }`. `overflows`: with `\autoLineBreaksOff`, the systems that run into the right margin, `[{ page, mm_past_margin, first: { file, line, column }, message }]` (no spacing setting narrows them: move a bar or narrow the content). On failure, `log` is the bounded tail of LilyPond's own log, including Guile backtraces the parser cannot locate. When the app has the score open: the app's engraving of the files as they are now (`from: "the running app"`, about a second), else a compile |
 | `history_list` | `file` (root `.ly`), `limit?` (1–100; default 20) | `{ checkpoints: [{ revision, date, message }] }`, newest first; empty when no checkpoints exist |
 | `history_read` | `file`, `revision`, `path?` | with no `path`: `{ revision, files }`, paths relative to the score's folder; with a `path`: `{ revision, path, text }`, including a file since deleted from disk |
@@ -434,7 +462,7 @@ LilyPond files; use history reads and normal scoped edits for other text.
 | `lexicon_search` | `query`, `limit?` | tier 0 lines, best first |
 | `lexicon_entry` | `id` | tier 1: params with types, ranges and docs; README |
 | `graphic_preview` | `id`, `params?`, `bars?`, `music?`, `out?` | `{ svg, source, diagnostics }`: the entry engraved on its own staff |
-| `graphic_insert` | `file`, `id`, `params?`, `start_line`, `start_character`, then `stop_line` + `stop_character` or `stop_moment`; `root?` | inserts `\startGraphic`…`\stopGraphic` (one staff); a stop at a moment inside a skip splits it (`s1*a s1*b\stopGraphic`); writes `lexicon.ily` and includes it in the root |
+| `graphic_insert` | `file`, `id`, `expected_revision` (from `score_context.revision`), `params?`, `start_line`, `start_character`, then `stop_line` + `stop_character` or `stop_moment`; `root?` | inserts `\startGraphic`…`\stopGraphic` (one staff); a stop at a moment inside a skip splits it (`s1*a s1*b\stopGraphic`); writes `lexicon.ily` and includes it in the root |
 | `lexicon_propose` | `id`, `entry_toml`, `impl`, `readme` | writes a validated draft to `Lexicon/drafts/entries/<id>`; the user accepts or discards it |
 | `patch_context` | `file?` (the score), `line?`, `character?`, `cue?` | the patch agent's context at a point: the cue at or before it (`name`, `bar`, `beat`, `seconds`, `handler`, `window` until the next cue, `code`: the handler numbered, `touches`: the items it uses with their code when short), `next_cue`, the pitch `collections` around it (`pitch_classes`, `midi`), the patch `doc`, `stale_notes`, every cue, and `sc_lexicon` (one line per entry). No arguments: the app's selection |
 | `patch_doc` | `file` | the patch doc (below), rebuilt from the code; stale notes listed |
@@ -815,7 +843,8 @@ calls a method from the shell.
 |---|---|---|
 | `app.version` | | name, version, socket path |
 | `app.documents` | | each open score: `root`, `files`, `active` file, `status`, `started` (when the latest compile began, Unix seconds), `diagnostics` (its errors) |
-| `document.text` | `path?` | `{ path, text }`: the app's current text, including unsaved edits |
+| `document.text` | `path?` | `{ path, text, revision }`: the app's current text, including unsaved edits |
+| `document.applyEdit` | `path` (root score), `expected: { absolutePath: revision }`, `replacements: { absolutePath: text }` | checks current disk and unsaved buffers, validates contracts on a worker, commits through the app, and returns `{ applied: true }`; an error never authorizes a disk fallback |
 | `document.selection` | `path?` | `{ path, start, end, text, events, ranges, cues }`, with positions as `{ line, character }` |
 | `document.context` | `path?`, `line?`, `character?` | the selection's (or that point's) `score_context`, with `system: { first, last, next }` from the engraving |
 | `document.log` | `path?` | the bounded tail of the last LilyPond log for the score, for a failure whose diagnostic has no location |

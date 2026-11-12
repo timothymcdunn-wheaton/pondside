@@ -57,10 +57,12 @@ final class PondsideAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        for controller in controllers where !controller.flushSuperCollider() { return .terminateCancel }
         guard controllers.contains(where: \.hasPendingNoteInput) else { return .terminateNow }
         Task { @MainActor in
             for controller in self.controllers { await controller.flushPendingNoteInput() }
-            sender.reply(toApplicationShouldTerminate: true)
+            let canClose = self.controllers.allSatisfy { $0.flushSuperCollider() }
+            sender.reply(toApplicationShouldTerminate: canClose)
         }
         return .terminateLater
     }

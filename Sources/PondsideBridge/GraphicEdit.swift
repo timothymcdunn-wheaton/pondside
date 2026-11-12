@@ -91,14 +91,14 @@ public enum GraphicEdit {
     /// the score's include graph, and adds `\include "lexicon.ily"` to the
     /// root after its `\version` if it isn't there. Returns the include file.
     @discardableResult
-    public static func prepareLexiconInclude(root: URL, lexicon: Lexicon) throws -> URL {
+    public static func prepareLexiconInclude(root: URL, lexicon: Lexicon, updateRoot: Bool = true) throws -> URL {
         let graph = SourceGraph.load(root: root)
         let used = Set(graph.files.flatMap { LexiconUse.find(in: $0.text).map(\.id) })
         let include = root.deletingLastPathComponent().appendingPathComponent("lexicon.ily")
         try Data(lexicon.includeFile(for: used).utf8).write(to: include, options: .atomic)
         let text = try String(contentsOf: root, encoding: .utf8)
-        if !text.contains("\\include \"lexicon.ily\"") {
-            try Data(withLexiconInclude(text).utf8).write(to: root, options: .atomic)
+        if updateRoot, !text.contains("\\include \"lexicon.ily\"") {
+            try FileRevisionGuard.write(withLexiconInclude(text), to: root, expected: ContentHash(text))
         }
         return include
     }

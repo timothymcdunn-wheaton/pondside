@@ -636,7 +636,7 @@ final class ScoreDocument {
 
     private func writeUnmanaged(_ file: SourceFile) throws {
         file.watcher?.noteOwnWrite(file.text)
-        try Data(file.text.utf8).write(to: file.url, options: .atomic)
+        try FileRevisionGuard.write(file.text, to: file.url, expected: file.sync.lastSyncedHash)
         file.sync.noteSynced(file.text)
     }
 
@@ -689,7 +689,7 @@ final class ScoreDocument {
         let dir = support.appendingPathComponent("Pondside/Recovery", isDirectory: true)
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         let stamp = Int(Date().timeIntervalSince1970)
-        let name = "\(file.url.deletingPathExtension().lastPathComponent)-\(label)-\(stamp).\(file.url.pathExtension)"
+        let name = "\(file.url.deletingPathExtension().lastPathComponent)-\(label)-\(stamp)-\(UUID().uuidString).\(file.url.pathExtension)"
         try? Data(contents.utf8).write(to: dir.appendingPathComponent(name), options: .atomic)
     }
 
@@ -840,7 +840,7 @@ final class ScoreDocument {
         guard let patch = patchURL, let sheet = cueSheet,
               let text = try? String(contentsOf: patch, encoding: .utf8) else { return }
         let (new, _) = HandlerSync.sync(text, with: sheet)
-        if new != text { try? Data(new.utf8).write(to: patch, options: .atomic) }
+        if new != text { try? FileRevisionGuard.write(new, to: patch, expected: ContentHash(text)) }
         // The engine is Pondside's: always the current one.
         try? PatchMigration.ensureEngine(patch: patch, name: url.deletingPathExtension().lastPathComponent)
     }

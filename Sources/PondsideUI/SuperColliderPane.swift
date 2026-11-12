@@ -36,6 +36,10 @@ final class SuperColliderPane: NSView, NSTextViewDelegate {
     private var undo = UndoManager()
     private var drafts: [URL: String] = [:]
     private var lastWritten: String?
+    private var sync = DiskSync()
+    private var draftSync: [URL: DiskSync] = [:]
+    private var conflictPresented = false
+    private var recoveredDrafts: [URL: ContentHash] = [:]
     private var saveTask: Task<Void, Never>?
     /// The contract's last complaint, flashed once until it changes.
     private var lastContractWarning: String?
@@ -51,7 +55,7 @@ final class SuperColliderPane: NSView, NSTextViewDelegate {
             editor.onAsk = onAsk.map { ask in
                 { [weak self] request, range in
                     guard let self else { return }
-                    self.flushSave()
+                    guard self.flushSave() else { return }
                     ask(request, self.fileURL, range, self.editor.string)
                 }
             }
@@ -67,7 +71,7 @@ final class SuperColliderPane: NSView, NSTextViewDelegate {
             let sheet = cues ?? CueSheet(log: TimingLog(rows: []), score: score.lastPathComponent)
             let name = score.deletingPathExtension().lastPathComponent
             try? FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? Data(HandlerSync.patchStarter(sheet, name: name).utf8).write(to: fileURL, options: .atomic)
+            try? FileRevisionGuard.write(HandlerSync.patchStarter(sheet, name: name), to: fileURL, expected: nil)
             try? PatchMigration.ensureEngine(patch: fileURL, name: name)
         }
         super.init(frame: .zero)
@@ -116,13 +120,14 @@ final class SuperColliderPane: NSView, NSTextViewDelegate {
     }
 
     func open(_ url: URL) {
-        flushSave()
+        guard flushSave() else { rebuildFileMenu(); return }
         watcher?.stop()
         fileURL = url.standardizedFileURL
         editor.hideAsk()
         undo = UndoManager()
         let text = (try? String(contentsOf: fileURL, encoding: .utf8)) ?? ""
         lastWritten = FileManager.default.fileExists(atPath: fileURL.path) ? text : nil
+        sync = draftSync[fileURL] ?? DiskSync(lastSyncedHash: lastWritten.map { ContentHash($0) })
         loading = true
         editor.load(drafts[fileURL] ?? text)
         loading = false
@@ -198,11 +203,26 @@ final class SuperColliderPane: NSView, NSTextViewDelegate {
         }
     }
 
-    func flushSave() {
+    @discardableResult
+    func flushSave() -> Bool {
         saveTask?.cancel()
         saveTask = nil
         let text = editor.string
-        guard text != lastWritten, !(lastWritten == nil && text.isEmpty) else { return }
+        guard !conflictPresented else { retainDraft(); return false }
+        guard text != lastWritten, !(lastWritten == nil && text.isEmpty) else { return true }
+        if let disk = try? String(contentsOf: fileURL, encoding: .utf8) {
+            if disk == text {
+                sync.noteSynced(text)
+                lastWritten = text
+                drafts.removeValue(forKey: fileURL)
+                draftSync.removeValue(forKey: fileURL)
+                return true
+            }
+            if sync.classify(diskText: disk, bufferText: text) != .ignore {
+                diskChanged(disk)
+                return false
+            }
+        }
         // What you type is always saved; the patch contract only warns
         // (once per problem), it never holds your text back.
         let main = Self.initialFile(for: scoreURL)
@@ -218,22 +238,49 @@ final class SuperColliderPane: NSView, NSTextViewDelegate {
         }
         do {
             watcher?.noteOwnWrite(text)
-            try text.write(to: fileURL, atomically: true, encoding: .utf8)
+            try FileRevisionGuard.write(text, to: fileURL, expected: sync.lastSyncedHash)
             if lastWritten == nil { rebuildFileMenu() }
             lastWritten = text
+            sync.noteSynced(text)
             drafts.removeValue(forKey: fileURL)
+            draftSync.removeValue(forKey: fileURL)
             onSave?(fileURL, text)
+            return true
         } catch {
-            drafts[fileURL] = text
-            flash?("Patch draft retained in editor: \(error)")
+            retainDraft()
+            if let disk = try? String(contentsOf: fileURL, encoding: .utf8), sync.classify(diskText: disk, bufferText: text) == .conflict {
+                showConflict(disk)
+            } else { flash?("Patch draft retained in editor: \(error)") }
+            return false
         }
     }
 
     /// Another program (an agent, `pondside handlers`) changed the file:
     /// merge it as one undoable minimal edit.
     private func diskChanged(_ text: String) {
-        guard text != lastWritten, text != editor.string else { return }
+        switch sync.classify(diskText: text, bufferText: editor.string) {
+        case .ignore:
+            // An old watcher notification must not replace the baseline of a dirty buffer.
+            if text == editor.string { sync.noteSynced(text); lastWritten = text }
+            return
+        case .conflict:
+            saveTask?.cancel()
+            saveTask = nil
+            retainDraft()
+            showConflict(text)
+            return
+        case .reload: break
+        }
+        adoptDisk(text)
+    }
+
+    private func adoptDisk(_ text: String) {
+        saveTask?.cancel()
+        saveTask = nil
         lastWritten = text
+        sync.noteSynced(text)
+        drafts.removeValue(forKey: fileURL)
+        draftSync.removeValue(forKey: fileURL)
         guard let r = TextDiff.minimalReplacement(from: editor.string, to: text) else { return }
         let range = NSRange(location: r.location, length: r.length)
         loading = true
@@ -243,6 +290,73 @@ final class SuperColliderPane: NSView, NSTextViewDelegate {
         }
         loading = false
         editor.recolor()
+    }
+
+    private func retainDraft() {
+        drafts[fileURL] = editor.string
+        draftSync[fileURL] = sync
+        let hash = ContentHash(editor.string)
+        if recoveredDrafts[fileURL] != hash {
+            do {
+                try Self.recover(editor.string, file: fileURL)
+                recoveredDrafts[fileURL] = hash
+            } catch { flash?("The patch draft is retained in the editor; could not write its recovery copy: \(error)") }
+        }
+    }
+
+    private func showConflict(_ _: String) {
+        guard !conflictPresented, let window, window.attachedSheet == nil else {
+            flash?("Patch changed on disk. Your draft is retained; resolve the conflict before saving.")
+            return
+        }
+        conflictPresented = true
+        let file = fileURL
+        let alert = NSAlert()
+        alert.messageText = "\(file.lastPathComponent) changed on disk while you were typing"
+        alert.informativeText = "Another program edited the file. The version you don't keep will be saved in Pondside's Recovery folder."
+        alert.addButton(withTitle: "Use the File on Disk")
+        alert.addButton(withTitle: "Keep My Edits")
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard let self else { return }
+            self.conflictPresented = false
+            do {
+                // Refresh at the decision, not the older watcher notification.
+                let disk = try String(contentsOf: file, encoding: .utf8)
+                let mine = self.editor.string
+                try Self.recover(response == .alertSecondButtonReturn ? disk : mine, file: file)
+                if response == .alertSecondButtonReturn {
+                    self.sync.noteSynced(disk)
+                    self.lastWritten = disk
+                    self.flushSave()
+                } else { self.adoptDisk(disk) }
+            } catch {
+                self.retainDraft()
+                self.flash?("Both versions retained; could not resolve the patch conflict: \(error)")
+            }
+        }
+    }
+
+    private static func recover(_ text: String, file: URL) throws {
+        let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Pondside/Recovery", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: root.appendingPathComponent("\(file.deletingPathExtension().lastPathComponent)-conflict-\(UUID().uuidString).scd"), options: .atomic)
+    }
+
+    /// Called on the main actor before an agent's disk transaction.
+    func checkExternalEdit(_ expected: [URL: String]) throws {
+        for (file, hash) in expected {
+            let buffer = file == fileURL ? editor.string : drafts[file]
+            if let buffer, ContentHash(buffer).description != hash {
+                throw ProjectSourceTransaction.Failure("\(file.lastPathComponent) has unsaved edits in Pondside. Read the current text and retry after those edits are saved.")
+            }
+        }
+        if conflictPresented { throw ProjectSourceTransaction.Failure("Resolve the patch conflict before applying an agent edit.") }
+    }
+
+    func acceptExternalEdit(_ replacements: [URL: String]) {
+        if let text = replacements[fileURL] { diskChanged(text) }
+        for file in replacements.keys { drafts.removeValue(forKey: file); draftSync.removeValue(forKey: file) }
     }
 
     // MARK: Interpreter

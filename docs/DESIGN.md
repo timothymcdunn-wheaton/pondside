@@ -2252,3 +2252,18 @@ file, line and position in the error sequence. Navigation follows source
 order across all score files and wraps at either end. Errors without a
 source location fall back to compiler output when none can be located.
 The controls disappear when the score has no compiler errors.
+
+### Revision protection for direct edits
+
+Agent `edit` calls require old-text guards for every hunk or a whole-file
+revision. Open-project changes pass through `document.applyEdit`, with
+worker contract validation and final disk/buffer checks on the main actor;
+app rejection never falls back to disk writes. Offline edits use the same
+revision-checked transactions. Short nonblocking per-file locks coordinate
+Pondside writers across processes, without blocking the UI waiting on a
+writer. Unmanaged score saves and SC saves check their synced disk revision
+as well. The SC pane retains conflicting drafts and unique Recovery copies,
+uses the source editor's conflict choices, and prevents navigation or quit
+from discarding unresolved drafts. Uncoordinated external writers are still
+outside the lock protocol; atomic writes, recovery and checkpoints remain
+necessary.

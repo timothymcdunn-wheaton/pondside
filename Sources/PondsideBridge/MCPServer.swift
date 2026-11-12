@@ -31,11 +31,14 @@ public actor MCPServer {
 
     let role: Role?
     let historyRoot: URL?
+    let appSocketPath: String?
 
-    public init(project: URL, role: Role? = nil, historyRoot: URL? = ShadowHistory.defaultRoot) {
+    public init(project: URL, role: Role? = nil, historyRoot: URL? = ShadowHistory.defaultRoot,
+                appSocketPath: String? = RPCSocketServer.defaultPath) {
         self.project = project
         self.role = role
         self.historyRoot = historyRoot
+        self.appSocketPath = appSocketPath
     }
 
     // MARK: Transport
@@ -226,7 +229,7 @@ public actor MCPServer {
     box changes. A new graphic goes in the same marked range. If the marked range has no drawing and the \
     request is notation or layout (barlines, beams, clefs, spacing, noteheads), follow skill://lilypond and \
     edit the score's layout or helpers; do not force a Lexicon entry. Edit with the edit tool (exact text, or lines \
-    as the context numbers them; no need to read the file first): it returns the app's engraving of the change, \
+    as the context numbers them, always guarding each hunk with old text or expected_revision; no extra read is needed): it returns the app's engraving of the change, \
     so no separate check. Make the change big enough to see at a glance.
     Cue times, the mockup and SuperCollider handlers are Pondside's (cues, `pondside mockup`, `pondside \
     handlers`): never set up a second timing pipeline (skill://lilypond-supercollider). A patch with \
@@ -267,7 +270,7 @@ public actor MCPServer {
     and how it sounds now ("Cue 12: reverb on the flute, mix 0.4 → 0.7; electronics −18 dBFS.").
     The request comes with patch_context: the cue at the user's point, its handler's code (numbered), what \
     it touches, the collections there, the patch doc (outline + notes) and the SuperCollider Lexicon. Edit \
-    with the edit tool by line or exact text without reading the file; read other lines only by range. \
+    with the edit tool by line or exact text, always including old text as a guard (or expected_revision); read other lines only by range. \
     Effects and pattern parts: sc_lexicon_entry, sc_lexicon_add. Verify with patch_check (renders the mix, \
     reports errors and the cue's levels). Then keep the doc current: patch_note on what you changed, with \
     intent, not code. Follow skill://sc-patch-editing. warn_user when something fails; ask_user only when \
@@ -374,7 +377,7 @@ public actor MCPServer {
     }
 
     static let tools: [Tool] = [
-        Tool(name: "edit", description: "Atomically edit a file without reading it first. Prefer from_line…to_line from the numbered context, optionally with old as a guard; exact old text is for small unique replacements. ALL ranges in one call address the SAME pre-edit snapshot: inserted lines never renumber other hunks, and all hunks apply together or none. Never split dependent hunks into separate calls. For .ly/.ily it waits for the app's engraving and returns check, new_diagnostics when a request baseline exists, and vector verification of the marked range (selected no-op, wholly-outside changes, boundary-crossing ambiguity); don't call check after it.",
+        Tool(name: "edit", description: "Atomically edit a file without reading it first. Prefer from_line…to_line from the numbered context, with old as a required content guard (or supply expected_revision); exact old text is for small unique replacements. ALL ranges in one call address the SAME pre-edit snapshot: inserted lines never renumber other hunks, and all hunks apply together or none. Never split dependent hunks into separate calls. For .ly/.ily it waits for the app's engraving and returns check, new_diagnostics when a request baseline exists, and vector verification of the marked range (selected no-op, wholly-outside changes, boundary-crossing ambiguity); don't call check after it.",
              properties: ["file": ["type": "string", "description": "The file to edit (absolute, or relative to the server's directory)"],
                           "edits": ["type": "array", "description": "All hunks against the same pre-edit file snapshot",
                                     "items": ["type": "object", "properties": [
@@ -383,6 +386,7 @@ public actor MCPServer {
                                         "from_line": ["type": "integer", "description": "First line to replace in the original snapshot"],
                                         "to_line": ["type": "integer", "description": "Last line to replace (default from_line)"]],
                                               "required": ["new"]]],
+                          "expected_revision": ["type": "string", "description": "Expected ContentHash revision of the complete file; without it, every hunk must include old text"],
                           "root": ["type": "string", "description": "The score's root .ly, when editing an .ily (for the check)"]],
              required: ["file", "edits"]),
         Tool(name: "history_list", description: "List Pondside's project checkpoints, newest first, with revision, date and message. Read-only; uses the separate checkpoint history, never the user's Git repository. Checkpoints cover authored project text, including .ly/.ily and .scd files; generated files, binary files and Pondside configuration are excluded.",
@@ -452,11 +456,12 @@ public actor MCPServer {
              required: ["id"]),
         Tool(name: "graphic_insert", description: "Insert a Lexicon graphic as a minimal edit: \\startGraphic on the event at the range start, \\stopGraphic on the event at the range stop or at a moment (a skip it falls inside is split), on the same staff; write lexicon.ily and include it in the root, then return the engraving/check and any marked-range vector verification.",
              properties: ["file": file, "id": ["type": "string"], "params": ["type": "string", "description": "Scheme alist"],
+                          "expected_revision": ["type": "string", "description": "The source file revision returned by score_context; required so stale positions cannot insert into newer text"],
                           "start_line": ["type": "integer"], "start_character": ["type": "integer"],
                           "stop_line": ["type": "integer"], "stop_character": ["type": "integer"],
                           "stop_moment": ["type": "string", "description": "Stop at this moment (whole notes, e.g. \"221/8\") instead of an event"],
                           "root": ["type": "string", "description": "The score's root file, if not `file`"]],
-             required: ["file", "id", "start_line", "start_character"]),
+             required: ["file", "id", "expected_revision", "start_line", "start_character"]),
         Tool(name: "patch_context", description: "What the patch agent needs at a point in the score: the cue there (or named), its handler's code with line numbers, its window (until the next cue), what the handler touches (SynthDefs, patterns, buses, with code), the pitch collections around it, the patch doc (outline + notes, stale ones flagged), every cue and the SuperCollider Lexicon. No arguments: the user's selection in the app. A request from the lens already includes it.",
              properties: ["file": ["type": "string", "description": "The score (.ly)"],
                           "line": ["type": "integer", "description": "1-based line in the score (omit for the app's selection)"],
@@ -723,6 +728,9 @@ public actor MCPServer {
             let source = try path(args)
             guard let id = args["id"]?.string, lexicon().entries[id] != nil else { throw ToolFailure("no Lexicon entry \(args["id"]?.string ?? "")") }
             let text = try String(contentsOf: source, encoding: .utf8)
+            guard args["expected_revision"]?.string == ContentHash(text).description else {
+                throw ToolFailure("graphic_insert needs the current score_context revision. Refresh the context and retry; nothing was written.")
+            }
             let params = args["params"]?.string ?? "()"
             let start = (args["start_line"]?.int ?? 0, args["start_character"]?.int ?? 0)
             let new: String
@@ -740,10 +748,21 @@ public actor MCPServer {
             }
             let explicitRoot = try args["root"]?.string.map { try path(["file": .string($0)]) }
             let contractRoot = try editingRoot(source: source, explicit: explicitRoot)
-            try ScoreContract.validateEdit(source: source, text: new, root: contractRoot)
-            try Data(new.utf8).write(to: source, options: .atomic)
+            var revisions = [source.standardizedFileURL: ContentHash(text)]
+            for file in SourceGraph.load(root: contractRoot).files where file.url.standardizedFileURL != source.standardizedFileURL {
+                revisions[file.url.standardizedFileURL] = ContentHash(file.text)
+            }
+            var replacements = [source.standardizedFileURL: new]
+            let rootText = source == contractRoot ? new : try String(contentsOf: contractRoot, encoding: .utf8)
+            if !rootText.contains("\\include \"lexicon.ily\"") {
+                replacements[contractRoot.standardizedFileURL] = GraphicEdit.withLexiconInclude(rootText)
+            }
+            try ScoreContract.validateEdits(replacements, root: contractRoot)
+            if try !applyViaApp(expected: revisions, replacements: replacements, root: contractRoot) {
+                try ProjectSourceTransaction.replace(expected: revisions, replacements: replacements)
+            }
             let root = contractRoot
-            let include = try GraphicEdit.prepareLexiconInclude(root: root, lexicon: lexicon())
+            let include = try GraphicEdit.prepareLexiconInclude(root: root, lexicon: lexicon(), updateRoot: false)
             let done = "Inserted \(id) in \(source.lastPathComponent); wrote \(include.lastPathComponent)."
             if let fromApp = await appCheck(root) { return done + " check:\n" + fromApp }
             return done + " check:\n" + (try await callTool("check", ["file": .string(root.path)]))
@@ -879,6 +898,27 @@ public actor MCPServer {
         return source
     }
 
+    /// A connected app owns unsaved buffers. A rejected or interrupted RPC
+    /// must never fall back to a disk write that bypasses those buffers.
+    private func applyViaApp(expected: [URL: ContentHash], replacements: [URL: String], root: URL?) throws -> Bool {
+        guard let socket = appSocketPath, FileManager.default.fileExists(atPath: socket) else { return false }
+        let documents = try RPCClient.call("app.documents", path: socket).array ?? []
+        guard let document = documents.first(where: { doc in
+            guard let score = doc["root"]?.string else { return false }
+            if let root, root.standardizedFileURL.path == score { return true }
+            let files = Set((doc["files"]?.array ?? []).compactMap(\.string))
+            let folder = URL(fileURLWithPath: score).deletingLastPathComponent().path + "/"
+            return replacements.keys.contains { files.contains($0.path) || $0.path.hasPrefix(folder) }
+        }), let score = document["root"]?.string else { return false }
+        let result = try RPCClient.call("document.applyEdit", [
+            "path": .string(score),
+            "expected": .object(Dictionary(uniqueKeysWithValues: expected.map { ($0.key.path, .string($0.value.description)) })),
+            "replacements": .object(Dictionary(uniqueKeysWithValues: replacements.map { ($0.key.path, .string($0.value)) })),
+        ], path: socket)
+        guard result["applied"]?.bool == true else { throw ToolFailure("The app did not accept the edit. Refresh the context and retry; no disk fallback was attempted.") }
+        return true
+    }
+
     /// The `edit` tool: applies the edits, then for a score file returns
     /// the app's engraving of it (check), for a patch file a pointer to
     /// patch_check.
@@ -907,11 +947,17 @@ public actor MCPServer {
             FileEdit.Change(old: e["old"]?.string, new: e["new"]?.string ?? "", fromLine: e["from_line"]?.int, toLine: e["to_line"]?.int)
         }
         let text = try String(contentsOf: source, encoding: .utf8)
-        let (new, lines) = try FileEdit.apply(changes, to: text)
+        let (new, lines) = try FileEdit.guarded(changes, to: text, revision: args["expected_revision"]?.string)
         guard new != text else { return "Nothing changed: the new text is the same as the old." }
         let root = try args["root"]?.string.map { try path(["file": .string($0)]) }
+        var revisions = [source.standardizedFileURL: ContentHash(text)]
+        var replacements = [source.standardizedFileURL: new]
         if isScore {
             let target = try editingRoot(source: source, explicit: root)
+            // Keep the snapshot from before validation, including dependencies.
+            for file in SourceGraph.load(root: target).files where file.url.standardizedFileURL != source.standardizedFileURL {
+                revisions[file.url.standardizedFileURL] = ContentHash(file.text)
+            }
             try ScoreContract.validateEdit(source: source, text: new, root: target)
         }
         if !isScore {
@@ -923,17 +969,19 @@ public actor MCPServer {
                 let configured = (try? ProjectConfig.find(from: scoreURL))?.handlers
                 let patch = PatchMigration.patchURL(score: scoreURL, configured: configured).standardizedFileURL
                 let main = source.standardizedFileURL == patch ? new : try String(contentsOf: patch, encoding: .utf8)
+                if patch != source.standardizedFileURL { revisions[patch] = ContentHash(main) }
                 let normalized = PatchContract.consolidate(main, score: scoreURL.lastPathComponent)
-                var replacements = [source.standardizedFileURL: new]
                 replacements[patch] = normalized
+                for dependency in PatchMigration.dependencies(of: patch).map({ $0.standardizedFileURL })
+                where revisions[dependency] == nil {
+                    revisions[dependency] = ContentHash(bytes: try Data(contentsOf: dependency))
+                }
                 try PatchContract.validateProject(patch: patch, overrides: replacements)
-                let revisions = try Dictionary(uniqueKeysWithValues: replacements.keys.map { ($0, ContentHash(bytes: try Data(contentsOf: $0))) })
-                try ProjectSourceTransaction.replace(expected: revisions, replacements: replacements)
-                _ = try PatchMigration.ensureEngine(patch: patch, name: scoreURL.deletingPathExtension().lastPathComponent)
-            } else {
-                try Data(new.utf8).write(to: source, options: .atomic)
             }
-        } else { try Data(new.utf8).write(to: source, options: .atomic) }
+        }
+        if try !applyViaApp(expected: revisions, replacements: replacements, root: root) {
+            try ProjectSourceTransaction.replace(expected: revisions, replacements: replacements)
+        }
         let range = lines.count > 1 ? "lines \(lines.lowerBound)–\(lines.upperBound)" : "line \(lines.lowerBound)"
         let done = "Edited \(source.lastPathComponent), \(range)."
         guard isScore else { return done + " Call patch_check to hear it (renders the mix)." }

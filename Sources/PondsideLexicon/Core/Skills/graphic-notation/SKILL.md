@@ -40,7 +40,7 @@ A request from the lens comes with `score_context` already in it. Its code
 (`412| `, not part of the line).
 
 1. One atomic MCP `edit` per file, using `from_line`/`to_line` for every hunk
-   (optionally with `old` copied exactly as a guard): no reading the file
+   (with `old` copied exactly as a required guard, or `expected_revision`): no reading the file
    first and no native Edit/Write. **Every range in a call refers to the same
    pre-edit snapshot; inserted lines do not renumber later hunks.** Never
    split dependent hunks into separate calls. The answer includes the
@@ -319,7 +319,7 @@ The user marks a passage and asks for a new layer. The box is its span:
    `stop_moment` = `to.at.moment` for the end edge: it is the marked box's
    end, works across systems, and the tool splits a skip there. Never use a
    cue or bar name.
-2. `graphic_insert` with the entry and params. It writes into a voice of
+2. `graphic_insert` with the entry, params and `expected_revision` from the source file's `score_context` `revision`. It writes into a voice of
    skips in the clicked staff. A voice holds one graphic at a time: if it is
    occupied over the range, use another skip voice or add
    `\new Voice { s1*… }` beside it.
@@ -442,3 +442,11 @@ a skill already says.
 One line: the section, the numbers, and that the rest is untouched, e.g.
 "Bars 12-16 (30% of system 2 to 60% of system 3): grains 2×, 2-space ramps;
 the other systems and the rest of 15-16 unchanged."
+
+## Protect concurrent edits
+
+Every `edit` hunk must include `old` copied from its numbered context, even
+when using `from_line`/`to_line`, unless a whole-file `expected_revision`
+guards the call. Line numbers alone are refused. On a stale revision or
+unsaved-buffer conflict, refresh the relevant context and retry only against
+the latest text; never bypass the rejection with a direct file write.

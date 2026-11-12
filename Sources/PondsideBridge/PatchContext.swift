@@ -212,7 +212,8 @@ public enum PatchContext {
     /// there already): every line after it moved down one.
     public static func addLexiconReportingShift(_ ids: [String], patch: URL, lexicon: SCLexicon) throws -> (ids: [String], insertedLine: Int?) {
         let include = SCLexiconInclude.url(patch: patch)
-        let existing = (try? String(contentsOf: include, encoding: .utf8)).map(SCLexiconInclude.ids(in:)) ?? []
+        let originalInclude = try? Data(contentsOf: include)
+        let existing = originalInclude.map { SCLexiconInclude.ids(in: String(decoding: $0, as: UTF8.self)) } ?? []
         let unknown = ids.filter { lexicon.entries[$0] == nil }
         guard unknown.isEmpty else {
             throw MCPServer.ToolFailure("no SuperCollider Lexicon entry \(unknown.joined(separator: ", ")); the entries: \(lexicon.ids.joined(separator: " "))")
@@ -226,7 +227,7 @@ public enum PatchContext {
         try PatchContract.validateProject(patch: patchURL, overrides: [patchURL: with, includeURL: includeText])
         try FileManager.default.createDirectory(at: include.deletingLastPathComponent(), withIntermediateDirectories: true)
         if !FileManager.default.fileExists(atPath: include.path) { try Data().write(to: include, options: .withoutOverwriting) }
-        let revisions = try Dictionary(uniqueKeysWithValues: [patchURL, includeURL].map { ($0, ContentHash(bytes: try Data(contentsOf: $0))) })
+        let revisions = [patchURL: ContentHash(text), includeURL: ContentHash(bytes: originalInclude ?? Data())]
         try ProjectSourceTransaction.replace(expected: revisions, replacements: [patchURL: with, includeURL: includeText])
         guard with != text else { return (all, nil) }
         let line = with.components(separatedBy: "\n").firstIndex { $0.hasPrefix(SCLexiconInclude.loadLine) }.map { $0 + 1 }

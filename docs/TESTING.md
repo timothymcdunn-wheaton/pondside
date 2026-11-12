@@ -181,3 +181,10 @@ checks both agent roles over MCP: revision lists, saved paths/text, checkpoint
 and disk diffs, bad paths/revisions, empty history, and no changes to project
 files or the user's Git HEAD/index. Fixtures use temporary project/history
 roots; they never use the real Application Support history.
+
+`QuickEditProtectionTests` covers mandatory per-hunk guards, whitespace and
+blank-line staleness, full-file revisions, app-routed edits, and no disk
+fallback after app rejection. `FileRevisionGuardTests` covers stale saves,
+competing writers, no-overwrite creation and changes during a prewrite
+callback. Existing transaction rollback tests remain applicable. SC conflict
+sheets and close/quit behavior require interactive macOS validation.

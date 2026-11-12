@@ -134,3 +134,11 @@ including `.ly`/`.ily`, `.scd` patches, custom dependencies and notes; binaries,
 generated files and Pondside configuration are excluded. Older checkpoints
 may contain only score files. Apply any requested change through `edit` and
 keep the same role, selection scope and file contracts.
+
+## Protect concurrent edits
+
+Every `edit` hunk must include `old` copied from its numbered context, even
+when using `from_line`/`to_line`, unless a whole-file `expected_revision`
+guards the call. Line numbers alone are refused. On a stale revision or
+unsaved-buffer conflict, refresh the relevant context and retry only against
+the latest text; never bypass the rejection with a direct file write.
