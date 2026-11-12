@@ -1264,8 +1264,18 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
             apply(edit)
             return
         }
-        let next = unmeteredStart == nil ? StructuralEditing.nextMeasureForEntry(after: anchor, in: tree, root: score.root.tree, timeless: timelessCommands) : nil
-        guard let edit = ScoreEditor(tree).pasteNotation(text, after: anchor, insertionAt: next?.body.lowerBound, parsing: structuralFile(activeFile).parse) else {
+        let edit: ScoreEdit?
+        do {
+            edit = try unmeteredStart == nil
+                ? StructuralEditing.pasteNotation(text, after: anchor, in: tree, root: score.root.tree,
+                    timeless: timelessCommands, parsing: structuralFile(activeFile).parse)
+                : ScoreEditor(tree).pasteNotation(text, after: anchor, parsing: structuralFile(activeFile).parse)
+        } catch let overflow as StructuralEditing.Overflow {
+            showLens(closesOnRender: false)
+            lens?.showFeedback("Doesn’t fit in \(overflow.meter.beats)/\(overflow.meter.beatType) · ⌥U for unmetered entry")
+            return
+        } catch { structuralError(error); return }
+        guard let edit else {
             statusBar.flash("The clipboard does not contain supported LilyPond notation")
             return
         }
@@ -1273,10 +1283,12 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         let engraved = isEngraved(anchor)
         let anchorPositions = engraved ? highlighted : []
         let anchorDiatonic = engraved ? tree.events[anchor].notes.first.map { tree.notes[$0].absolute.diatonicIndex } : nil
+        let anchorMeasure = StructuralEditing.measure(in: tree, at: tree.events[anchor].range.lowerBound)?.name
         let before = activeFile.text
         apply(edit)
         // The ghost: the pasted notes after the anchor, chained, until LilyPond answers.
-        guard activeFile.text != before, next == nil, anchorDiatonic != nil else { return }
+        guard activeFile.text != before, anchorDiatonic != nil else { return }
+        guard targets().events.allSatisfy({ StructuralEditing.measure(in: tree, at: tree.events[$0].range.lowerBound)?.name == anchorMeasure }) else { return }
         var first = true
         for e in targets().events.sorted() {
             guard let n = tree.events[e].notes.first else { continue }

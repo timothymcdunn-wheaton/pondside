@@ -90,6 +90,89 @@ final class StructuralEditingTests: XCTestCase {
         }
     }
 
+    func testPasteContinuesAtExactNoteBoundaries() throws {
+        for (first, clipboard, counts) in [
+            ("c'4 d'4 e'4 f'4", "{ g'4 }", [4, 1, 0]),
+            ("c'4 d'4 e'4", "{ f'4 }", [4, 0, 0]),
+            ("c'4 d'4 e'4", "{ f'4 g'4 }", [4, 1, 0]),
+            ("c'4 d'4 e'4", "{ f'4 g'1 a'4 }", [4, 1, 1]),
+            ("c'4 d'4 e'4", "{ r4 <f' a'>4 }", [3, 1, 0]),
+            ("R1", "{ f'4 }", [0, 1, 0]),
+        ] {
+            var files = try managed("flute = { c'1 | s1 | s1 }\nelectronics = { s1 | s1 | s1 }")
+            let bar = StructuralEditing.measures(in: files[1].tree)[0]
+            files[1].tree = SyntaxTree([TextEdit(bar.body, first)].apply(to: files[1].tree.text))
+            let before = files[1].tree
+            let body = StructuralEditing.measures(in: before)[0].body
+            let anchor = try XCTUnwrap(before.events.indices.last { body.contains(before.events[$0].range.lowerBound) && before.events[$0].kind != .spacer })
+            let edit = try XCTUnwrap(try StructuralEditing.pasteNotation(clipboard, after: anchor, in: before, root: files[0].tree))
+            let after = SyntaxTree(edit.edits.apply(to: before.text))
+            let bars = Array(StructuralEditing.measures(in: after).prefix(3))
+            XCTAssertEqual(bars.map { measure in after.events.filter { measure.body.contains($0.range.lowerBound) && $0.isPitched }.count }, counts, clipboard)
+            XCTAssertEqual(edit.selectionAnchors.count, SyntaxTree(clipboard).events.count)
+            XCTAssertTrue(edit.selectionAnchors.allSatisfy { at in after.events.contains { $0.range.lowerBound == at } })
+            try StructuralEditing.verifyContentEdit(in: "part.ily", before: before, proposed: after, root: files[0].tree)
+            XCTAssertEqual(edit.edits.inverse(original: before.bytes).apply(to: after.text), before.text)
+            // The electronics voice is never used as overflow space.
+            let oldOther = StructuralEditing.measures(in: before).suffix(3).map { before.string($0.body) }
+            XCTAssertEqual(StructuralEditing.measures(in: after).suffix(3).map { after.string($0.body) }, oldOther)
+        }
+    }
+
+    func testPasteRejectsOnlyTheWholeTransactionWhenANoteCrossesTheBoundary() throws {
+        var files = try managed("flute = { c'1 | s1 }\nelectronics = { s1 | s1 }")
+        let bar = StructuralEditing.measures(in: files[1].tree)[0]
+        files[1].tree = SyntaxTree([TextEdit(bar.body, "c'4 d'4 e'4")].apply(to: files[1].tree.text))
+        let before = files[1].tree
+        let body = StructuralEditing.measures(in: before)[0].body
+        let anchor = try XCTUnwrap(before.events.indices.last { body.contains(before.events[$0].range.lowerBound) })
+        for clipboard in ["{ f'2 }", "{ f'8 g'4 }", "{ f'4 g'2 a'1 }"] {
+            XCTAssertThrowsError(try StructuralEditing.pasteNotation(clipboard, after: anchor, in: before, root: files[0].tree)) {
+                XCTAssertTrue($0 is StructuralEditing.Overflow, "\($0)")
+            }
+        }
+    }
+
+    func testPastePreservesTupletsSpansAndRelativeFollowersAcrossMeasures() throws {
+        for clipboard in ["{ f'4( g'4) }", "{ f'4~ f'4 }", "{ \\tuplet 3/2 { f'8( g'8 a'8 } b'4) }",
+                          "{ \\tuplet 3/2 { f'8( g'8 a'8 b'8 c''8 d''8) } }"] {
+            var files = try managed("flute = \\relative c'' { c1 | g1 | s1 }\nelectronics = { s1 | s1 | s1 }")
+            let bar = StructuralEditing.measures(in: files[1].tree)[0]
+            let second = StructuralEditing.measures(in: files[1].tree)[1]
+            files[1].tree = SyntaxTree([TextEdit(bar.body, "c4 d e"), TextEdit(second.body, "g2")].apply(to: files[1].tree.text))
+            let before = files[1].tree
+            let body = StructuralEditing.measures(in: before)[0].body
+            let anchor = try XCTUnwrap(before.events.indices.last { body.contains(before.events[$0].range.lowerBound) })
+            let follower = try XCTUnwrap(before.events.last(where: { $0.isPitched }))
+            let edit = try XCTUnwrap(try StructuralEditing.pasteNotation(clipboard, after: anchor, in: before, root: files[0].tree))
+            let after = SyntaxTree(edit.edits.apply(to: before.text))
+            let originalFollower = try XCTUnwrap(after.events.last(where: { $0.isPitched }))
+            XCTAssertEqual(originalFollower.notes.map { after.notes[$0].absolute }, follower.notes.map { before.notes[$0].absolute })
+            XCTAssertEqual(originalFollower.effectiveDuration, follower.effectiveDuration)
+            let pasted = after.events.filter { edit.selectionAnchors.contains($0.range.lowerBound) }
+            let incoming = SyntaxTree(clipboard)
+            XCTAssertEqual(pasted.flatMap { $0.postEvents.map(after.string) }, incoming.events.flatMap { $0.postEvents.map(incoming.string) })
+            let actualContext = LensContextScanner.scan(after, block: after.root.range)
+            let expectedContext = LensContextScanner.scan(incoming, block: incoming.root.range)
+            XCTAssertEqual(pasted.map { StructuralEditing.duration($0, in: after, context: actualContext) },
+                           incoming.events.map { StructuralEditing.duration($0, in: incoming, context: expectedContext) })
+            XCTAssertEqual(edit.edits.inverse(original: before.bytes).apply(to: after.text), before.text)
+        }
+    }
+
+    func testPasteUsesFollowingMeterAndNeverContinuesInAnotherVoice() throws {
+        let files = try managed("flute = { c'1 | \\time 3/4 s2. }\nelectronics = { s1 | s2. }")
+        let before = files[1].tree
+        let anchor = try XCTUnwrap(before.events.indices.first { before.events[$0].isPitched })
+        XCTAssertNotNil(try StructuralEditing.pasteNotation("{ d'2. }", after: anchor, in: before, root: files[0].tree))
+        XCTAssertThrowsError(try StructuralEditing.pasteNotation("{ d'1 }", after: anchor, in: before, root: files[0].tree)) {
+            XCTAssertEqual(($0 as? StructuralEditing.Overflow)?.meter, LensTime(beats: 3, beatType: 4))
+        }
+        XCTAssertThrowsError(try StructuralEditing.pasteNotation("{ d'2. e'4 }", after: anchor, in: before, root: files[0].tree)) {
+            XCTAssertTrue($0 is StructuralEditing.Failure)
+        }
+    }
+
     func testNoteEntryDoesNotSkipPartialBarsOrJumpToAnotherVoice() throws {
         let files = try managed("flute = { c'1 | d'1 }\nelectronics = { s1 | s1 }")
         let second = StructuralEditing.measures(in: files[1].tree)[1]
