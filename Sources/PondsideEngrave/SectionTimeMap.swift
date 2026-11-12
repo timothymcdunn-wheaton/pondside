@@ -58,7 +58,7 @@ public struct SectionTimeMap: Sendable {
                 guard let bounds = EngravedPage.bounds(of: graphics) else { continue }
                 let centre = Point(bounds.midX, bounds.midY)
                 guard let staffGeometry = page.staff(at: centre) else { continue }
-                let systems = EngravedPage.systems(of: page.staves)
+                let systems = page.systems
                 let middle = (staffGeometry.top + staffGeometry.bottom) / 2
                 guard let system = systems.min(by: { Self.distance($0, to: middle) < Self.distance($1, to: middle) }) else { continue }
                 let head = EngravedPage.notehead(among: graphics, space: staffGeometry.space)

@@ -113,3 +113,10 @@ it stays portable and testable.
 - CI runs against LilyPond 2.24.3 and 2.26.0; daemon/settings/SVG behavior
   differs between them, so don't assume one version.
 - There are no UI tests; `PondsideUI` is only compile-checked on macOS.
+
+## Manual testing reference
+
+The user manually tests Pondside against
+`/Users/maestro/Documents/pondside_scores/as-the-wind3/score.ly`
+(project folder `as-the-wind3`). Use it as a read-only reference when debugging
+app behavior; do not change the score as part of repository fixes.

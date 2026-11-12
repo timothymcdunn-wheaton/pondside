@@ -744,6 +744,13 @@ before it joins the Lexicon. The best practices that make it work:
    system, so drafts run only in previews and in the user's score, and stay
    in `drafts/` until the user accepts them (§7).
 
+Option-drag ranges use the full system width even where a staff's lines
+stop around a graphic. Aligned staff-line fragments are one selectable
+staff. `page_x` and `staff_x` retain the entire selected range; drawing
+fractions remain clipped to the clicked graphic's piece. Source anchors
+prefer the selected staff, and timing uses the same system bands as the
+selection (including hidden staves covered by system delimiters).
+
 **A marked section (2026-11-01).** A normal click is always note-oriented:
 it selects a note or, on empty staff space, sets the insertion point and
 octave. A graphics range is marked by holding ⌥ and dragging on the score.

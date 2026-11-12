@@ -3035,7 +3035,12 @@ extension DocumentWindowController: ScoreCanvasDelegate {
             guard let link = g.link, reach.contains(g.bounds.midY) else { return nil }
             return (g.bounds.midX, link)
         }
-        return anchors.min { abs($0.x - end.pageX) < abs($1.x - end.pageX) }
+        // Prefer the selected staff before comparing horizontal distance.
+        let onStaff = page.graphics.compactMap { g -> (x: Double, link: PointAndClickLocation)? in
+            guard let link = g.link, end.staff.band().contains(Point(g.bounds.midX, g.bounds.midY)) else { return nil }
+            return (g.bounds.midX, link)
+        }
+        return (onStaff.isEmpty ? anchors : onStaff).min { abs($0.x - end.pageX) < abs($1.x - end.pageX) }
     }
 
     func canvas(_ canvas: ScoreCanvasView, handleKey event: NSEvent) -> Bool {

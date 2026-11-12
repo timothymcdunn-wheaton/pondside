@@ -341,7 +341,7 @@ final class ScoreCanvasView: NSView {
         for (i, v) in pageViews.enumerated() {
             guard let rendered = v.rendered else { continue }
             let pagePoint = v.pagePoint(v.convert(p, from: self))
-            for band in EngravedPage.systems(of: rendered.page.staves) {
+            for band in rendered.page.systems {
                 let r = convert(v.viewRect(for: Rect(x: 0, y: band.lowerBound, width: 0,
                                                      height: band.upperBound - band.lowerBound)), from: v)
                 let distance: CGFloat = p.y < r.minY ? r.minY - p.y : (p.y > r.maxY ? p.y - r.maxY : 0)

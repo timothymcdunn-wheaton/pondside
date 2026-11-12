@@ -68,8 +68,19 @@ public struct GraphicSection: Sendable, Hashable {
                             to: (page: Int, point: Point),
                             link: PointAndClickLocation?) -> GraphicSection? {
         guard pages.indices.contains(from.page), pages.indices.contains(to.page) else { return nil }
-        let stavesByPage = pages.map(\.staves)
-        let allSystems = stavesByPage.map { EngravedPage.systems(of: $0) }
+        // StaffSymbols may stop and restart around drawings. Treat aligned
+        // fragments as one staff and use the system's full horizontal span.
+        let stavesByPage = pages.map { page in
+            var rows: [Staff] = []
+            for staff in page.staves {
+                if let i = rows.firstIndex(where: { abs($0.top - staff.top) < 0.1 && abs($0.bottom - staff.bottom) < 0.1 }) {
+                    rows[i].minX = min(rows[i].minX, staff.minX)
+                    rows[i].maxX = max(rows[i].maxX, staff.maxX)
+                } else { rows.append(staff) }
+            }
+            return rows
+        }
+        let allSystems = zip(pages, stavesByPage).map { EngravedPage.systems(of: $1, graphics: $0.graphics) }
         guard let fromSystem = nearest(allSystems[from.page], to: from.point.y) else { return nil }
         guard let toSystem = nearest(allSystems[to.page], to: to.point.y) else { return nil }
 
@@ -125,7 +136,9 @@ public struct GraphicSection: Sendable, Hashable {
             let band = allSystems[coord.page][coord.system]
             let inSystem = staves(in: band, of: stavesByPage[coord.page])
             guard !inSystem.isEmpty else { continue }
-            let nearestStaff = inSystem[min(ordinal, inSystem.count - 1)]
+            var nearestStaff = inSystem[min(ordinal, inSystem.count - 1)]
+            nearestStaff.minX = inSystem.map(\.minX).min() ?? nearestStaff.minX
+            nearestStaff.maxX = inSystem.map(\.maxX).max() ?? nearestStaff.maxX
             let graphicPiece = piece(of: link, on: page, system: coord.system,
                                      allSystems: allSystems[coord.page])
             let piece = graphicPiece ?? staffRect(nearestStaff)
@@ -139,16 +152,16 @@ public struct GraphicSection: Sendable, Hashable {
             } else {
                 staff = nearestStaff
             }
-            let lower = max(piece.minX, min(piece.maxX, index == 0 ? startX : piece.minX))
-            let upper = max(lower, min(piece.maxX, index == coords.count - 1 ? endX : piece.maxX))
+            let lower = max(staff.minX, min(staff.maxX, index == 0 ? startX : staff.minX))
+            let upper = max(lower, min(staff.maxX, index == coords.count - 1 ? endX : staff.maxX))
             let range = lower...upper
             systems.append(System(page: coord.page, ordinal: systemBase[coord.page] + coord.system,
                                   pageX: range, fraction: fraction(range, of: piece),
                                   piece: piece, system: band, staff: staff))
         }
         guard let first = systems.first, let last = systems.last else { return nil }
-        let fromX = max(first.piece.minX, min(first.piece.maxX, startX))
-        let toX = max(last.piece.minX, min(last.piece.maxX, endX))
+        let fromX = first.pageX.lowerBound
+        let toX = last.pageX.upperBound
         let from = Endpoint(page: first.page, pageX: fromX, fraction: fraction(fromX, of: first.piece),
                             piece: first.piece, system: first.system, staff: first.staff)
         let to = Endpoint(page: last.page, pageX: toX, fraction: fraction(toX, of: last.piece),

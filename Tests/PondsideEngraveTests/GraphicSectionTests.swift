@@ -57,8 +57,8 @@ final class GraphicSectionTests: XCTestCase {
         XCTAssertEqual(section.from.fraction, 10.0 / 60.0, accuracy: 0.001)
         XCTAssertEqual(section.to.pageX, 60, accuracy: 0.001)
         XCTAssertEqual(section.to.fraction, 40.0 / 50.0, accuracy: 0.001)
-        XCTAssertEqual(section.systems[0].pageX, 30...80)
-        XCTAssertEqual(section.systems[1].pageX, 20...60)
+        XCTAssertEqual(section.systems[0].pageX, 30...100)
+        XCTAssertEqual(section.systems[1].pageX, 0...60)
         XCTAssertEqual(section.systems[0].fraction.lowerBound, 10.0 / 60.0, accuracy: 0.001)
         XCTAssertEqual(section.systems[1].fraction.upperBound, 40.0 / 50.0, accuracy: 0.001)
         XCTAssertEqual(section.staffSpaceRange, -2...2)
@@ -78,7 +78,7 @@ final class GraphicSectionTests: XCTestCase {
             pages: [page()], from: (0, Point(40, 42)), to: (0, Point(50, 12)), link: link))
         XCTAssertEqual(section.from.pageX, 50, accuracy: 0.001)
         XCTAssertEqual(section.to.pageX, 40, accuracy: 0.001)
-        XCTAssertEqual(section.systems.map(\.pageX), [50...80, 20...40])
+        XCTAssertEqual(section.systems.map(\.pageX), [50...100, 0...40])
     }
 
     func testWithoutAGraphicTheStaffIsThePiece() throws {
@@ -121,5 +121,48 @@ extension GraphicSectionTests {
         XCTAssertEqual(section.systems.count, 2)
         XCTAssertEqual(section.systems.map(\.staff.top), [20, 50])
         XCTAssertEqual(section.systems.map(\.staff.bottom), [24, 54])
+    }
+}
+
+// Regression: a hidden continuation must not clip the marquee at StaffSymbol.
+extension GraphicSectionTests {
+    func testSelectionCrossesHiddenStaffContinuation() throws {
+        var graphics: [Graphic] = []
+        for i in 0..<5 {
+            graphics.append(line(0, 100, 10 + Double(i)))
+            graphics.append(line(0, 35, 25 + Double(i)))
+            graphics.append(line(80, 100, 25 + Double(i)))
+        }
+        graphics.append(line(35, 80, 27, link: link))
+        let page = EngravedPage(widthMM: 210, heightMM: 297,
+            viewBox: Rect(x: 0, y: 0, width: 100, height: 140), graphics: graphics)
+        for graphic in [nil, link] {
+            let section = try XCTUnwrap(GraphicSection.make(pages: [page],
+                from: (0, Point(20, 27)), to: (0, Point(95, 27)), link: graphic))
+            XCTAssertEqual(section.systems.count, 1)
+            XCTAssertEqual(section.systems[0].pageX, 20...95)
+            XCTAssertEqual(section.from.staff.top, 25)
+            XCTAssertEqual(section.to.pageX, 95)
+            XCTAssertEqual(section.from.staff.maxX, 100)
+        }
+    }
+}
+
+extension GraphicSectionTests {
+    func testSelectionContinuesPastGraphicAcrossPagesInEitherDirection() throws {
+        for reversed in [false, true] {
+            let a = (page: 0, point: Point(10, 42))
+            let b = (page: 1, point: Point(95, 12))
+            let section = try XCTUnwrap(GraphicSection.make(pages: [page(), page()],
+                from: reversed ? b : a, to: reversed ? a : b, link: link))
+            XCTAssertEqual(section.systems.map(\.pageX), [10...100, 0...95])
+            XCTAssertEqual(section.from.pageX, 10)
+            XCTAssertEqual(section.to.pageX, 95)
+            XCTAssertEqual(section.systems.map(\.ordinal), [1, 2])
+            // Drawing fractions describe the intersected drawing; page_x
+            // still reports the selection outside it.
+            XCTAssertEqual(section.from.fraction, 0)
+            XCTAssertEqual(section.to.fraction, 1)
+        }
     }
 }
