@@ -589,6 +589,23 @@ public enum StructuralEditing {
         }
     }
 
+    /// A fresh entry cursor may replace a silent measure's filler. Explicit
+    /// skip selections are edited normally; marked skips and real music stay.
+    public static func emptyEntryFillers(in tree: SyntaxTree, at event: Int) -> [Int]? {
+        guard tree.events.indices.contains(event),
+              let measure = measure(in: tree, at: tree.events[event].range.lowerBound) else { return nil }
+        let events = tree.events.indices.filter { measure.body.contains(tree.events[$0].range.lowerBound) }
+        guard !events.isEmpty, events.allSatisfy({
+            let item = tree.events[$0]
+            return (item.kind == .spacer || item.kind == .multiMeasureRest) && item.postEvents.isEmpty
+        }) else { return nil }
+        let body = tree.string(measure.body)
+        guard !body.contains("\\ecue"), !body.contains("\\collection"), !body.contains("\\edesc") else { return nil }
+        let context = LensContextScanner.scan(tree, block: measure.body)
+        guard context.custom.isEmpty, context.unsupported.allSatisfy({ $0 == "markup" }) else { return nil }
+        return events
+    }
+
     /// Root edits against the proposed file revision. Pair wrapper occurrences,
     /// not just IDs: several voices in one dependency share the same IDs.
     public static func resizingForContentChange(in fileID: String, proposed: SyntaxTree, files: [File], root: String) throws -> [Change] {

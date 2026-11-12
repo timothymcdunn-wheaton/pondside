@@ -8,7 +8,7 @@ public enum UnmeteredInputPlan {
         case restore(texts: [String: String], selection: Range<Int>, name: String, ranges: [Range<Int>]? = nil)
         /// Resolve against the latest draft anchor while persistence catches up.
         case action(InputAction)
-        case insert(step: Int?, duration: DurationValue, octave: Int?, accidental: Int?)
+        case insert(step: Int?, duration: DurationValue, octave: Int?, accidental: Int?, replacingEmptyMeasure: Bool = false)
     }
     public struct Result: Sendable {
         public var files: [StructuralEditing.File]
@@ -37,6 +37,21 @@ public enum UnmeteredInputPlan {
         var discontiguous = false
         var selectedAnchors = [selection]
         for request in requests {
+            if case .insert(_, _, _, _, true) = request,
+               let fillers = StructuralEditing.emptyEntryFillers(in: files[index].tree, at: anchor) {
+                let original = files[index].tree
+                let clearing = fillers.enumerated().map { position, event in
+                    TextEdit(original.events[event].range, position == 0 ? "s1*0" : "")
+                }
+                let at = clearing.mapOffset(original.events[fillers[0]].range.lowerBound)
+                transformations.append(.init(file: active, edits: clearing))
+                files[index].tree = files[index].parse(clearing.apply(to: original.text))
+                guard let next = files[index].tree.eventIndex(at: at) else {
+                    throw StructuralEditing.Failure("The empty measure's entry anchor could not be resolved.")
+                }
+                anchor = next
+                selection = files[index].tree.events[next].range.lowerBound
+            }
             let tree = files[index].tree
             let edit: ScoreEdit?
             switch request {
@@ -55,7 +70,7 @@ public enum UnmeteredInputPlan {
                 default: throw StructuralEditing.Failure("This command is not a draft content edit.")
                 }
                 actionName = edit?.name
-            case let .insert(step, duration, octave, accidental):
+            case let .insert(step, duration, octave, accidental, _):
                 edit = ScoreEditor(tree).insert(step: step, after: anchor, duration: duration, octave: octave, accidental: accidental)
             }
             guard let edit else { throw StructuralEditing.Failure("This note cannot be inserted at the input cursor.") }

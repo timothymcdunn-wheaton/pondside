@@ -184,3 +184,10 @@ checks both agent roles over MCP: revision lists, saved paths/text, checkpoint
 and disk diffs, bad paths/revisions, empty history, and no changes to project
 files or the user's Git HEAD/index. Fixtures use temporary project/history
 roots; they never use the real Application Support history.
+
+Unmetered entry regressions cover imported full-bar skip filler next to a
+bar-number check, explicit skip insertion, repeated entry, guarded marks/cues
+and chronological source-edit replay. Lens tests cover selectable skip
+rests, navigation and edit targets, silent measures with multiple skips,
+and unchanged collection timing/source mappings. The muted skip rests are
+a lens-only editing aid; no LilyPond source or engraving glyph is added.

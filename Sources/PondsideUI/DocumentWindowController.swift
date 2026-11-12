@@ -157,6 +157,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         }
         guard let next, let first = tree.events.indices.first(where: { next.body.contains(tree.events[$0].range.lowerBound) }) else { return }
         unmeteredStart = first
+        enteringNotes = StructuralEditing.emptyEntryFillers(in: tree, at: first) != nil
         selectEvents([first])
         statusBar.flash("Unmetered entry · next measure")
     }
@@ -191,6 +192,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
                 return
             }
             unmeteredStart = first
+            if StructuralEditing.emptyEntryFillers(in: tree, at: first) != nil { enteringNotes = true }
             unmeteredOriginal = meter
         }
         showLens(closesOnRender: false)
@@ -1876,9 +1878,10 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
               let draftTree = inputDraftFiles.first(where: { $0.id == activeFile.url.path })?.tree,
               draftTree.events.indices.contains(anchor) else { return }
         let event = draftTree.events[anchor]
-        let duration = noteInput.armedDuration ?? (draftTree.string(event.range) == "s1*0" ? .quarter : event.effectiveDuration)
+        let replacingFiller = enteringNotes && StructuralEditing.emptyEntryFillers(in: draftTree, at: anchor) != nil
+        let duration = noteInput.armedDuration ?? (replacingFiller || draftTree.string(event.range) == "s1*0" ? .quarter : event.effectiveDuration)
         let request = UnmeteredInputPlan.Request.insert(step: step, duration: duration,
-            octave: mouseInsertion?.octave, accidental: noteInput.armedAccidental)
+            octave: mouseInsertion?.octave, accidental: noteInput.armedAccidental, replacingEmptyMeasure: replacingFiller)
         let spelling = step.map { Pitch(step: $0, alteration: noteInput.armedAccidental ?? 0, octave: mouseInsertion?.octave ?? 1).description } ?? "r"
         pendingNotes.append((request, spelling + duration.text))
         enteringNotes = true

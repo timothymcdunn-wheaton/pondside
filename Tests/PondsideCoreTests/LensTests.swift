@@ -63,6 +63,32 @@ final class LensTests: XCTestCase {
         XCTAssertTrue(result.contains("s1*0"), result)
     }
 
+    func testTimedSkipsAreSelectableAndKeepNeighborMappings() throws {
+        let text = "{ c'4 s8 s8 d'4 r4 }"
+        let tree = SyntaxTree(text)
+        let window = try lens(text, at: "s8")
+        XCTAssertEqual(window.events.map(\.sourceEvent), Array(tree.events.indices))
+        XCTAssertTrue(window.target?.isSpacer == true)
+        XCTAssertEqual(window.spacers.map(\.chordIndex), [1, 2])
+        XCTAssertEqual(window.events.filter { !$0.isSpacer }.map(\.ordinal), [0, 1, 2])
+        let next = try XCTUnwrap(window.neighbor(1))
+        XCTAssertEqual(tree.string(tree.events[next].range), "s8")
+        XCTAssertEqual(window.xml.components(separatedBy: "<rest/>").count - 1, 3)
+        XCTAssertEqual(voiceTimes(window.xml), [[40320]])
+        let edited = try XCTUnwrap(ScoreEditor(tree).setDuration(events: [window.targetEvent], to: .quarter))
+        XCTAssertTrue(edited.edits.apply(to: text).contains("s4"))
+        let deleted = try XCTUnwrap(ScoreEditor(tree).delete(events: [window.targetEvent]))
+        XCTAssertEqual(SyntaxTree(deleted.edits.apply(to: text)).events.filter { $0.kind == .spacer }.count, 1)
+    }
+
+    func testEverySkipInAnOtherwiseSilentMeasureHasItsOwnEditingRest() throws {
+        let window = try lens("{ s4 s2 s4 }", at: "s2")
+        XCTAssertEqual(window.spacers.count, 3)
+        XCTAssertEqual(window.events.filter(\.isSpacer).count, 3)
+        XCTAssertEqual(window.spacers.map(\.chordIndex), [0, 1, 2])
+        XCTAssertEqual(voiceTimes(window.xml), [[40320]])
+    }
+
     func testInventionUpperAssignmentIsIsolated() throws {
         let text = try fixture("invention.ly")
         let window = try lens(text, at: "cis8 a'")
@@ -370,8 +396,9 @@ final class LensTests: XCTestCase {
         XCTAssertEqual(count("<type>128th</type>", in: window.xml), 7)
         XCTAssertEqual(window.timedCollections.count, 7)
         XCTAssertEqual(window.timedCollections.map(\.chordIndex), [1, 2, 3, 0, 1, 3, 4])
-        // Every skip around them is a hidden chord, so each stands at its moment.
-        XCTAssertEqual(window.graceHosts.map(\.chordIndex), [0, 4, 2, 5])
+        // Editable rests hold each skip's space without hiding the collection.
+        XCTAssertTrue(window.graceHosts.isEmpty)
+        XCTAssertEqual(window.spacers.map(\.chordIndex), [0, 4, 2, 5])
         XCTAssertTrue(window.xml.contains("<accidental>sharp</accidental>"))
         XCTAssertEqual(voiceTimes(window.xml), [[40320], [40320]])
         XCTAssertTrue(window.events.filter(\.isCollection).allSatisfy(\.isGrace))

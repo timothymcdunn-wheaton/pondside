@@ -225,7 +225,9 @@ final class NotationLensOverlayView: NSView {
         // An edit's lens closes on the next render; say how to keep it.
         let tab = tabTarget.map { "  ⇥ \($0)" } ?? ""
         let keys = (explicit ? "←→ step" : "⌘L keep open  ←→ step") + tab + (enteringNotes ? "  ⎋ close" : "  ⎋ enter notes")
-        footer.stringValue = "\(fileLabel)\(staff) · \(bars)    \(keys)"
+        let spacer = lens.target?.isSpacer == true ? " · Skip (s)" : ""
+        footer.stringValue = "\(fileLabel)\(staff) · \(bars)\(spacer)    \(keys)"
+        footer.toolTip = lens.spacers.isEmpty ? nil : "Muted rests represent invisible LilyPond skips. Click or use ←/→ to select; duration, Delete, copy and paste edit the original s element."
         let unsupported = lens.unsupported
         badge.stringValue = unsupported.isEmpty ? "" : "ⓘ"
         badge.toolTip = unsupported.isEmpty ? nil : "Not shown in the lens: " + unsupported.joined(separator: " · ")
