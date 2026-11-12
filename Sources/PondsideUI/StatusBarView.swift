@@ -264,7 +264,7 @@ final class StatusBarView: NSView {
 
     private var keyTarget = ""
 
-    /// Where typed keys go: "score" (note entry) or "source" (text).
+    /// Where typed keys go: score, source, or SuperCollider.
     func setKeyTarget(_ target: String) {
         keyTarget = target
         renderRight()
@@ -273,7 +273,7 @@ final class StatusBarView: NSView {
     private func renderRight() {
         var parts = [String]()
         if !keyTarget.isEmpty { parts.append("Keys → \(keyTarget)") }
-        if !inputText.isEmpty { parts.append(inputText) }
+        if keyTarget != "SuperCollider", !inputText.isEmpty { parts.append(inputText) }
         parts.append(rightText)
         rightLabel.stringValue = parts.joined(separator: "      ")
     }
@@ -283,6 +283,13 @@ final class StatusBarView: NSView {
     private var keyLayer: (title: String, hints: [Hint])?
     private var tip: (keys: String, text: String)?
     private var tipTask: Task<Void, Never>?
+
+    /// A tip from the previous editor must not hide the new editor's hints.
+    func clearTeachingTip() {
+        tipTask?.cancel()
+        tip = nil
+        renderHints()
+    }
 
     private static var keyAttrs: [NSAttributedString.Key: Any] {
         [.font: NSFont.monospacedSystemFont(ofSize: Theme.secondarySize, weight: .semibold), .foregroundColor: Theme.accent]

@@ -2248,6 +2248,14 @@ The from/to summary is context; it does not select intervening notes or cues.
 
 ### Navigating LilyPond errors
 
+The app-wide status bar follows editor focus. In the SuperCollider editor
+it shows ⌃I indent first, then click cue in score to show its handler
+(when the LilyPond source pane is hidden),
+⌘↩ evaluate selection/block, ⇧↩ evaluate
+line, ⌘D help and ⎋ completion. Score selection hints and armed note-input
+text return when focus leaves that editor; focus changes dismiss teaching
+tips and the held-Shift score layer so they cannot mask the new hints.
+
 When LilyPond reports errors, the status bar offers plain Previous Error
 and Next Error buttons beside its compile indicator. The Go menu and
 palette expose the same actions (⌘' next, ⇧⌘' previous), without leader

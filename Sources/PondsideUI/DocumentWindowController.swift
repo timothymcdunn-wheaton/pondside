@@ -423,7 +423,13 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         panes.focusedPane = { [unowned self] in self.panes.paneIndex(containing: self.window?.firstResponder as? NSView) }
         panes.onCollapseChange = { [unowned self] l in self.applyCollapse(l) }
         firstResponderObservation = window?.observe(\.firstResponder, options: [.new]) { [weak self] _, _ in
-            MainActor.assumeIsolated { self?.panes.collapseBar.refresh() }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.panes.collapseBar.refresh()
+                self.statusBar.clearTeachingTip()
+                self.shiftChanged(isDown: false)
+                self.updateHints()
+            }
         }
 
         // Content starts below the transparent title bar, so neither code
@@ -466,7 +472,6 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
             guard let self else { return }
             self.canvasScroll.layer?.borderWidth = focused ? 2 : 0
             self.canvasScroll.layer?.borderColor = Theme.accent.withAlphaComponent(0.7).cgColor
-            self.statusBar.setKeyTarget(focused ? "score" : "source")
             self.updateHints()
         }
         editor.onUserEdit = { [weak self] text in
@@ -2499,6 +2504,21 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     /// The hint bar: only what the selection's keys do here, the keys the
     /// user hasn't learnt yet first (ScoreHints, KeyLearning).
     private func updateHints() {
+        let scFocused = scPane.map { window?.firstResponder === $0.editor } == true
+        statusBar.setKeyTarget(scFocused ? "SuperCollider" : window?.firstResponder === canvas ? "score" : "source")
+        if scFocused {
+            var hints = [Hint("⌃I", "indent", "sc.reindent")]
+            if !isShowing(.lilypond) {
+                hints.append(Hint("click cue in score", "show handler"))
+            }
+            statusBar.setHints(hints + [
+                Hint("⌘↩", "evaluate selection / block", "sc.evaluate"),
+                Hint("⇧↩", "evaluate line", "sc.evaluateLine"),
+                Hint("⌘D", "help", "sc.help"),
+                Hint("⎋", "complete", "sc.complete"),
+            ])
+            return
+        }
         var hints: [Hint]
         let learning = KeyTeacher.shared.learning
         if canvas.legendArranging {
