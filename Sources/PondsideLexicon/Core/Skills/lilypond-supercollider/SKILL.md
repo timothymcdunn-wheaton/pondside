@@ -35,7 +35,9 @@ All sounds except the score mockup live in `patch/resources/` or
 reference them through `~resources` / `~sharedSounds`. No Qt requirement in
 the exported performance patch. Keep the fast edit → patch_check → patch_note
 workflow: use supplied numbered context, read more only when necessary,
-and repeat checks only to resolve a failure or an audible problem.
+and repeat checks only to resolve a failure or to see a value you posted.
+`patch_check` runs the patch's code in sclang only; never render the mix
+(the app renders it when the request ends).
 
 ## What Pondside writes, and where
 

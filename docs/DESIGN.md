@@ -956,11 +956,15 @@ Four decisions shape it:
    (the patch agent changes `.scd`, never `.ly`; neither touches
    `pondside.scd` or `sc-lexicon.scd`). The app runs one request per score
    at a time, and logs it if the patch agent changed a score file anyway.
-4. **Verification like `check`.** `patch_check` renders the mix (the same
-   offline render as `mix`) and reports errors and the cue window's levels,
-   of the mix and of the electronics alone (mix − mockup), before and
-   after, so "silent" or "no change" is a number. ⌘Z restores the patch
-   files the request changed, and the mix re-renders.
+4. **Verification like `check`, without audio.** `patch_check` runs the
+   patch's code as the mix does, in sclang only (no scsynth), to the end of
+   the cue's window: errors, what the patch posted under each cue, and the
+   server activity per SynthDef in the window, so "it doesn't play there"
+   or "the value never arrives" is visible in seconds. The agent never
+   renders; the app renders the mix when the request ends. (Until
+   2026-11-12 it rendered audio and reported levels; SUPERCOLLIDER.md, "How
+   the patch agent checks its work", has why and how to go back.) ⌘Z
+   restores the patch files the request changed, and the mix re-renders.
 
 The SuperCollider Lexicon (`Sources/PondsideLexicon/Core/SCLexicon`)
 mirrors the graphic one: entries of kind `effect` (two SynthDefs each, an

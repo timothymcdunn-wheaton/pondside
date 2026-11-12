@@ -170,7 +170,7 @@ What the render does about errors and what it can't hear:
 - **An error before playback starts** (in setup) fails the render, and the
   last good mix stays.
 - **An error in a cue** stops that cue only, as it would live; `pondside
-  mix` and the MCP `mix` tool list these errors.
+  mix`, the MCP `mix` tool and `patch_check` list these errors.
 - **A cue that calls `~stop.()`** ends the electronics there.
 - **Not heard in the mix:**
   - code timed by `SystemClock` or `AppClock`;
@@ -229,11 +229,60 @@ What it is given, in the first message (`patch_context`):
 
 What it does (skill `sc-patch-editing`): one `edit` of the handler (no
 reading first), `sc_lexicon_add` when it needs an entry, `patch_check` with
-the cue (renders the mix up to the end of the cue's window: errors, and the
-window's levels of the mix and of the electronics alone, now and in the
-last full mix), then `patch_note` on what it
-changed. Its reply is one line. ⌘Z (␣ e z) restores the patch files the
-request changed; the mix re-renders either way.
+the cue (the patch's code run in sclang only, below), then `patch_note` on
+what it changed. Its reply is one line. The app renders the mix when the
+request ends. ⌘Z (␣ e z) restores the patch files the request changed; the
+mix re-renders either way.
+
+### How the patch agent checks its work
+
+The agent never renders audio. `patch_check` runs the same script as the
+mix (steps 1–5 above: the patch's blocks in mockup mode, then the piece on
+the render's clock with the server replaced by a recorder), stops at the
+end of the cue's window (or the piece's end without a cue), and writes the
+recorded messages as text instead of handing them to scsynth
+(`PatchRender.runCode`). Nothing is synthesised, so a check takes seconds
+however long the piece is: 7–9 s on a five-minute piece where the audio
+check took 45–95 s. It returns:
+
+- **Errors**: blocks that failed in setup and cues that failed, as the mix
+  reports them.
+- **Posts**: what the patch printed, in setup and in the piece, each line
+  under the cue it was posted in (the render's clock posts a mark as it
+  passes each cue's time). The agent sees a value by posting it
+  (`("DIAG " ++ x).postln`) and checking once.
+- **Server activity in the window, per SynthDef** (`PatchActivity`), from
+  the messages the patch sent, whatever its structure: synths started with
+  the range of each control; synths still running from before (gated ones
+  not released; ungated ones of a SynthDef that started at most 8, such as
+  effects and drones, until freed); released (gate 0) or freed in the
+  window; controls set on them; the SynthDefs that stopped before the
+  window; control buses set with `c_set`/`c_setn`/`c_fill`. The class
+  library's own routing synths (`system_link_*`, from Pbus and Pfx) are
+  counted, not listed.
+
+The agent stops when the report shows its change (the synths it meant
+start, with the values it set) with no errors. When the request ends, the
+app renders `score.mix.wav` if a patch file changed (and after a
+migration), as it does after every mockup. A render that fails shows in the
+SuperCollider pane's status, as before.
+
+What the report can't say: anything about audio. There are no levels, so
+masking and balance are judged from counts and controls, and how long a
+synth without a gate lasts is decided by its envelope inside scsynth. Code
+the mix doesn't hear (above) isn't in the report either.
+
+**Going back to audio checks.** Until 2026-11-12 `patch_check` rendered
+audio to the end of the cue's window and reported RMS and peak levels of
+the mix and of the electronics alone, and agents had a `mix` tool. Agents
+repeated those renders to chase levels (one request took seven checks,
+about seven minutes, for a level the numbers couldn't explain). That check
+is kept in `Sources/PondsideBridge/MCPServer+AudioChecks.swift`. Start the
+app (or `pondside mcp`) with `PONDSIDE_AGENT_AUDIO_CHECKS=1` to use it
+again: `patch_check` renders and reports levels, the `edit` tool says so,
+and both roles see `mix`. The prompts and skills keep describing the sclang
+check; reverting the commit that added `MCPServer+AudioChecks.swift`
+restores their wording as well.
 
 **The patch doc** (`patch/score.patch.md`) is its memory: an outline of
 every SynthDef, pattern, proxy, bus, buffer, function, cue handler and live
@@ -449,8 +498,10 @@ The prompt contains the sc-patch-migration skill itself, so nothing
 depends on slash commands working without a person. It tells the agent not
 to ask questions, to keep the code and the mark when something is the
 composer's call, and to loop: `patch_audit` lists what is left (findings
-and marked lines, loaded files included), and the MCP `mix` tool renders
-the patch and returns its errors. The agent is done when both are clean.
+and marked lines, loaded files included), and `patch_check` without a cue
+runs the patch's code through the whole piece in sclang and returns its
+errors. The agent is done when both are clean; the app then renders the
+mix.
 Its final reply is at most three short lines.
 
 The skill steers cue mapping towards one place per cue. Each old cue's

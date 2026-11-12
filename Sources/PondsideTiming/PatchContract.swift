@@ -44,8 +44,9 @@ public enum PatchContract {
     require them. Performance-app controls belong in Swift, not SC GUI classes.
 
     Agents edit atomically, preserve this block and paths on EVERY change, use
-    sc_lexicon_add for shared effects, patch_check for verification, and patch_note
-    for intent. Read existing numbered context and make the smallest adequate edit;
+    sc_lexicon_add for shared effects, patch_check for verification (the patch's
+    code in sclang only; the app renders the mix itself), and patch_note for
+    intent. Read existing numbered context and make the smallest adequate edit;
     do not re-read the project or run extra checks after a clean patch_check.
 
     Further details: docs/SUPERCOLLIDER.md in Pondside's source repository.

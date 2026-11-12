@@ -76,18 +76,24 @@ public enum PatchRender {
     \ttimeToNextBeat { |quant = 1.0| ^quant.nextTimeOnGrid(this) - beats }
     \tclear { times = []; items = [] }
     \tstop { this.clear }
-    \t// runs every task due up to `end`, in time order
-    \trun { |end, onError|
+    \t// runs every task due up to `end`, in time order; `marks` ([[time, line], …],
+    \t// in time order) are posted as the clock passes them, so what the patch posts
+    \t// can be placed in the piece
+    \trun { |end, onError, marks|
     \t\tvar t, item, delta;
+    \t\tmarks = (marks ? []).copy;
     \t\tthisThread.clock = this;
     \t\twhile { times.notEmpty and: { times[0] <= end } } {
     \t\t\tt = times.removeAt(0);
     \t\t\titem = items.removeAt(0);
+    \t\t\t// (10 ms early: the engine's cue times are rounded, the marks' aren't)
+    \t\t\twhile { marks.notEmpty and: { marks[0][0] <= (t + 0.01) } } { marks.removeAt(0)[1].postln };
     \t\t\tbeats = t;
     \t\t\tthisThread.beats = t;
     \t\t\tdelta = try { item.awake(t, t, this) } { |e| onError.value(e); nil };
     \t\t\tif(delta.isNumber) { this.schedAbs(t + delta, item) };
     \t\t};
+    \t\tmarks.do { |m| if(m[0] <= end) { m[1].postln } };
     \t\tbeats = end;
     \t}
     }
@@ -126,14 +132,38 @@ public enum PatchRender {
     /// `/done` and `/b_query` as scsynth would); then scsynth renders them.
     /// `until`: stop that many score seconds in (plus the tail) instead of
     /// at the mockup's end, for a check of one cue's window.
+    /// `dump`: sclang only (`patch_check`): instead of handing the messages
+    /// to scsynth, write them as text (`PatchActivity`) into that file, with
+    /// a `#def` line per SynthDef sclang knows, and stop. `marks` are posted
+    /// as the score's clock passes their times (`PatchRender.marks`).
     public static func script(patch: String, path: URL? = nil, wav: URL, out: URL, osc: URL, tail: Double = 5,
-                              blockFiles: [URL]? = nil, until: Double? = nil) -> String {
+                              blockFiles: [URL]? = nil, until: Double? = nil,
+                              dump: URL? = nil, marks: [(seconds: Double, line: String)] = []) -> String {
         func q0(_ s: String) -> String { "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\"" }
         // Each block in a file of its own (a long block is more than one string literal
         // can hold), compiled when it runs: one that doesn't compile (a class only SC's
         // IDE has) is reported and skipped, and the rest still render.
         let bodies = (blockFiles?.map { "File.readAllString(\(q0($0.path)))" } ?? blocks(in: patch).map(q0)).joined(separator: ",\n")
         func q(_ s: String) -> String { "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\"" }
+        let markList = "[" + marks.sorted { $0.seconds < $1.seconds }
+            .map { "[\($0.seconds), \(q($0.line))]" }.joined(separator: ", ") + "]"
+        // sclang only: every message as a line of tab-separated cells, in score order
+        let dumpCode = dump.map { d in """
+            \t\tFile.use(\(q(d.path)), "w", { |f|
+            \t\t\tvar cell = { |x| case
+            \t\t\t\t{ x.isString or: { x.isKindOf(Symbol) } } { x.asString.replace("\\t", " ").replace("\\n", " ") }
+            \t\t\t\t{ x.isKindOf(RawArray) } { "<" ++ x.size ++ " bytes>" }
+            \t\t\t\t{ x.isKindOf(SequenceableCollection) } { "[" ++ x.asArray.flat.collect(_.asString).join(",") ++ "]" }
+            \t\t\t\t{ x.asString } };
+            \t\t\tSynthDescLib.global.synthDescs.keysValuesDo { |k, d|
+            \t\t\t\tf.write("#def\\t" ++ k ++ "\\t" ++ (if(d.hasGate) { "gate" } { "nogate" }) ++ "\\n") };
+            \t\t\trec.copy.sort { |a, b| (a[0] < b[0]) or: { a[0] == b[0] and: { a[1] < b[1] } } }.do { |r|
+            \t\t\t\tf.write(([max(r[0], 0.0)] ++ r[2]).collect(cell).join("\\t") ++ "\\n") };
+            \t\t});
+            \t\t"\(doneMarker)".postln;
+            \t\t0.exit;
+
+            """ } ?? ""
         return """
         // Pondside's offline render of a patch in mockup mode (generated, never saved).
         (
@@ -214,7 +244,7 @@ public enum PatchRender {
         \t\tSystemClock.sched(0, { clock.stop; nil });
         \t\tTempoClock.default = mainClock;               // Score reads its tempo
         \t\ts.slotPut(\\addr, real);
-        \t\t// SynthDefs go to files (a def's bytes in a bundle can pass sclang's packet
+        \(dumpCode)\t\t// SynthDefs go to files (a def's bytes in a bundle can pass sclang's packet
         \t\t// limit): every one sclang knows, as a boot sends them (the class library's
         \t\t// own too: \\default, and the system_link_* defs Pbus and Pfx route through),
         \t\t// and below, any the patch sent itself
@@ -288,7 +318,7 @@ public enum PatchRender {
         \t\t// the whole piece, in score order, now
         \t\tRoutine {
         \t\t\trunning = true;
-        \t\t\tclock.run(end, { |e| ("ERROR in a cue: " ++ e.errorString.replace("ERROR:", "")).postln });
+        \t\t\tclock.run(end, { |e| ("ERROR in a cue: " ++ e.errorString.replace("ERROR:", "")).postln }, \(markList));
         \t\t\trunning = false;
         \t\t\tfinish.value;
         \t\t}.next;
@@ -303,10 +333,53 @@ public enum PatchRender {
     /// Renders `patch` against `wav` into `out` (written whole, never
     /// half). Fails with sclang's output on an error or after `timeout`.
     /// Returns the errors its cues printed (they don't stop the render).
-    @discardableResult
     /// `until` stops the render early (score seconds; see `script`).
+    @discardableResult
     public static func render(sclang: String, patch: URL, wav: URL, out: URL, timeout: Double = 300,
                               until: Double? = nil, tail: Double = 5) async throws -> [String] {
+        try await execute(sclang: sclang, patch: patch, wav: wav, timeout: timeout, until: until, tail: tail, dump: false) { dir, output in
+            let partial = dir.appendingPathComponent("mix.wav")
+            guard output.contains(doneMarker), FileManager.default.fileExists(atPath: partial.path) else {
+                let tail = output.split(separator: "\n").suffix(30).joined(separator: "\n")
+                throw Failure(description: "the patch didn't render" + (compileProblem(in: output).map { ": " + $0 } ?? "") + "\n" + tail)
+            }
+            _ = try? FileManager.default.removeItem(at: out)
+            try FileManager.default.moveItem(at: partial, to: out)
+            return problems(in: output)
+        }
+    }
+
+    /// What `patch_check` runs: the patch's code, exactly as `render` runs
+    /// it (setup, then the piece on the score's clock up to `until`), in
+    /// sclang only. Its messages are kept as text instead of going to
+    /// scsynth, so nothing is synthesised: no audio, and seconds instead
+    /// of minutes. `marks` are posted as the clock passes them.
+    public struct CodeRun: Sendable {
+        /// The errors the setup and the cues printed, as `render` returns them.
+        public var problems: [String]
+        /// What the patch posted, placed in the piece by the marks.
+        public var posts: Posts
+        /// Every message the patch sent the server, in score order.
+        public var activity: PatchActivity
+    }
+
+    public static func runCode(sclang: String, patch: URL, wav: URL, until: Double? = nil,
+                               marks: [(seconds: Double, line: String)] = [], timeout: Double = 180) async throws -> CodeRun {
+        try await execute(sclang: sclang, patch: patch, wav: wav, timeout: timeout, until: until, tail: 0, dump: true, marks: marks) { dir, output in
+            let dump = dir.appendingPathComponent("messages.txt")
+            guard output.contains(doneMarker), let text = try? String(contentsOf: dump, encoding: .utf8) else {
+                let tail = output.split(separator: "\n").suffix(30).joined(separator: "\n")
+                throw Failure(description: "the patch's code didn't run" + (compileProblem(in: output).map { ": " + $0 } ?? "") + "\n" + tail)
+            }
+            return CodeRun(problems: problems(in: output), posts: Posts(output: output), activity: PatchActivity(dump: text))
+        }
+    }
+
+    /// Runs the render script in a temporary folder and hands `finish`
+    /// that folder and sclang's output before the folder goes.
+    static func execute<T>(sclang: String, patch: URL, wav: URL, timeout: Double, until: Double?, tail: Double,
+                           dump: Bool, marks: [(seconds: Double, line: String)] = [],
+                           finish: (URL, String) throws -> T) async throws -> T {
         let text = try String(contentsOf: patch, encoding: .utf8)
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pondside-mix-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -328,7 +401,8 @@ public enum PatchRender {
             return f
         }
         try Data(self.script(patch: text, path: patch, wav: wav, out: partial, osc: dir.appendingPathComponent("score.osc"), tail: tail,
-                                    blockFiles: blockFiles, until: until).utf8).write(to: script)
+                             blockFiles: blockFiles, until: until,
+                             dump: dump ? dir.appendingPathComponent("messages.txt") : nil, marks: marks).utf8).write(to: script)
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: sclang)
@@ -353,24 +427,18 @@ public enum PatchRender {
         }
         pipe.fileHandleForReading.readabilityHandler = nil
         let output = log.text
-        // For debugging a mix: PONDSIDE_MIX_KEEP=<dir> keeps the script, its OSC score and its log.
+        // For debugging a mix: PONDSIDE_MIX_KEEP=<dir> keeps the script, its OSC score (or message dump) and its log.
         if let keep = ProcessInfo.processInfo.environment["PONDSIDE_MIX_KEEP"], !keep.isEmpty {
             let k = URL(fileURLWithPath: keep)
             try? FileManager.default.createDirectory(at: k, withIntermediateDirectories: true)
-            for f in ["render.scd", "score.osc"] {
+            for f in ["render.scd", "score.osc", "messages.txt"] {
                 let dst = k.appendingPathComponent(f)
                 try? FileManager.default.removeItem(at: dst)
                 try? FileManager.default.copyItem(at: dir.appendingPathComponent(f), to: dst)
             }
             try? Data(output.utf8).write(to: k.appendingPathComponent("sclang.log"))
         }
-        guard output.contains(doneMarker), FileManager.default.fileExists(atPath: partial.path) else {
-            let tail = output.split(separator: "\n").suffix(30).joined(separator: "\n")
-            throw Failure(description: "the patch didn't render" + (compileProblem(in: output).map { ": " + $0 } ?? "") + "\n" + tail)
-        }
-        _ = try? FileManager.default.removeItem(at: out)
-        try FileManager.default.moveItem(at: partial, to: out)
-        return problems(in: output)
+        return try finish(dir, output)
     }
 
     /// The first syntax error of a block that doesn't compile, in one line:

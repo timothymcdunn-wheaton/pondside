@@ -148,6 +148,9 @@ final class PatchAgentTests: XCTestCase {
         let patch = try await tools(MCPServer(project: dir, role: .patch))
         XCTAssertTrue(patch.contains("patch_context") && patch.contains("patch_note") && patch.contains("edit") && patch.contains("sc_lexicon_entry"))
         XCTAssertFalse(patch.contains("graphic_insert") || patch.contains("check") || patch.contains("lexicon_propose"))
+        // The app renders the mix when a request ends; agents don't (MCPServer+AudioChecks.swift).
+        XCTAssertTrue(all.contains("mix"))
+        XCTAssertFalse(graphics.contains("mix") || patch.contains("mix"))
 
         try "x = 1;\n".write(to: dir.appendingPathComponent("a.scd"), atomically: true, encoding: .utf8)
         try "{ c'1 }\n".write(to: dir.appendingPathComponent("a.ily"), atomically: true, encoding: .utf8)
@@ -198,6 +201,8 @@ final class PatchAgentTests: XCTestCase {
                                          patch: URL(fileURLWithPath: "/patch/s.scd"))
         XCTAssertTrue(patch.contains("patch_check") && patch.contains("patch_note") && patch.contains("never .ly"))
         XCTAssertTrue(patch.contains("# Editing a Pondside patch"), "the skill is in the first prompt")
+        XCTAssertTrue(patch.contains("sclang only") && patch.contains("don't render"), "the agent checks without audio and stops")
+        XCTAssertFalse(patch.contains("dBFS"), "no levels to report")
     }
 }
 

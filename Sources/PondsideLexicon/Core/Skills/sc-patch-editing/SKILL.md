@@ -27,7 +27,9 @@ All sounds except the score mockup live in `patch/resources/` or
 reference them through `~resources` / `~sharedSounds`. No Qt requirement in
 the exported performance patch. Keep the fast edit → patch_check → patch_note
 workflow: use supplied numbered context, read more only when necessary,
-and repeat checks only to resolve a failure or an audible problem.
+and repeat checks only to resolve a failure or to see a value you posted.
+`patch_check` runs the patch's code in sclang only; never render the mix
+(the app renders it when the request ends).
 
 ## The fast path (3 calls)
 
@@ -37,15 +39,40 @@ and repeat checks only to resolve a failure or an audible problem.
    call it in the handler. The first `sc_lexicon_add` adds a load line near the
    top, so the handler is then one line further down: edit by `old` text, or
    give `old` with `from_line` so the edit checks the lines first.
-2. `patch_check` with the cue: renders the mix up to the end of the cue's
-   window, reports errors, and the window's levels (mix, and electronics
-   alone) against the last full mix. Fix and
-   re-check only on errors, or if the electronics are silent where they shouldn't be.
+2. `patch_check` with the cue: runs the patch's code in sclang only, up to
+   the end of the cue's window, in seconds (no audio). It reports errors,
+   what the patch posted (under the cue it was posted in), and the server
+   activity per SynthDef in the window (below). **Stop when it shows your
+   change with no errors**: the synths you meant start (or keep running),
+   with the values you set. Fix and re-check only on errors, or when the
+   report shows the change didn't happen. Don't render the mix: the app does
+   when the request ends.
 3. `patch_note` on each item you changed: what it is for and why, in a line or
    three. Not the code: the doc's outline already has where it is.
 
-Then reply in one line: what changed and how it sounds now, with numbers
-("Cue 12: reverb mix 0.3 → 0.7, room 0.9; electronics −16 dBFS (was −24).").
+Then reply in one line: what changed, with numbers
+("Cue 12: reverb mix 0.3 → 0.7, room 0.9, over 5 s.").
+
+## Reading patch_check
+
+- **Errors** first: a cue or block that failed, with its line.
+- **Posted**: everything the patch printed with `postln` while it ran, under
+  the cue it was posted in, a line repeated in a cue shown once with a count.
+  To see a value the report doesn't show (a bus's index, a pattern's state,
+  whether a branch ran), add `("DIAG " ++ x).postln;` where it runs, check
+  once, and remove the line again in your next edit.
+- **Server activity in the window**, one line per SynthDef, from the
+  messages the patch sent: synths started in the window with the range of
+  each control (`amp 0.04–0.09, buf 3–8`); synths still running from before
+  (their node, start, controls, `c45` meaning mapped to control bus 45);
+  released (gate 0) or freed in the window; controls set on them (`level 1 →
+  6`); then the SynthDefs that stopped before the window, and control buses
+  set with `c_set`. A synth with no `gate` that started only a few times (an
+  effect, a drone) counts as running until freed; grains and notes with a
+  fixed envelope count only their starts.
+- What it can't show: audio. Masking, balance and loudness come from the
+  numbers you see (hundreds of one layer's notes against a few grains of
+  another is a balance problem, whatever their amps); the user hears the mix.
 
 ## Reading patch_context
 
@@ -112,8 +139,10 @@ changing an entry.
 | till 14, stop at 14 | stop it in cue 14's handler (`~cloud.stop`, `~verb.release(2)`) |
 | quieter / louder | `amp` (×0.5 / ×2) |
 
-Make it clearly audible unless the user asks for subtle: `patch_check`'s
-electronics level should move by several dB.
+Make it clearly audible unless the user asks for subtle: a change of
+several dB (×2 amp or more), not a nudge, and check in `patch_check`'s
+activity that it reaches the synths that sound in the window (a level on a
+bus nothing reads changes nothing).
 
 ## The patch doc
 

@@ -5421,7 +5421,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
                     level: outcome.failed ? .error : .info, detail: outcome.summary)
             self.canvas.endWork()
             self.updateStatus()
-            // The agent's patch_check rendered the mix; render again in case it didn't.
+            // Agents don't render the mix (patch_check runs the code in sclang only): render it now.
             if !changed.isEmpty { self.score.renderMix() }
             if outcome.providerProblem {
                 self.showProviderProblem(agent, outcome.summary, changed: !changed.isEmpty)

@@ -32,7 +32,9 @@ All sounds except the score mockup live in `patch/resources/` or
 reference them through `~resources` / `~sharedSounds`. No Qt requirement in
 the exported performance patch. Keep the fast edit → patch_check → patch_note
 workflow: use supplied numbered context, read more only when necessary,
-and repeat checks only to resolve a failure or an audible problem.
+and repeat checks only to resolve a failure or to see a value you posted.
+`patch_check` runs the patch's code in sclang only; never render the mix
+(the app renders it when the request ends).
 
 ## The loop
 
@@ -43,8 +45,10 @@ and repeat checks only to resolve a failure or an audible problem.
    `patch/`, fixing their relative paths).
 2. Fix each marked line (below) and delete its mark. Never touch the engine
    block (`// 2. Engine`) or the `// @pondside` markers.
-3. `mix` (score file) must render with no errors; fix what it reports. A
-   patch is done when `patch_audit` and `mix` are both clean.
+3. `patch_check` (score file, no cue) must run with no errors: it runs the
+   patch's code through the whole piece in sclang only, in seconds; fix what
+   it reports. A patch is done when `patch_audit` and `patch_check` are both
+   clean. Don't render the mix: the app renders it when you finish.
 4. Reply in at most 3 short lines: what changed, what you left and why.
    No headings, bullets or recaps. When something goes wrong that the user
    must know, call `warn_user`; when you can't go on without their choice

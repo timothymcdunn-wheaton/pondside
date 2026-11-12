@@ -264,13 +264,15 @@ public actor MCPServer {
     \(PatchContract.notice)
     You are Pondside's patch agent: you change the score's SuperCollider patch (patch/<score>.scd and the \
     files it loads), never the .ly files. Be terse: act, then reply in one short line saying what changed \
-    and how it sounds now ("Cue 12: reverb on the flute, mix 0.4 → 0.7; electronics −18 dBFS.").
+    ("Cue 12: reverb on the flute, mix 0.4 → 0.7 over 5 s.").
     The request comes with patch_context: the cue at the user's point, its handler's code (numbered), what \
     it touches, the collections there, the patch doc (outline + notes) and the SuperCollider Lexicon. Edit \
     with the edit tool by line or exact text without reading the file; read other lines only by range. \
-    Effects and pattern parts: sc_lexicon_entry, sc_lexicon_add. Verify with patch_check (renders the mix, \
-    reports errors and the cue's levels). Then keep the doc current: patch_note on what you changed, with \
-    intent, not code. Follow skill://sc-patch-editing. warn_user when something fails; ask_user only when \
+    Effects and pattern parts: sc_lexicon_entry, sc_lexicon_add. Verify with patch_check: it runs the \
+    patch's code in sclang only (no audio, seconds) and returns errors, what the patch posted, and which \
+    synths ran in the cue's window with their settings. Stop when that shows your change with no errors; \
+    the app renders the mix itself. To see a value, postln it and check once more. Then keep the doc \
+    current: patch_note on what you changed, with intent, not code. Follow skill://sc-patch-editing. warn_user when something fails; ask_user only when \
     two readings really differ.
     \(historyInstructions)
     \(Discoveries.howTo)
@@ -366,7 +368,8 @@ public actor MCPServer {
                                       "sc_lexicon_entry", "sc_lexicon_add"]
         let graphicsOnly: Set<String> = ["graphic_preview", "graphic_insert", "lexicon_propose", "lexicon_check", "lexicon_search",
                                          "lexicon_entry", "render", "query", "check"]
-        let migration: Set<String> = ["patch_migrate"]
+        // The app renders the mix when a request ends: agents don't (MCPServer+AudioChecks.swift).
+        let migration: Set<String> = audioChecks ? ["patch_migrate"] : ["patch_migrate", "mix"]
         switch role {
         case .graphics: return tools.filter { !patchOnly.contains($0.name) && !migration.contains($0.name) }
         case .patch: return tools.filter { !graphicsOnly.contains($0.name) && !migration.contains($0.name) }
@@ -415,7 +418,7 @@ public actor MCPServer {
              properties: ["file": file, "scd": ["type": "string", "description": "Where the patch goes, if not <score>.scd or pondside.toml's"],
                           "from": ["type": "string", "description": "The file to migrate, if not the one patch_audit found"]],
              required: ["file"]),
-        Tool(name: "mix", description: "Render the score's Pondside patch offline in mockup mode (as the app does after each engraving) into <score>.mix.wav. Returns whether it rendered, and the errors its setup or cues printed. A patch is done only when this renders cleanly.",
+        Tool(name: "mix", description: mixDescription,
              properties: ["file": file], required: ["file"]),
         Tool(name: "warn_user", description: "Tell the user something went wrong (a render that fails, a file you couldn't fix, a request you couldn't carry out): an alert in the running app. Not for progress or summaries.",
              properties: ["file": ["type": "string", "description": "The score (.ly) the work is for, so the alert shows on its window"],
@@ -467,8 +470,8 @@ public actor MCPServer {
              properties: ["file": file], required: ["file"]),
         Tool(name: "patch_note", description: "Write the note on one item of the patch doc (its key as the outline gives it, e.g. \"cue cue-12\", \"synthdef \\\\grain\", \"pattern ~cloud\", or \"overview\"): what it is for and why, in a few lines, not the code. Replaces the old note; stamps it with the code's hash so it goes stale when the code changes. Empty note removes it.",
              properties: ["file": file, "item": ["type": "string"], "note": ["type": "string"]], required: ["file", "item", "note"]),
-        Tool(name: "patch_check", description: "Verify the patch: render it offline against the mockup (as the app does), report setup and cue errors, and the levels in a cue's window (the mix, and the electronics alone: mix minus mockup) before and after. Also rebuilds the patch doc and lists notes the change made stale.",
-             properties: ["file": file, "cue": ["type": "string", "description": "The cue whose window to measure (its name)"]],
+        Tool(name: "patch_check", description: audioChecks ? audioPatchCheckDescription : "Verify the patch in seconds: run its code in sclang only, as the mix would (setup, then the piece on the score's clock to the end of the cue's window, or through the piece without a cue), with no audio rendered. Returns setup and cue errors, what the patch posted (under the cue it was posted in: postln a value to see it), and the server activity per SynthDef in the window: synths started, still running from before, released or freed, controls set, control buses set. Also rebuilds the patch doc and lists notes the change made stale. The app renders the mix when the request ends.",
+             properties: ["file": file, "cue": ["type": "string", "description": "The cue whose window to report (its name); omit for the whole piece"]],
              required: ["file"]),
         Tool(name: "sc_lexicon_search", description: "Find SuperCollider Lexicon entries (effects, synths, pattern parts) for a description (\"echo\", \"grainy cloud\", \"getting denser\"): one line each, best first.",
              properties: ["query": ["type": "string"], "limit": ["type": "integer"]], required: ["query"]),
@@ -936,7 +939,7 @@ public actor MCPServer {
         } else { try Data(new.utf8).write(to: source, options: .atomic) }
         let range = lines.count > 1 ? "lines \(lines.lowerBound)–\(lines.upperBound)" : "line \(lines.lowerBound)"
         let done = "Edited \(source.lastPathComponent), \(range)."
-        guard isScore else { return done + " Call patch_check to hear it (renders the mix)." }
+        guard isScore else { return done + (Self.audioChecks ? " Call patch_check to hear it (renders the mix)." : " Call patch_check to run it (sclang only, seconds).") }
         if let fromApp = await appCheck(root ?? source) { return done + " check:\n" + fromApp }
         guard let target = root ?? (ext == "ly" ? source : nil) else {
             return done + " The app isn't open on this score: call check on the root .ly."
@@ -1045,7 +1048,15 @@ public actor MCPServer {
 
     /// Renders the mix; reports errors, the cue window's levels before and
     /// after, and the notes the change made stale.
+    /// `patch_check`: the patch's code run in sclang only (no audio; see
+    /// `PatchRender.runCode`) up to the end of the cue's window, or through
+    /// the whole piece without a cue. Reports the errors, what the patch
+    /// posted (placed under the cue it was posted in), and the server
+    /// activity per SynthDef in the window (`PatchActivity`). The app
+    /// renders the mix when the request ends. With
+    /// PONDSIDE_AGENT_AUDIO_CHECKS=1, the earlier audio check instead.
     func patchCheck(_ args: JSONValue) async throws -> String {
+        if Self.audioChecks { return try await audioPatchCheck(args) }
         let source = try path(args)
         let patch = try patchFile(for: source)
         try PatchContract.validateProject(patch: patch)
@@ -1053,48 +1064,32 @@ public actor MCPServer {
         let wav = HandlerSync.Layout.mockup(score: source)
         guard FileManager.default.fileExists(atPath: wav.path) else { return "No mockup yet (\(wav.lastPathComponent)): the app writes it after an engraving." }
         guard let sclang = SuperColliderToolchain.findSclang(configured: config?.sclang?.path) else { return "SuperCollider isn't installed." }
-        let out = PatchRender.output(for: source)
+        let sheet = await cueSheet(source)
         var window: (name: String, from: Double, to: Double)?
-        if let cue = args["cue"]?.string, let sheet = await cueSheet(source) {
+        if let cue = args["cue"]?.string, let sheet {
             guard let i = sheet.cues.firstIndex(where: { $0.name == cue || $0.id == cue }) else {
                 throw ToolFailure("no cue \(cue); the score's cues: \(sheet.cues.map(\.name).joined(separator: " "))")
             }
             let end = i + 1 < sheet.cues.count ? sheet.cues[i + 1].seconds : sheet.cues[i].seconds + 30
             window = (sheet.cues[i].name, sheet.cues[i].seconds, end)
         }
-        func levels() -> (mix: AudioLevels.Level, electronics: AudioLevels.Level?)? {
-            guard let w = window, let mix = AudioLevels.level(out, from: w.from, to: w.to) else { return nil }
-            return (mix, AudioLevels.difference(out, wav, from: w.from, to: w.to))
-        }
-        let before = levels()
-        // A cue's check renders only to the end of its window, into a file of
-        // its own: the levels need no more, and a late stop makes a long
-        // piece's check minutes shorter. The app renders the whole mix
-        // (score.mix.wav) when the request ends.
-        let checkOut = window == nil ? out : FileManager.default.temporaryDirectory
-            .appendingPathComponent("pondside-check-\(UUID().uuidString).wav")
-        defer { if checkOut != out { try? FileManager.default.removeItem(at: checkOut) } }
-        let problems: [String]
+        let marks = (sheet?.cues ?? []).map { (seconds: $0.seconds, line: Posts.markPrefix + String(format: "cue %@ · %.2f s", $0.name, $0.seconds)) }
+        let run: PatchRender.CodeRun
         do {
-            problems = try await PatchRender.render(sclang: sclang, patch: patch, wav: wav, out: checkOut,
-                                                    until: window.map { $0.to + 1 }, tail: window == nil ? 5 : 0.5)
+            run = try await PatchRender.runCode(sclang: sclang, patch: patch, wav: wav, until: window?.to, marks: marks)
         } catch {
-            return "Didn't render (the last good mix is kept). \(error)"
+            return "The patch's code didn't run. \(error)"
         }
-        var report = (window.map { String(format: "Rendered to the end of cue %@'s window (%.1f s).", $0.name, $0.to) } ?? "Rendered \(out.lastPathComponent).")
-            + (problems.isEmpty ? " No errors." : " Errors in cues (each stopped that cue):\n" + problems.joined(separator: "\n"))
-        if let w = window, let mix = AudioLevels.level(checkOut, from: w.from, to: w.to) {
-            let after = (mix: mix, electronics: AudioLevels.difference(checkOut, wav, from: w.from, to: w.to))
-            func line(_ l: (mix: AudioLevels.Level, electronics: AudioLevels.Level?)) -> String {
-                "mix \(l.mix.description)" + (l.electronics.map { "; electronics alone \($0.description)" } ?? "")
-            }
-            report += String(format: "\nCue %@ window %.2f–%.2f s: ", w.name, w.from, w.to) + line(after)
-            if let b = before { report += "\n  the last full mix: " + line(b) }
-            if let e = after.electronics, e.rmsDB < -70 { report += "\n  The electronics are silent in this window." }
-        }
+        var report = window.map { String(format: "Ran the patch's code in sclang to the end of cue %@'s window (%.2f s); no audio rendered.", $0.name, $0.to) }
+            ?? "Ran the patch's code in sclang through the piece; no audio rendered."
+        report += run.problems.isEmpty ? " No errors." : " Errors (each stopped its cue or block):\n" + run.problems.joined(separator: "\n")
+        if !run.posts.isEmpty { report += "\n" + run.posts.describe() }
+        let span = window.map { ($0.from, $0.to) } ?? (0, run.activity.messages.last?.time ?? 0)
+        report += "\n" + run.activity.summary(from: span.0, to: span.1)
         if let doc = try? PatchDoc.update(patch: patch), !doc.stale.isEmpty {
             report += "\nStale notes, rewrite them with patch_note: " + doc.stale.joined(separator: ", ")
         }
+        report += "\nThe app renders the mix when the request ends; don't render it yourself."
         return report
     }
 

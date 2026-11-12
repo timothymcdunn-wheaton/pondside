@@ -369,8 +369,13 @@ offered.
 
 | Role | Tools it doesn't see |
 |---|---|
-| `graphics` | `patch_context`, `patch_doc`, `patch_note`, `patch_check`, `sc_lexicon_*`, `patch_migrate` |
-| `patch` | `check`, `query`, `render`, `lexicon_*`, `graphic_preview`, `graphic_insert`, `patch_migrate` |
+| `graphics` | `patch_context`, `patch_doc`, `patch_note`, `patch_check`, `sc_lexicon_*`, `patch_migrate`, `mix` |
+| `patch` | `check`, `query`, `render`, `lexicon_*`, `graphic_preview`, `graphic_insert`, `patch_migrate`, `mix` |
+
+Neither role sees `mix`: the app renders the mix when an agent's request
+ends, so agents never wait for audio (`PONDSIDE_AGENT_AUDIO_CHECKS=1`
+brings it back; docs/SUPERCOLLIDER.md, "How the patch agent checks its
+work").
 
 ### Project history for agents
 
@@ -425,7 +430,7 @@ LilyPond files; use history reads and normal scoped edits for other text.
 | `cues` | `file`, `rate?` | cues.json (below) |
 | `lexicon_check` | `file` | problems with `\lexicon` and `\startGraphic` uses, by line |
 | `patch_audit` | `file`, `scd?` | structural failures are `syntax` findings with opening lines and expected closers; repair them before migration; otherwise, what keeps the score's patch (or the folder's likeliest `.scd`) from being a Pondside patch: what `patch_migrate` does, what is left |
-| `mix` | `file` | renders the score's patch offline in mockup mode into `renders/score.mix.wav`: whether it rendered, and the errors its setup or cues printed |
+| `mix` | `file` | renders the score's patch offline in mockup mode into `renders/score.mix.wav`: whether it rendered, and the errors its setup or cues printed. Not offered to the `graphics` and `patch` roles |
 | `warn_user` | `message`, `title?`, `file?` | an alert on the score's window in the running app: something went wrong that the user must know |
 | `answer_user` | `answer` (Markdown), `title?`, `file?` | for a question rather than a change: a panel over the score with the answer and a line for a follow-up, which goes to the same agent in the same conversation; doesn't wait |
 | `ask_user` | `question`, `choices?` (up to 4), `file?` | a dialog asking the user; waits, and returns the answer (or that they skipped it) |
@@ -439,7 +444,7 @@ LilyPond files; use history reads and normal scoped edits for other text.
 | `patch_context` | `file?` (the score), `line?`, `character?`, `cue?` | the patch agent's context at a point: the cue at or before it (`name`, `bar`, `beat`, `seconds`, `handler`, `window` until the next cue, `code`: the handler numbered, `touches`: the items it uses with their code when short), `next_cue`, the pitch `collections` around it (`pitch_classes`, `midi`), the patch `doc`, `stale_notes`, every cue, and `sc_lexicon` (one line per entry). No arguments: the app's selection |
 | `patch_doc` | `file` | the patch doc (below), rebuilt from the code; stale notes listed |
 | `patch_note` | `file`, `item`, `note` | writes the note on one item (`cue cue-12`, `synthdef \grain`, `pattern ~cloud`, `overview`), stamped with its code's hash; an empty note removes it |
-| `patch_check` | `file`, `cue?` | renders the mix (as `mix`); with `cue`, only to the end of its window, into a file of its own (the app renders the whole `score.mix.wav` when the request ends); errors; for the cue, RMS and peak in its window of the mix and of the electronics alone (mix − mockup), now and in the last full mix; notes the change made stale |
+| `patch_check` | `file`, `cue?` | runs the patch's code as the mix does (setup, then the piece on the score's clock) in sclang only, with no audio rendered: to the end of the cue's window, or through the piece without `cue`. Returns setup and cue errors; what the patch posted, under the cue it was posted in; the server activity per SynthDef in the window (synths started with each control's range, still running from before, released or freed; controls set; SynthDefs that stopped before it; control buses set); notes the change made stale. Seconds, not minutes (7–9 s against 45–95 s for a five-minute piece). With `PONDSIDE_AGENT_AUDIO_CHECKS=1`, the earlier audio check: renders to the end of the window and reports RMS and peak of the mix and of the electronics alone |
 | `discovery_search` | `query`, `scope?` (`all`·`project`·`global`), `file?`, `limit?` | the matching discoveries in full, best first, each marked `[project]` or `[global]` (a word in the title counts 3, in the tags 2, in the text 1) |
 | `discovery_note` | `title`, `text`, `scope` (`project`·`global`), `tags?`, `role?` (`graphics`·`patch`·`any`; default the server's), `file?` | adds the entry, or replaces the one with the same title; empty `text` removes it. Says which existing entries are close, to merge rather than duplicate |
 | `sc_lexicon_search` | `query`, `limit?` | SuperCollider Lexicon lines, best first |
@@ -789,7 +794,7 @@ Names follow the root file: `quartet.ly` gives `quartet.cues`,
 | Collections: `renders/score.collections.scd` (`~collections`, loaded by the engine) | `pondside mockup`, with the cues | lilypond-supercollider, lilypond-electronics-staff, sc-patch-editing |
 | Collections `~ec` (one staff), marks | `pondside cues --format ec` / `marks` | lilypond-supercollider, lilypond-electronics-staff |
 | The patch `patch/score.scd` (`// @pondside patch`), its engine `patch/dependencies/pondside.scd` | the SuperCollider pane when the score has no patch; `pondside handlers`; stubs for new cues and the current engine after each mockup | lilypond-supercollider, sc-patch-migration |
-| The mix `renders/score.mix.wav` | `pondside mix`, run by the app after each mockup | — (⌘⌥P plays it) |
+| The mix `renders/score.mix.wav` | `pondside mix`, run by the app after each mockup and when an agent's request ends (agents never render it) | — (⌘⌥P plays it) |
 | `score.before-pondside.scd` | `pondside patch --fix`, `patch_migrate`, the app's refactor dialog | sc-patch-migration |
 | `lexicon.ily` (self-contained: the collections kit, the graphics kit when a graphic is used, and each entry's impl, written in; never `\include`s outside the project) | `graphic_insert`, `pondside lexicon include`, the app when a collection is inserted or pasted | graphic-notation, lexicon-entries, lilypond-electronics-staff |
 | `patch/dependencies/sc-lexicon.scd` (`// @pondside sc-lexicon <ids>`) and its load line after the engine's | `sc_lexicon_add` | sc-patch-editing |

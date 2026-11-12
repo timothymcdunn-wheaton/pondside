@@ -667,7 +667,7 @@ public struct AgentRun: Sendable {
 
     static func patchPromptBody(request: String, context: String, score: URL, patch: URL, followUp: Bool, general: Bool) -> String {
         if general {
-            return PatchContract.notice + "\n\nGeneral patch request: \(request)\nProject context (scope is the requested file/project, not a cue window; when its scope is \"selection\", the user selected lines of requested_file in the editor and asked about them: change those lines, and others only as the request needs):\n\(context)\nUse the atomic edit tool, then patch_check once and patch_note. Keep the response to one short line."
+            return PatchContract.notice + "\n\nGeneral patch request: \(request)\nProject context (scope is the requested file/project, not a cue window; when its scope is \"selection\", the user selected lines of requested_file in the editor and asked about them: change those lines, and others only as the request needs):\n\(context)\nUse the atomic edit tool, then patch_check once (sclang only: errors, posts, synth activity; the app renders the mix itself) and patch_note. Keep the response to one short line."
         }
         if followUp {
             return """
@@ -675,8 +675,8 @@ public struct AgentRun: Sendable {
             file, fresh; the doc holds what you noted before):
             \(context)
             Same rules as before: edit the patch with the edit tool without re-reading (wait in the handler \
-            when the cue has "wait"), patch_check the cue, \
-            patch_note what changed and why; reply in one short line with what you changed and how it sounds.
+            when the cue has "wait"), patch_check the cue (sclang only; stop once it shows your change with no \
+            errors), patch_note what changed and why; reply in one short line with what you changed.
             """
         }
         let skill = PatchContract.notice + "\n\n" + (MCPServer.skills.first { $0.folder == "sc-patch-editing" }.flatMap(MCPServer.skillText) ?? "")
@@ -694,11 +694,14 @@ public struct AgentRun: Sendable {
         tool (from_line/to_line or exact old text) without reading the file; read other lines only by range, \
         as the doc's outline gives them. If the context's cue has "wait", the point is that long after the \
         cue: wait that long in the handler before the change, as the patch already waits (wait_examples). \
-        Then patch_check with the cue: it renders the mix and gives the \
-        window's levels before and after. Make the change clearly audible unless the user asked for subtle. \
+        Then patch_check with the cue: it runs the patch's code in sclang only (no audio, seconds) and \
+        returns errors, what the patch posted, and the synths in the cue's window with their settings. When \
+        that shows your change (the synths start, the controls take the new values) with no errors, you are \
+        done: don't check again, and don't render; the app renders the mix when you finish. To see a value \
+        the report doesn't show, postln it in the handler and check once more (then remove the postln). \
+        Make the change clearly audible unless the user asked for subtle. \
         Then patch_note each item you changed (intent, not code; and "overview" when the patch's plan changed).
-        Final reply: one short line, e.g. "Cue 12: grain cloud on [0 3 7], 2 → 30 grains/s over 20 s; \
-        electronics −19 dBFS."
+        Final reply: one short line, e.g. "Cue 12: grain cloud on [0 3 7], 2 → 30 grains/s over 20 s."
 
         Context:
         \(context)
@@ -719,12 +722,13 @@ public struct AgentRun: Sendable {
         patch. Pondside has done the automatic part. Fix every line marked `// pondside:`, in the patch and in the \
         files it loads, following the skill below. You run in the background: when something is genuinely the \
         composer's call, ask with ask_user (a dialog; offer choices), or keep the code and its mark if they skip it. \
-        If something goes wrong that the user must know (the mix won't render, a file you couldn't fix), call \
+        If something goes wrong that the user must know (the patch's code won't run, a file you couldn't fix), call \
         warn_user. You can't run shell commands: use the pondside MCP tools and file edits.
-        Loop: patch_audit (file: \(score.path)) lists what is left; fix it; then mix (same file) must render with no \
-        errors. Done when both are clean, or only marks you deliberately kept remain.
+        Loop: patch_audit (file: \(score.path)) lists what is left; fix it; then patch_check (same file, no cue: \
+        the patch's code through the whole piece, in sclang only) must run with no errors. Done when both are \
+        clean, or only marks you deliberately kept remain; the app renders the mix when you finish.
         Final reply: at most 3 short lines, no headings or bullets, e.g. "Cues 1–12 inlined into their handlers; \
-        old cue runner removed. Kept 1 mark: line 1614 (which cue starts the drift?). Mix renders."
+        old cue runner removed. Kept 1 mark: line 1614 (which cue starts the drift?). patch_check clean."
 
         \(skill)
         """
