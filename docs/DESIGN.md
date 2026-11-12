@@ -2261,8 +2261,9 @@ before LilyPond answers:
 
 ## 17. Discontiguous selection
 
-Command-click toggles a note or cue on the page, or a note in the Notation
-Lens. Shift-click continues to select a passage. The source editor's native
+Command-click toggles a note, cue or dynamic on the page, or a note or
+dynamic in the Notation Lens. Delete removes selected dynamics together,
+preserving their notes and any unselected marks. Shift-click continues to select a passage. The source editor's native
 multiple selections hold the exact UTF-8 ranges; highlights and edit targets
 use their union and exclude gaps. Selection is transient, never saved as score
 state. A normal click replaces the selection; changing source files starts a

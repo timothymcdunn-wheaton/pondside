@@ -20,7 +20,7 @@ final class NotationLensController: NSObject, NotationLensSession, NSPopoverDele
     var armedAccidental: Int?
     var onSelectEvent: ((Int, Bool, Bool) -> Void)?
     var onSelectSlur: ((Int, Bool) -> Void)?
-    var onSelectMark: ((Int, LensMarkKind) -> Void)?
+    var onSelectMark: ((Int, LensMarkKind, Bool) -> Void)?
     func showFeedback(_ message: String) { card?.showFeedback(message) }
     func showRejection(_ message: String) { card?.showRejection(message) }
     var onClose: (() -> Void)?

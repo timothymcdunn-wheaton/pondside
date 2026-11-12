@@ -46,7 +46,7 @@ protocol NotationLensSession: AnyObject {
     var onSelectSlur: ((Int, Bool) -> Void)? { get set }
     /// A dynamic, hairpin, articulation or fermata in the lens was clicked:
     /// the event it belongs to, and which kind of mark.
-    var onSelectMark: ((Int, LensMarkKind) -> Void)? { get set }
+    var onSelectMark: ((Int, LensMarkKind, Bool) -> Void)? { get set }
     func showFeedback(_ message: String)
     /// An edit was refused or taken back: the red inline notice, in the lens.
     func showRejection(_ message: String)

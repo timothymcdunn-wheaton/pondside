@@ -663,7 +663,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
             self.selectSlur(mark)
             self.window?.makeFirstResponder(self.canvas)
         }
-        lens.onSelectMark = { [weak self] index, kind in
+        lens.onSelectMark = { [weak self] index, kind, toggle in
             guard let self else { return }
             guard !self.hasPendingNoteInput, self.activeFile.url == displayedFile, self.tree.text == displayedText,
                   self.tree.events.indices.contains(index) else {
@@ -675,7 +675,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
                 .compactMap({ editor.mark(at: $0.lowerBound) })
                 .first(where: { kind.matches($0.kind) }) else { return }
             self.mouseInsertion = nil
-            self.selectMark(mark.range, event: mark.event, name: mark.name)
+            self.selectMark(mark.range, event: mark.event, name: mark.name, toggling: toggle && mark.kind == .dynamic)
             self.window?.makeFirstResponder(self.canvas)
         }
         lens.available = modes.available
@@ -2176,6 +2176,17 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
                 }
                 return
             }
+            let dynamics = selectedDynamics()
+            if dynamics.count > 1, dynamics.count == selectionRangesUTF8().count {
+                let gone = highlighted
+                let edit = scoreEditor.removeDynamics(at: dynamics.map { $0.range.lowerBound })
+                apply(edit)
+                if edit != nil {
+                    canvas.provisionalDelete(gone, path: activeFile.url.path)
+                    refreshHighlight(reveal: false)
+                }
+                return
+            }
             if let mark = selectedMark() {
                 let gone = highlighted
                 let edit = scoreEditor.removeMark(at: mark.range.lowerBound)
@@ -2478,9 +2489,9 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         lens?.expressionEntry = LensExpressionEntry(typed: typed, completion: noteInput.completion)
     }
 
-    /// The lens's dynamics with the one being typed and the selected one marked.
+    /// The lens's dynamics with the expression being typed and selected marks highlighted.
     private func markExpressions(_ content: inout LensScoreWindow) {
-        if let mark = selectedMark(), mark.kind == .dynamic {
+        for mark in selectedDynamics() {
             for i in content.dynamics.indices where content.events[content.dynamics[i].event].sourceEvent == mark.event {
                 content.dynamics[i].isSelected = true
             }
@@ -2775,7 +2786,7 @@ extension DocumentWindowController: ScoreCanvasDelegate {
                     return
                 }
                 if let mark = scoreEditor.mark(at: offset) {
-                    selectMark(mark.range, event: mark.event, name: mark.name)
+                    selectMark(mark.range, event: mark.event, name: mark.name, toggling: toggling && mark.kind == .dynamic)
                     window?.makeFirstResponder(canvas)
                     return
                 }
@@ -2837,8 +2848,17 @@ extension DocumentWindowController: ScoreCanvasDelegate {
         statusBar.flash(mark.phrasing ? "Phrasing slur selected · ⌫ deletes it" : "Slur selected · ⌫ deletes it")
     }
 
-    /// The articulation, dynamic, hairpin or other mark the selection is,
-    /// exactly, as a click on it selects it.
+    /// Dynamic marks selected by their exact source ranges.
+    private func selectedDynamics() -> [ScoreEditor.Mark] {
+        let editor = ScoreEditor(tree)
+        return selectionRangesUTF8().compactMap { range in
+            guard !range.isEmpty, let mark = editor.mark(at: range.lowerBound),
+                  mark.range == range, mark.kind == .dynamic else { return nil }
+            return mark
+        }
+    }
+
+    /// A single mark selected by its exact source range.
     private func selectedMark() -> ScoreEditor.Mark? {
         guard selectionRangesUTF8().count == 1 else { return nil }
         let r = selectionUTF8()
@@ -2880,12 +2900,17 @@ extension DocumentWindowController: ScoreCanvasDelegate {
     }
 
     /// Selects one mark by its source; the page outlines its grob.
-    private func selectMark(_ range: Range<Int>, event: Int?, name: String) {
+    private func selectMark(_ range: Range<Int>, event: Int?, name: String, toggling: Bool = false) {
         enteringNotes = false
-        setSelection(utf8: range)
+        if toggling { toggleSelection(range) } else { setSelection(utf8: range) }
         if let event { lensSelectionAnchor = event }
         if lens?.isOpen == true, event != nil { showLens(closesOnRender: false, navigating: true) }
-        statusBar.flash("\(name) selected · ⌫ deletes it")
+        if toggling {
+            let count = selectedDynamics().count
+            statusBar.flash(count == 0 ? "Dynamic deselected" : "\(count) dynamic\(count == 1 ? "" : "s") selected · ⌫ deletes")
+        } else {
+            statusBar.flash("\(name) selected · ⌫ deletes it")
+        }
     }
 
     func canvas(_ canvas: ScoreCanvasView, didClickGraphic link: PointAndClickLocation) {
