@@ -2257,3 +2257,10 @@ file, line and position in the error sequence. Navigation follows source
 order across all score files and wraps at either end. Errors without a
 source location fall back to compiler output when none can be located.
 The controls disappear when the score has no compiler errors.
+
+### Find selected source text
+
+In the LilyPond and SuperCollider source editors, ⌘F seeds the native
+find bar with the selected text before focusing it. With no selection,
+the current search text is retained. This also applies to included source
+files and the Find menu action.

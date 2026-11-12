@@ -6,7 +6,7 @@ import PondsideCore
 /// auto-indent, bracket matching, and completion from the interpreter's
 /// own class library.
 @MainActor
-final class SCCodeView: NSTextView {
+final class SCCodeView: SourceTextView {
     var onEvaluate: ((String, NSRange) -> Void)?
     var onHelp: ((SCCompletion.HelpTopic) -> Void)?
     /// The signature of the call around the caret, or nil.
