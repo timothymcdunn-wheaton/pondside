@@ -16,6 +16,8 @@ public enum PatchMigration {
             case notAPatch, location, quark, engine, collision, soundIn, initialization
             // left for a person or an agent
             case loose, timeline, clock, gui, trigger, input, recording, engineName, pipeline, ideOnly
+            // Repair syntax before considering migration. Never annotate or rewrite it.
+            case syntax
         }
         public var kind: Kind
         /// A file the patch loads (relative to the patch's folder), or nil
@@ -91,6 +93,8 @@ public enum PatchMigration {
                (try? String(contentsOf: engineURL(patch: target), encoding: .utf8)) != HandlerSync.engine(name: name) {
                 f.insert(Finding(.engine, line: nil, "the engine (\(HandlerSync.Layout.engineFile)) is missing or out of date: Pondside writes it"), at: 0)
             }
+            let syntax = f.filter { $0.kind == .syntax }
+            if !syntax.isEmpty { f = syntax }
             return f.isEmpty ? nil : (target, target, f)
         }
         let root = score.deletingLastPathComponent()
@@ -113,7 +117,8 @@ public enum PatchMigration {
         var f = audit(best.2) + auditDependencies(of: best.0)
         f.insert(Finding(.location, line: nil,
                          "it moves to patch/\(target.lastPathComponent), with the files it uses; the .ly files stay, and renders go in renders/"), at: 0)
-        return (best.0, target, f)
+        let syntax = f.filter { $0.kind == .syntax }
+        return (best.0, target, syntax.isEmpty ? f : syntax)
     }
 
     /// A patch as Pondside started it, with nothing of the composer's in
@@ -136,6 +141,7 @@ public enum PatchMigration {
 
     /// Everything that keeps `text` from working fully with Pondside.
     public static func audit(_ text: String) -> [Finding] {
+        if let issue = syntaxFinding(in: text) { return [issue] }
         let src = Source(text)
         var out: [Finding] = []
         if !src.isPatch {
@@ -162,6 +168,10 @@ public enum PatchMigration {
             out.append(Finding(.initialization, line: nil, "Prepare performance in one main block: options, reboot, waitForBoot, dependencies, sounds, definitions and cue handlers."))
         }
         return out + manual(src)
+    }
+
+    private static func syntaxFinding(in text: String) -> Finding? {
+        SCStructure.issue(in: text).map { Finding(.syntax, line: $0.position.line, $0.message) }
     }
 
     /// The findings only a person or an agent can resolve, skipping lines
@@ -266,7 +276,8 @@ public enum PatchMigration {
     public static func auditDependencies(of patch: URL) -> [Finding] {
         dependencies(of: patch).flatMap { url -> [Finding] in
             guard let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
-            return manual(Source(text, dependency: true)).map {
+            let findings = syntaxFinding(in: text).map { [$0] } ?? manual(Source(text, dependency: true))
+            return findings.map {
                 Finding($0.kind, line: $0.line, $0.message, file: relative(url, to: patch))
             }
         }
@@ -286,7 +297,8 @@ public enum PatchMigration {
         public var text: String
         /// What `migrate` did.
         public var applied: [Finding]
-        /// What is left, with lines in `text` (each marked with `note`).
+        /// What is left, with lines in `text` (marked with `note`, except
+        /// syntax issues, which leave the source unchanged).
         public var manual: [Finding]
     }
 
@@ -297,6 +309,9 @@ public enum PatchMigration {
     /// every cue gets its handler stub.
     public static func migrate(_ text: String, source: String, score: String, name: String,
                                sheet: CueSheet? = nil) -> Result {
+        if let issue = syntaxFinding(in: text) {
+            return Result(text: text, applied: [], manual: [issue])
+        }
         let applied = audit(text).filter(\.automatic)
         var t = text
         let isPatch = Source(t).isPatch
@@ -353,6 +368,10 @@ public enum PatchMigration {
         let patchDir = target.deletingLastPathComponent().standardizedFileURL
         let name = score.deletingPathExtension().lastPathComponent
         let original = try String(contentsOf: source, encoding: .utf8)
+        let syntax = ([syntaxFinding(in: original)].compactMap { $0 } + auditDependencies(of: source).filter { $0.kind == .syntax })
+        if !syntax.isEmpty {
+            throw PatchContract.Failure(syntax.map { ($0.file ?? source.lastPathComponent) + ": " + $0.message }.joined(separator: "\n"))
+        }
         let srcDir = source.deletingLastPathComponent().standardizedFileURL
         try fm.createDirectory(at: patchDir, withIntermediateDirectories: true)
         var moved: [String] = []

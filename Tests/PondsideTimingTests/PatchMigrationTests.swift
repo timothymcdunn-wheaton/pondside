@@ -31,6 +31,45 @@ final class PatchMigrationTests: XCTestCase {
 
     """
 
+    func testMalformedPatchReportsSyntaxWithoutMigrationCascadeOrRewrites() {
+        let malformed = PatchContract.initialization(body: "~later.(2, { ~x = 1;", score: "score.ly")
+        let findings = PatchMigration.audit(malformed)
+        XCTAssertEqual(findings.map(\.kind), [.syntax])
+        XCTAssertTrue(findings[0].message.contains("expected ')'"))
+        XCTAssertFalse(findings[0].automatic)
+        let result = PatchMigration.migrate(malformed, source: "score.scd", score: "score.ly", name: "score")
+        XCTAssertEqual(result.text, malformed)
+        XCTAssertEqual(result.manual.map(\.kind), [.syntax])
+        XCTAssertTrue(result.applied.isEmpty)
+        XCTAssertEqual(PatchContract.consolidate(malformed, score: "score.ly"), malformed)
+        XCTAssertEqual(PatchContract.issues(in: malformed).count, 1)
+        XCTAssertFalse(PatchContract.issues(in: malformed)[0].contains("one main initialization block"))
+        XCTAssertEqual(PatchMigration.audit(HandlerSync.patchMarker + "\n~x = 1;").first?.kind, .initialization,
+                       "balanced source still gets performance-contract validation")
+    }
+
+    func testDependencySyntaxStopsMigrationBeforeAnyFilesAreWritten() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pondside-syntax-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let score = dir.appendingPathComponent("score.ly")
+        let patch = dir.appendingPathComponent("score.scd")
+        let dependency = dir.appendingPathComponent("helper.scd")
+        let starter = PatchContract.initialization(body: "\"helper.scd\".loadRelative;", score: "score.ly")
+        try starter.write(to: patch, atomically: true, encoding: .utf8)
+        try "~helper = {".write(to: dependency, atomically: true, encoding: .utf8)
+        let candidate = try XCTUnwrap(PatchMigration.candidate(score: score, configured: patch))
+        XCTAssertEqual(candidate.findings.map(\.kind), [.syntax])
+        XCTAssertEqual(candidate.findings.first?.file, "helper.scd")
+        XCTAssertEqual(candidate.findings.first?.line, 1)
+        XCTAssertThrowsError(try PatchMigration.write(score: score, source: patch, target: patch, sheet: nil))
+        XCTAssertEqual(try String(contentsOf: patch, encoding: .utf8), starter)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent("score.before-pondside.scd").path))
+        XCTAssertThrowsError(try PatchContract.validateProject(patch: patch)) { error in
+            XCTAssertTrue(String(describing: error).contains("helper.scd: Unclosed"))
+        }
+    }
+
     func testAuditSaysWhatIsAutomaticAndWhatIsLeft() {
         let f = PatchMigration.audit(custom)
         let auto = Set(f.filter(\.automatic).map(\.kind))

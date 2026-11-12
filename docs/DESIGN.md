@@ -2288,3 +2288,15 @@ In the LilyPond and SuperCollider source editors, ⌘F seeds the native
 find bar with the selected text before focusing it. With no selection,
 the current search text is retained. This also applies to included source
 files and the Find menu action.
+
+### SuperCollider structure before patch migration
+
+`SCStructure` (Core) checks closure nesting with a token stack, ignoring
+quoted/commented brackets and diagnosing unterminated literals/comments.
+The first mismatch names its opener and the expected closer, preventing a
+broken main block from cascading into loose-definition/migration warnings.
+`PatchMigration` reports these as `syntax` findings and refuses migration
+writes until repaired, including in loaded dependencies. Contract validation
+runs the same structural check before its existing performance checks. The
+app opens a separate syntax sheet with Open Source at the reported line;
+ordinary patch migration and its agent picker remain for balanced source.

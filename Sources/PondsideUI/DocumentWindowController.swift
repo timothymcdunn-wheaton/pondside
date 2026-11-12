@@ -4769,8 +4769,28 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
             let text = (try? String(contentsOf: c.source, encoding: .utf8)) ?? ""
             let key = "Pondside.patchMigrationDeclined"
             var declined = UserDefaults.standard.dictionary(forKey: key) as? [String: Int] ?? [:]
-            let version = text.utf8.reduce(5381) { ($0 &* 33) &+ Int($1) }
+            let diagnosticVersion = text + c.findings.map { "\($0.file ?? ""):\($0.line ?? 0):\($0.message)" }.joined(separator: "\n")
+            let version = diagnosticVersion.utf8.reduce(5381) { ($0 &* 33) &+ Int($1) }
             guard asked || declined[c.source.path] != version else { return }
+
+            let syntax = c.findings.filter { $0.kind == .syntax }
+            if let first = syntax.first {
+                let alert = NSAlert()
+                alert.messageText = "Fix SuperCollider syntax first"
+                alert.informativeText = syntax.prefix(6).map {
+                    ($0.file ?? c.source.lastPathComponent) + ": " + $0.message
+                }.joined(separator: "\n\n") + "\n\nFix the syntax, then check the patch again. Pondside's patch validation will still run after this is corrected."
+                alert.addButton(withTitle: "Open Source")
+                alert.addButton(withTitle: "Not Now")
+                let file = first.file.map { URL(fileURLWithPath: $0, relativeTo: c.source.deletingLastPathComponent()).standardizedFileURL } ?? c.source
+                let location = SourceDiagnosticLink.links(in: "\(file.path):\(first.line ?? 1): \(first.message)").first
+                alert.beginSheetModal(for: window) { [weak self] response in
+                    declined[c.source.path] = version
+                    UserDefaults.standard.set(declined, forKey: key)
+                    if response == .alertFirstButtonReturn, let location { self?.openDiagnosticSource(location) }
+                }
+                return
+            }
 
             let auto = c.findings.filter(\.automatic), manual = c.findings.filter { !$0.automatic }
             let agentPicker = manual.isEmpty ? nil : RefactorAgentPicker(found: available, preference: preference, model: model)

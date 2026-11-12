@@ -424,7 +424,7 @@ LilyPond files; use history reads and normal scoped edits for other text.
 | `render` | `file`, `format?` (`pdf`·`svg`·`png`), `out?` | `{ files }` |
 | `cues` | `file`, `rate?` | cues.json (below) |
 | `lexicon_check` | `file` | problems with `\lexicon` and `\startGraphic` uses, by line |
-| `patch_audit` | `file`, `scd?` | what keeps the score's patch (or the folder's likeliest `.scd`) from being a Pondside patch: what `patch_migrate` does, what is left |
+| `patch_audit` | `file`, `scd?` | structural failures are `syntax` findings with opening lines and expected closers; repair them before migration; otherwise, what keeps the score's patch (or the folder's likeliest `.scd`) from being a Pondside patch: what `patch_migrate` does, what is left |
 | `mix` | `file` | renders the score's patch offline in mockup mode into `renders/score.mix.wav`: whether it rendered, and the errors its setup or cues printed |
 | `warn_user` | `message`, `title?`, `file?` | an alert on the score's window in the running app: something went wrong that the user must know |
 | `answer_user` | `answer` (Markdown), `title?`, `file?` | for a question rather than a change: a panel over the score with the answer and a line for a follow-up, which goes to the same agent in the same conversation; doesn't wait |
