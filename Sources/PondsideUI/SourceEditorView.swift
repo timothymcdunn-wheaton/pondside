@@ -27,7 +27,7 @@ final class SourceEditorView: NSView, NSTextViewDelegate {
     private var applyingProgrammaticChange = false
 
     override init(frame frameRect: NSRect) {
-        textView = NSTextView(usingTextLayoutManager: true)
+        textView = SourceTextView(usingTextLayoutManager: true)
         super.init(frame: frameRect)
 
         scrollView.translatesAutoresizingMaskIntoConstraints = false
@@ -95,7 +95,7 @@ final class SourceEditorView: NSView, NSTextViewDelegate {
             views[key] = view
             load(text, into: view)
         } else {
-            view = NSTextView(usingTextLayoutManager: true)
+            view = SourceTextView(usingTextLayoutManager: true)
             configure(view)
             view.frame = NSRect(origin: .zero, size: scrollView.contentSize)
             views[key] = view
