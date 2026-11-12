@@ -16,8 +16,8 @@ final class LensScoreHostView: NSView {
     /// A slur was clicked: its opening event and whether it is a phrasing slur.
     var onSelectSlur: ((Int, Bool) -> Void)?
     /// A mark other than a slur was clicked: its event and kind.
-    var onSelectMark: ((Int, LensMarkKind) -> Void)?
-    private var displayedMarkHandler: ((Int, LensMarkKind) -> Void)?
+    var onSelectMark: ((Int, LensMarkKind, Bool) -> Void)?
+    private var displayedMarkHandler: ((Int, LensMarkKind, Bool) -> Void)?
     private var displayedSlurHandler: ((Int, Bool) -> Void)?
     private let scrollView = NSScrollView()
     private var document: LayoutDocument?
@@ -181,9 +181,9 @@ final class LensScoreHostView: NSView {
             return
         }
         if let (anchor, kind) = Self.mark(hit),
-           let event = kind == .hairpin ? LensScoreAdapter.event(afterSpanner: anchor, in: lensWindow, score: renderedScore)
+           let sourceEvent = kind == .hairpin ? LensScoreAdapter.event(afterSpanner: anchor, in: lensWindow, score: renderedScore)
                                         : LensScoreAdapter.event(at: anchor, in: lensWindow, score: renderedScore) {
-            displayedMarkHandler?(event.sourceEvent, kind)
+            displayedMarkHandler?(sourceEvent.sourceEvent, kind, event.modifierFlags.contains(.command))
             return
         }
         if case .graceNote(let grace)? = document.editingHitTest(at: point, activeVoice: 0, nearMissTolerance: 4),

@@ -23,6 +23,22 @@ final class SourceSelectionTests: XCTestCase {
         XCTAssertTrue(selected.toggling(first, in: tree).toggling(last, in: tree).targets(in: tree).events.isEmpty)
     }
 
+    func testDynamicMultiselectionDeletesOnlySelectedMarksAndUndoesExactly() throws {
+        let tree = SyntaxTree("{ c'4\\p d'\\mf e'4-\\tweak color #red \\f f' }")
+        let editor = ScoreEditor(tree)
+        let marks = tree.events.flatMap { $0.postEvents }.compactMap { editor.mark(at: $0.lowerBound) }
+            .filter { $0.kind == .dynamic }
+        XCTAssertEqual(marks.count, 3)
+        let selection = SourceSelection(ranges: [marks[0].range]).toggling(marks[2].range, in: tree)
+        XCTAssertEqual(selection.ranges, [marks[0].range, marks[2].range])
+        XCTAssertEqual(selection.toggling(marks[0].range, in: tree).ranges, [marks[2].range])
+        let edit = try XCTUnwrap(editor.removeDynamics(at: selection.ranges.map(\.lowerBound)))
+        let output = edit.edits.apply(to: tree.text)
+        XCTAssertEqual(output, "{ c'4 d'\\mf e'4 f' }")
+        XCTAssertEqual(edit.edits.inverse(original: tree.bytes).apply(to: output), tree.text)
+        XCTAssertEqual(SyntaxTree(output).events.map(\.effectiveDuration), tree.events.map(\.effectiveDuration))
+    }
+
     func testCommandClickRemovesANoteFromARange() {
         let tree = SyntaxTree("{ c'4 d' e' f' }")
         let selected = SourceSelection(ranges: [tree.events[0].range.lowerBound..<tree.events[3].range.upperBound])

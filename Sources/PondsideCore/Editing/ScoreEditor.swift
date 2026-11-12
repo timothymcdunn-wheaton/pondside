@@ -515,6 +515,16 @@ public struct ScoreEditor: Sendable {
         return ScoreEdit(name: "Delete \(mark.name)", edits: edits, selectionAnchors: anchorsAfter(edits, events: [mark.event]))
     }
 
+    /// Deletes separate dynamic marks together, preserving notes and intervening marks.
+    public func removeDynamics(at offsets: [Int]) -> ScoreEdit? {
+        let marks = Set(offsets.compactMap { mark(at: $0) })
+        guard !marks.isEmpty, marks.allSatisfy({ $0.kind == .dynamic }) else { return nil }
+        let edits = Array(Set(marks.flatMap { removeMark(at: $0.range.lowerBound)?.edits ?? [] }))
+        guard edits.isNonOverlapping else { return nil }
+        return ScoreEdit(name: "Delete Dynamics", edits: edits,
+            selectionAnchors: anchorsAfter(edits, events: marks.map(\.event).sorted()))
+    }
+
     /// The removal of one post-event, leaving neither a double space nor
     /// two tokens fused (`c4~8` must not become `c48`).
     func markRemoval(_ r: Range<Int>) -> TextEdit {
