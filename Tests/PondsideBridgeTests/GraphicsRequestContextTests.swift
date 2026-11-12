@@ -48,3 +48,35 @@ final class GraphicsRequestContextTests: XCTestCase {
         XCTAssertFalse(snapshot.matches(changed))
     }
 }
+
+
+extension GraphicsRequestContextTests {
+    func testUnlinkedStaffStencilIncludesDrawingWordsAndWindow() throws {
+        let music = """
+        electronics = { c'1 }
+        bass = {
+          \\override Staff.StaffSymbol.stencil = #word-lines
+          R1
+        }
+        """
+        let definitions = """
+        #(define words '("wind" "whisper"))
+        #(define window '(12 0.05 0.52))
+        #(define (pick-word) (car words))
+        #(define (word-lines grob)
+           (list window (pick-word)))
+        """
+        let files: [ScoreGraphic.File] = [("/project/electronics.ly", music), ("/project/graphics.ily", definitions)]
+        let base = ScoreContext.describe(text: music, file: files[0].path, line: 1, character: 16, files: files)
+        let context = ScoreGraphic.addingStaffDrawings(to: base, files: files)
+        let drawing = try XCTUnwrap(context["staff_drawings"]?.array?.first)
+        XCTAssertEqual(drawing["staff_music"]?.string, "bass")
+        XCTAssertEqual(drawing["kind"]?.string, "staff-stencil")
+        XCTAssertEqual(drawing["source"]?["line"]?.int, 3)
+        XCTAssertTrue(String(describing: drawing).contains("whisper"))
+        XCTAssertTrue(String(describing: drawing).contains("0.52"))
+        XCTAssertTrue(String(describing: drawing).contains("word-lines"))
+        XCTAssertFalse(context["hint"]?.string?.contains("No graphic") ?? true)
+        XCTAssertNil(context["graphic"])
+    }
+}

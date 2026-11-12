@@ -751,6 +751,14 @@ fractions remain clipped to the clicked graphic's piece. Source anchors
 prefer the selected staff, and timing uses the same system bands as the
 selection (including hidden staves covered by system delimiters).
 
+Marked-range context also includes `staff_drawings`: custom
+`StaffSymbol.stencil` overrides with their source assignments, complete
+stencil procedures and dependencies (including word banks and window
+parameters). These drawings lack point-and-click links. They are candidates,
+not proof that the nearest linked event belongs to that staff; agents must
+match each drawing's source and window to the selected system. The context
+does not report “No graphic” when these candidates exist.
+
 **A marked section (2026-11-01).** A normal click is always note-oriented:
 it selects a note or, on empty staff space, sets the insertion point and
 octave. A graphics range is marked by holding ⌥ and dragging on the score.

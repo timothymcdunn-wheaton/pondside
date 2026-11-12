@@ -58,6 +58,14 @@ public enum ScoreGraphic {
         let named = identifiers(in: def.text)
         let uses = Dictionary(uniqueKeysWithValues: named.map { id in (id, files.reduce(0) { $0 + $1.text.components(separatedBy: id).count - 1 }) })
         let drawings = named.sorted { uses[$0]! < uses[$1]! }.compactMap { procedure($0, in: files) }.prefix(2)
+        return drawingContext(name: name, drawings: Array(drawings), fields: out, files: files)
+    }
+
+    private static func drawingContext(name: String, drawings: [Found], fields: [String: JSONValue],
+                                       files: [File], includeFullDependencies: Bool = false) -> JSONValue {
+        var out = fields
+        let base = files.first?.path.lastIndex(of: "/").map { String(files[0].path[...$0]) } ?? ""
+        func relative(_ path: String) -> String { !base.isEmpty && path.hasPrefix(base) ? String(path.dropFirst(base.count)) : path }
         if !drawings.isEmpty { out["drawing"] = .array(drawings.map { $0.json(relative) }) }
         // What the drawing calls, in full (numbered, so the agent edits by
         // line without reading the file): an agent given only signatures
@@ -82,12 +90,53 @@ public enum ScoreGraphic {
         for d in drawings {
             for id in identifiers(in: d.text) where helpers.count < 40 { add(id, full: true) }
         }
-        for id in second where helpers.count < 40 { add(id, full: false) }
+        for id in second where helpers.count < 40 { add(id, full: includeFullDependencies) }
         if !helpers.isEmpty { out["uses"] = .array(helpers) }
         out["section_support"] = sectionSupport(files: files, fallback: drawings.first, relative: relative)
         let notes = comments(mentioning: "\\" + name, in: files)
         if !notes.isEmpty { out["notes"] = .string(notes) }
         return .object(out)
+    }
+
+    /// StaffSymbol drawings have no point-and-click link. Supply their
+    /// source and dependencies as candidates rather than declaring that a
+    /// marked range over an unlinked stencil contains no drawing.
+    public static func staffStencilContexts(files: [File]) -> [JSONValue] {
+        let pattern = #"\\override\s+(?:Staff\.)?StaffSymbol\.stencil\s*=\s*#([A-Za-z][A-Za-z0-9?!-]*)"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        var result: [JSONValue] = []
+        for file in files {
+            let tree = SyntaxTree(file.text)
+            for match in regex.matches(in: file.text, range: NSRange(file.text.startIndex..., in: file.text)) {
+                guard let range = Range(match.range, in: file.text),
+                      let nameRange = Range(match.range(at: 1), in: file.text) else { continue }
+                let name = String(file.text[nameRange])
+                guard let drawing = procedure(name, in: files) else { continue }
+                let offset = file.text[..<range.lowerBound].utf8.count
+                let block = LensBlockFinder.block(in: tree, at: offset)
+                var context: [String: JSONValue] = [:]
+                let position = SourceText(file.text).position(of: range.lowerBound)
+                context["command"] = .string(String(file.text[range]))
+                context["kind"] = "staff-stencil"
+                context["source"] = ["file": .string(file.path), "line": .number(Double(position.line)),
+                                     "character": .number(Double(position.character))]
+                context["staff_music"] = block?.label.map(JSONValue.string) ?? .null
+                result.append(drawingContext(name: name, drawings: [drawing], fields: context,
+                    files: [file] + files.filter { $0.path != file.path }, includeFullDependencies: true))
+            }
+        }
+        return result
+    }
+
+    public static func addingStaffDrawings(to context: JSONValue, files: [File]) -> JSONValue {
+        guard case .object(var fields) = context else { return context }
+        let drawings = staffStencilContexts(files: files)
+        guard !drawings.isEmpty else { return context }
+        fields["staff_drawings"] = .array(drawings)
+        if fields["graphic"] == nil {
+            fields["hint"] = "This marked range may contain an unlinked StaffSymbol drawing. staff_drawings supplies candidate stencil code, helpers, words and parameters with source locations and staff_music assignments. Match the selected system and staff against each drawing's window and source before editing; the nearest linked notation may belong to another staff."
+        }
+        return .object(fields)
     }
 
     /// The window recipe's prerequisites, so the agent never has to search

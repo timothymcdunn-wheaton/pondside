@@ -42,8 +42,9 @@ public struct GraphicsRequestContext: Sendable {
     }
 
     public func describe() -> JSONValue {
-        let context = ScoreContext.describe(text: source.text, file: source.file,
+        let baseContext = ScoreContext.describe(text: source.text, file: source.file,
             line: source.position.line, character: source.position.character, files: files, cues: cues, root: root)
+        let context = ScoreGraphic.addingStaffDrawings(to: baseContext, files: files)
         guard case .object(var fields) = context, case .object(var selection) = geometry else { return context }
         let map = timing.map { SectionTimeMap(log: $0, pages: pages) }
         let staff = fields["staff"]?.string

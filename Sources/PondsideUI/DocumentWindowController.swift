@@ -3724,6 +3724,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
             if let system = systemOfSelection(text: text) { o["system"] = system }
         }
         context = .object(o)
+        if section != nil { context = ScoreGraphic.addingStaffDrawings(to: context, files: files) }
         return context
     }
 
@@ -5051,7 +5052,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
     }
 
     private static func graphicsRequestDetail(_ context: JSONValue) -> String {
-        context["graphic"] == nil
+        context["graphic"] == nil && context["staff_drawings"] == nil
             ? "No drawing starts here. Ask for a new drawing, or for a notation change (barlines, spacing, clefs)."
                 + "\nTry: a grainy swell over this bar · make the barlines wavy · wider spacing"
             : "The score's agent changes only the marked section."
