@@ -193,3 +193,12 @@ checks both agent roles over MCP: revision lists, saved paths/text, checkpoint
 and disk diffs, bad paths/revisions, empty history, and no changes to project
 files or the user's Git HEAD/index. Fixtures use temporary project/history
 roots; they never use the real Application Support history.
+
+### Coordinated agent score edits
+
+`ScoreEditTransactionTests` covers the MCP `edit_files` path: adding two
+shared measures and ordered wrappers across voices, rejecting either half
+alone before writing, bad guards, concurrent source revisions, rollback
+after a later write failure, role scope, and tool discovery/routing.
+These tests use temporary scores and need no LilyPond. They still require
+XCTest and a full Xcode toolchain on macOS.

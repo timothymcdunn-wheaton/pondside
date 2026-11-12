@@ -5,7 +5,7 @@ import PondsideEngrave
 /// Shared instructions for every agent surface that can change score source.
 public enum ScoreContract {
     public static let uri = "pondside://contract"
-    public static let notice = "For managed .ly/.ily scores, preserve the generated shared-measure block and ordered voice wrappers, keep content within each shared meter, and put meter/break changes in the shared definitions rather than adding local commands; read the [complete .ly contract](pondside://contract) before editing."
+    public static let notice = "For managed .ly/.ily scores, preserve the generated shared-measure block and ordered voice wrappers, keep content within each shared meter, and put meter/break changes in the shared definitions rather than adding local commands; read the [complete .ly contract](pondside://contract) before editing. Use edit_files with root and files: [{file, edits}] for structural changes across files."
 
     public static let documentation = """
     # Pondside .ly editing contract
@@ -27,7 +27,8 @@ public enum ScoreContract {
     belongs at the END of the preceding definition. When shared breaks are enabled, do not insert
     local \\break or \\pageBreak commands in voices. Do not insert local \\time, \\partial,
     \\cadenzaOn/Off, \\noBreak or \\noPageBreak into managed measure bodies.
-    Coordinate structural changes across all affected files in one transaction.
+    Coordinate structural changes across all affected files in one transaction using `edit_files`
+    with the root score and a files array of {file, edits}; every hunk uses its pre-edit snapshot.
 
     Each body's sounding content and ordinary rests must fit its shared meter. The helper pads
     short bodies with skips and LilyPond rejects overflow. `s1*0` is a selectable empty-measure

@@ -353,7 +353,7 @@ public actor MCPServer {
         var required: [String]
 
         var json: JSONValue {
-            ["name": .string(name), "description": .string(description + (["edit", "graphic_insert"].contains(name) ? " " + ScoreContract.notice : "") + (["edit", "patch_migrate", "sc_lexicon_add"].contains(name) ? " " + PatchContract.notice : "")),
+            ["name": .string(name), "description": .string(description + (["edit", "edit_files", "graphic_insert"].contains(name) ? " " + ScoreContract.notice : "") + (["edit", "patch_migrate", "sc_lexicon_add"].contains(name) ? " " + PatchContract.notice : "")),
              "inputSchema": ["type": "object", "properties": .object(properties),
                              "required": .array(required.map { .string($0) })]]
         }
@@ -366,7 +366,7 @@ public actor MCPServer {
         guard let role else { return tools }
         let patchOnly: Set<String> = ["patch_context", "patch_doc", "patch_note", "patch_check", "sc_lexicon_search",
                                       "sc_lexicon_entry", "sc_lexicon_add"]
-        let graphicsOnly: Set<String> = ["graphic_preview", "graphic_insert", "lexicon_propose", "lexicon_check", "lexicon_search",
+        let graphicsOnly: Set<String> = ["edit_files", "graphic_preview", "graphic_insert", "lexicon_propose", "lexicon_check", "lexicon_search",
                                          "lexicon_entry", "render", "query", "check"]
         // The app renders the mix when a request ends: agents don't (MCPServer+AudioChecks.swift).
         let migration: Set<String> = audioChecks ? ["patch_migrate"] : ["patch_migrate", "mix"]
@@ -388,6 +388,19 @@ public actor MCPServer {
                                               "required": ["new"]]],
                           "root": ["type": "string", "description": "The score's root .ly, when editing an .ily (for the check)"]],
              required: ["file", "edits"]),
+        Tool(name: "edit_files", description: "Edit multiple existing score files in one coordinated transaction. Use for shared-measure additions/removals and matching wrappers across voices. All hunks address their file's pre-edit snapshot. All files are prepared and the complete score contract is validated before any write; revision checks and rollback protect the coordinated writes. Returns the root engraving check once; do not call check after it.",
+             properties: ["root": ["type": "string", "description": "Root .ly score whose complete include graph is validated"],
+                          "files": ["type": "array", "minItems": 1, "items": ["type": "object", "properties": [
+                              "file": ["type": "string", "description": "Existing .ly/.ily in the root include graph"],
+                              "edits": ["type": "array", "description": "All hunks against the same pre-edit file snapshot",
+                                    "items": ["type": "object", "properties": [
+                                        "old": ["type": "string", "description": "Exact text to replace, or the expected text guarding a line range"],
+                                        "new": ["type": "string", "description": "Its replacement (lines without number prefixes)"],
+                                        "from_line": ["type": "integer", "description": "First line to replace in the original snapshot"],
+                                        "to_line": ["type": "integer", "description": "Last line to replace (default from_line)"]],
+                                              "required": ["new"]]]],
+                              "required": ["file", "edits"]]]],
+             required: ["root", "files"]),
         Tool(name: "history_list", description: "List Pondside's project checkpoints, newest first, with revision, date and message. Read-only; uses the separate checkpoint history, never the user's Git repository. Checkpoints cover authored project text, including .ly/.ily and .scd files; generated files, binary files and Pondside configuration are excluded.",
              properties: ["file": file, "limit": ["type": "integer", "minimum": 1, "maximum": 100, "description": "Maximum checkpoints (default 20)"]], required: ["file"]),
         Tool(name: "history_read", description: "Inspect a Pondside checkpoint without restoring it. With no path, lists the files stored at the revision. With path, returns its exact text, even if the file no longer exists on disk. Paths are relative to the root score's folder.",
@@ -750,6 +763,8 @@ public actor MCPServer {
             let done = "Inserted \(id) in \(source.lastPathComponent); wrote \(include.lastPathComponent)."
             if let fromApp = await appCheck(root) { return done + " check:\n" + fromApp }
             return done + " check:\n" + (try await callTool("check", ["file": .string(root.path)]))
+        case "edit_files":
+            return try await editFiles(args)
         case "edit":
             return try await edit(args)
         case "patch_context":
@@ -882,11 +897,7 @@ public actor MCPServer {
         return source
     }
 
-    /// The `edit` tool: applies the edits, then for a score file returns
-    /// the app's engraving of it (check), for a patch file a pointer to
-    /// patch_check.
-    func edit(_ args: JSONValue) async throws -> String {
-        let source = try path(args)
+    private func authorizeEdit(_ source: URL) throws {
         let ext = source.pathExtension.lowercased()
         let isScore = ext == "ly" || ext == "ily"
         let pondsideOwned = source.lastPathComponent == SCLexiconInclude.fileName
@@ -906,6 +917,66 @@ public actor MCPServer {
                     .hasPrefix("% Generated by Pondside") == true) else {
             throw ToolFailure("lexicon.ily is Pondside's (generated from the Lexicon and rewritten by it): to change a graphic, adapt the entry with lexicon_propose (a draft in the project's Lexicon/drafts/) or change its params in the score")
         }
+    }
+
+    /// Prepare all files from their original snapshots, then validate and commit together.
+    func prepareScoreEdits(_ args: JSONValue) throws -> (root: URL, replacements: [URL: String], revisions: [URL: ContentHash]) {
+        guard role != .patch else { throw ToolFailure("edit_files edits score .ly/.ily files only; use edit for the patch") }
+        guard let rootPath = args["root"]?.string,
+              let files = args["files"]?.array, !files.isEmpty else {
+            throw ToolFailure("Give root and a nonempty files array of {file, edits}.")
+        }
+        let root = SourceGraph.canonical(try path(["file": .string(rootPath)]))
+        let graph = SourceGraph.load(root: root)
+        let members = Set(graph.files.map { SourceGraph.canonical($0.url) })
+        var replacements: [URL: String] = [:]
+        var revisions: [URL: ContentHash] = [:]
+        // Snapshot the entire graph: a concurrent change in an untouched voice
+        // must also invalidate the contract preflight.
+        for file in graph.files {
+            revisions[SourceGraph.canonical(file.url)] = ContentHash(bytes: Data(file.tree.text.utf8))
+        }
+        for file in files {
+            let source = SourceGraph.canonical(try path(file))
+            guard members.contains(source) else { throw ToolFailure("Every edit_files target must belong to the root score's existing include graph.") }
+            guard replacements[source] == nil else { throw ToolFailure("Each file must occur once; combine its hunks in one edits array.") }
+            guard ["ly", "ily"].contains(source.pathExtension.lowercased()) else { throw ToolFailure("edit_files changes .ly/.ily files only.") }
+            try authorizeEdit(source)
+            guard let edits = file["edits"]?.array, !edits.isEmpty,
+                  edits.allSatisfy({ $0["new"]?.string != nil }) else {
+                throw ToolFailure("Each file needs nonempty edits, each with new text.")
+            }
+            let data = try Data(contentsOf: source)
+            guard ContentHash(bytes: data) == revisions[source],
+                  let text = String(data: data, encoding: .utf8) else {
+                throw ToolFailure("The score changed while preparing edits, or is not UTF-8. Retry with fresh context.")
+            }
+            let changes = edits.map {
+                FileEdit.Change(old: $0["old"]?.string, new: $0["new"]?.string ?? "",
+                                fromLine: $0["from_line"]?.int, toLine: $0["to_line"]?.int)
+            }
+            replacements[source] = try FileEdit.apply(changes, to: text).0
+        }
+        try ScoreContract.validateEdits(replacements, root: root)
+        return (root, replacements, revisions)
+    }
+
+    func editFiles(_ args: JSONValue) async throws -> String {
+        let plan = try prepareScoreEdits(args)
+        try ProjectSourceTransaction.replace(expected: plan.revisions, replacements: plan.replacements)
+        let done = "Edited " + plan.replacements.keys.map(\.lastPathComponent).sorted().joined(separator: ", ") + "."
+        if let result = await appCheck(plan.root) { return done + " check:\n" + result }
+        return done + " check:\n" + (try await callTool("check", ["file": .string(plan.root.path)]))
+    }
+
+    /// The `edit` tool: applies the edits, then for a score file returns
+    /// the app's engraving of it (check), for a patch file a pointer to
+    /// patch_check.
+    func edit(_ args: JSONValue) async throws -> String {
+        let source = try path(args)
+        try authorizeEdit(source)
+        let ext = source.pathExtension.lowercased()
+        let isScore = ext == "ly" || ext == "ily"
         let changes = (args["edits"]?.array ?? []).map { e in
             FileEdit.Change(old: e["old"]?.string, new: e["new"]?.string ?? "", fromLine: e["from_line"]?.int, toLine: e["to_line"]?.int)
         }

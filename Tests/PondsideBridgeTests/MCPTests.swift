@@ -8,8 +8,8 @@ final class MCPTests: XCTestCase {
         let resource = try await call(server, #"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"pondside://contract"}}"#)
         XCTAssertTrue(resource.jsonString().contains("pondsideMeasure"))
         let tools = try await call(server, #"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#)
-        let edits = tools["result"]?["tools"]?.array?.filter { ["edit", "graphic_insert"].contains($0["name"]?.string ?? "") } ?? []
-        XCTAssertEqual(edits.count, 2)
+        let edits = tools["result"]?["tools"]?.array?.filter { ["edit", "edit_files", "graphic_insert"].contains($0["name"]?.string ?? "") } ?? []
+        XCTAssertEqual(edits.count, 3)
         XCTAssertTrue(edits.allSatisfy { $0["description"]?.string?.contains("pondside://contract") == true })
     }
 
