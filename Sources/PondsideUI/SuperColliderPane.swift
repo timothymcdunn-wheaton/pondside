@@ -102,17 +102,8 @@ final class SuperColliderPane: NSView, NSTextViewDelegate {
     }
 
     /// Every project .scd file, with packages and hidden tooling excluded.
-    static func scdFiles(near score: URL) -> [URL] {
-        let fm = FileManager.default
-        guard let entries = fm.enumerator(at: score.deletingLastPathComponent(),
-            includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
-            options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return [] }
-        return entries.compactMap { item -> URL? in
-            guard let url = item as? URL, url.pathExtension.lowercased() == "scd",
-                  let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
-                  values.isRegularFile == true, values.isSymbolicLink != true else { return nil }
-            return url
-        }.sorted { $0.path < $1.path }
+    nonisolated static func scdFiles(near score: URL) -> [URL] {
+        SCSignatureWorker.projectFiles(near: score)
     }
 
     func open(_ url: URL) {
@@ -124,6 +115,8 @@ final class SuperColliderPane: NSView, NSTextViewDelegate {
         let text = (try? String(contentsOf: fileURL, encoding: .utf8)) ?? ""
         lastWritten = FileManager.default.fileExists(atPath: fileURL.path) ? text : nil
         loading = true
+        editor.signatureScoreURL = scoreURL
+        editor.signatureFileURL = fileURL
         editor.load(drafts[fileURL] ?? text)
         loading = false
         let w = FileWatcher(url: fileURL) { [weak self] change in

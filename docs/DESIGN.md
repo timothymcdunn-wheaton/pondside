@@ -1030,6 +1030,14 @@ has and streams its output.
   argument for `~name.(…)`, `~name.value(…)` and local function variables.
   The editor reads literal assignments with `|…|` or `arg …;` headers from
   the current text, respecting lexical scopes, without evaluating the patch.
+  Signature requests are debounced and coalesced on a serial background worker; revision
+  checks discard results after edits, caret moves and file switches. The worker
+  (`SCSignatureWorker`, Engrave) caches literal environment-function exports
+  from the project's other `.scd` files by modification date and size, so dependency definitions work without
+  evaluation. Current-buffer definitions take precedence; ambiguous exports
+  across modules are omitted because source cannot establish evaluation order.
+  Literal dictionary-key functions (`~lx[\pitches].(…)`) are indexed too;
+  arbitrary computed keys and dynamically constructed functions remain unknown.
 
 - **Help**: ⌘D renders the SCDoc page for the class or method at the
   caret (`SCDoc.prepareHelpForURL`) and shows it below the editor; links

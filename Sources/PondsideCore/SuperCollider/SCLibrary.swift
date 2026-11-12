@@ -290,7 +290,8 @@ public enum SCCompletion {
     }
 
     /// The call the caret is inside: `SinOsc.ar(440, |` → `SinOsc.ar`, phase.
-    public static func signature(_ text: String, caret: Int, library: SCClassLibrary) -> Signature? {
+    public static func signature(_ text: String, caret: Int, library: SCClassLibrary,
+                                 functions: [String: SCClassLibrary.Method] = [:]) -> Signature? {
         let u = Array(text.utf16)
         let caret = min(max(caret, 0), u.count)
         let tokens = SCLexer.tokenize(Array(u[..<caret])).filter { $0.kind != .whitespace && $0.kind != .comment }
@@ -308,7 +309,7 @@ public enum SCCompletion {
                 if depth == 0 { commas = 0; keyword = nil } else { depth -= 1 }
             case .openParen:
                 if depth > 0 { depth -= 1; break }
-                return resolve(call: k, tokens: tokens, u: u, library: library, commas: commas, keyword: keyword)
+                return resolve(call: k, tokens: tokens, u: u, library: library, commas: commas, keyword: keyword, functions: functions)
             case .punctuation where depth == 0:
                 let s = String(decoding: u[t.range], as: UTF16.self)
                 if s == "," { commas += 1 }
@@ -324,12 +325,12 @@ public enum SCCompletion {
     }
 
     static func resolve(call open: Int, tokens: [SCToken], u: [UInt16], library: SCClassLibrary,
-                        commas: Int, keyword: String?) -> Signature? {
+                        commas: Int, keyword: String?, functions: [String: SCClassLibrary.Method]) -> Signature? {
         guard open > 0 else { return nil }
         func word(_ i: Int) -> String { String(decoding: u[tokens[i].range], as: UTF16.self) }
         let callee = tokens[open - 1]
         var method: SCClassLibrary.Method?
-        if let local = localFunction(call: open, tokens: tokens, u: u) {
+        if let local = localFunction(call: open, tokens: tokens, u: u, functions: functions) {
             method = local
         } else if callee.kind == .className {
             method = library.method("new", of: word(open - 1), classSide: true)

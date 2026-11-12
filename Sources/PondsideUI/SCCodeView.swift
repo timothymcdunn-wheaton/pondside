@@ -1,5 +1,6 @@
 import AppKit
 import PondsideCore
+import PondsideEngrave
 
 /// The SuperCollider editor: a plain-text code view with sclang's keys
 /// (⌘↩ evaluate, ⇧↩ evaluate line, ⌘D help), colouring from `SCLexer`,
@@ -12,6 +13,12 @@ final class SCCodeView: SourceTextView {
     /// The signature of the call around the caret, or nil.
     var onSignature: ((String?) -> Void)?
     var library: () -> SCClassLibrary = { SCClassLibrary() }
+
+    var signatureScoreURL: URL?
+    var signatureFileURL: URL?
+    private let signatureWorker = SCSignatureWorker()
+    private var signatureTask: Task<Void, Never>?
+    private var signatureRevision = 0
 
     private let popup = SCCompletionPopup()
     private var completion: SCCompletion.Result?
@@ -95,6 +102,9 @@ final class SCCodeView: SourceTextView {
     }
 
     func load(_ text: String) {
+        signatureTask?.cancel()
+        signatureRevision += 1
+        onSignature?(nil)
         string = text
         textStorage?.setAttributes([.font: Theme.monoFont, .foregroundColor: Theme.text,
                                     .paragraphStyle: defaultParagraphStyle ?? NSParagraphStyle.default],
@@ -313,8 +323,21 @@ final class SCCodeView: SourceTextView {
     }
 
     private func updateSignature() {
+        signatureTask?.cancel()
+        signatureRevision += 1
+        let revision = signatureRevision
+        let text = string
         let caret = selectedRange().location
-        onSignature?(SCCompletion.signature(string, caret: caret, library: library())?.display)
+        let lib = library()
+        let score = signatureScoreURL
+        let file = signatureFileURL
+        let worker = signatureWorker
+        signatureTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+            let display = await worker.signature(text: text, caret: caret, library: lib, score: score, file: file)
+            guard !Task.isCancelled, let self, self.signatureRevision == revision else { return }
+            self.onSignature?(display)
+        }
     }
 
     private func updateCompletion(explicit: Bool) {

@@ -146,6 +146,34 @@ final class SCCompletionTests: XCTestCase {
         XCTAssertEqual(hint("// ~f = { |fake| };\n~f.("), nil)
     }
 
+    func testDependencyFunctionSignatures() {
+        let functions = SCCompletion.environmentFunctions(in: """
+        // ~fake = { |ignored| };
+        ( ~play = { |freq = 440, amp = 0.1| freq }; )
+        var hidden = { |local| };
+        """)
+        XCTAssertEqual(Set(functions.keys), ["~play"])
+        func hint(_ source: String) -> SCCompletion.Signature? {
+            SCCompletion.signature(source, caret: source.utf16.count, library: .init(), functions: functions)
+        }
+        XCTAssertEqual(hint("~play.(220, ")?.display, "~play.(freq: 440, ‹amp: 0.1›)")
+        XCTAssertEqual(hint("~play.value(amp: ")?.activeArgument, 1)
+        XCTAssertEqual(hint("~play = { |newParam| }; ~play.(")?.method.arguments.first?.name, "newParam")
+        XCTAssertNil(hint("~play = 3; ~play.("))
+        XCTAssertTrue(SCCompletion.environmentFunctions(in: "~play = { |old| }; ~play = 3;").isEmpty)
+    }
+
+    func testDictionaryFunctionSignatures() {
+        let source = #"~lx[\pitches] = { |pcs, lo = 48, hi = 84| pcs };"#
+        let functions = SCCompletion.environmentFunctions(in: source)
+        let call = "~lx['pitches'].value(lo: "
+        let hint = SCCompletion.signature(call, caret: call.utf16.count, library: .init(), functions: functions)
+        XCTAssertEqual(hint?.activeArgument, 1)
+        XCTAssertEqual(hint?.method.arguments.count, 3)
+        let local = source + #" ~lx[\pitches].(pcs, "#
+        XCTAssertEqual(SCCompletion.signature(local, caret: local.utf16.count, library: .init())?.activeArgument, 1)
+    }
+
     func testHelpTopic() {
         XCTAssertEqual(SCCompletion.helpTopic("SinOsc.ar", caret: 3, library: library), .init(word: "SinOsc"))
         XCTAssertEqual(SCCompletion.helpTopic("SinOsc.ar", caret: 9, library: library),
