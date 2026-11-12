@@ -23,6 +23,9 @@ final class SourceEditorView: NSView, NSTextViewDelegate {
     var onUserEdit: ((String) -> Void)?
     /// Called when the selection changes (UTF-16 range).
     var onSelectionChange: ((NSRange) -> Void)?
+    var onAsk: ((String, URL, [NSRange], String) -> Void)?
+    var askAgent: () -> String = { "the score agent" }
+    private let selectionAgent = SourceSelectionAgent()
 
     private var applyingProgrammaticChange = false
 
@@ -49,6 +52,12 @@ final class SourceEditorView: NSView, NSTextViewDelegate {
         scrollView.verticalRulerView = SourceLineRuler(scrollView: scrollView, textView: textView)
         scrollView.hasVerticalRuler = true
         scrollView.rulersVisible = true
+        selectionAgent.bind(to: textView)
+        selectionAgent.agentCaption = { [weak self] in self?.askAgent() ?? "the score agent" }
+        selectionAgent.onSubmit = { [weak self] request, ranges, text in
+            guard let self, let file = self.activeKey else { return }
+            self.onAsk?(request, file, ranges, text)
+        }
     }
 
     private func configure(_ tv: NSTextView) {
@@ -85,6 +94,7 @@ final class SourceEditorView: NSView, NSTextViewDelegate {
 
     /// Shows `key`'s text view, creating it from `text` the first time.
     func show(_ key: URL, text: String, undoManager: UndoManager) {
+        selectionAgent.hide()
         if let current = activeKey { scrollOrigins[current] = scrollView.contentView.bounds.origin }
         let view: NSTextView
         if let existing = views[key] {
@@ -105,6 +115,7 @@ final class SourceEditorView: NSView, NSTextViewDelegate {
         textView = view
         activeKey = key
         scrollView.documentView = view
+        selectionAgent.bind(to: view)
         (scrollView.verticalRulerView as? SourceLineRuler)?.bind(to: view)
         view.textContainer?.containerSize = NSSize(width: scrollView.contentSize.width, height: .greatestFiniteMagnitude)
         if let origin = scrollOrigins[key] {
@@ -145,6 +156,7 @@ final class SourceEditorView: NSView, NSTextViewDelegate {
     /// cross-file undo step instead).
     func mergeExternal(_ newText: String, into key: URL, registeringUndo: Bool = true) {
         guard let view = views[key] else { return }
+        if view === textView, view.string != newText { selectionAgent.hide() }
         // Input transactions briefly lock user editing. Their committed source
         // must still reach TextKit before selections/highlights use its offsets.
         let wasEditable = view.isEditable
@@ -256,12 +268,14 @@ final class SourceEditorView: NSView, NSTextViewDelegate {
     }
 
     func textDidChange(_ notification: Notification) {
+        if (notification.object as? NSTextView) === textView { selectionAgent.hide() }
         guard !applyingProgrammaticChange, (notification.object as? NSTextView) === textView else { return }
         onUserEdit?(textView.string)
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
         guard !applyingProgrammaticChange, (notification.object as? NSTextView) === textView else { return }
+        selectionAgent.selectionChanged()
         onSelectionChange?(textView.selectedRange())
     }
 }

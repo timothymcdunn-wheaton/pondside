@@ -20,6 +20,13 @@ check the skipped tests before claiming success.
 
 ## What the unit tests cover now
 
+`SourceSelectionTests` covers source-agent context for partial single-line
+and separate selections, UTF-16 offsets, trailing newlines, invalid ranges,
+and the LilyPond skill/contract/tool instructions on first and follow-up turns.
+The source selection card is compile-checked with `PondsideUI`; manually
+check selecting a word or one line, opening/typing/Escape/submit, scrolling,
+file switching, syntax answers and a guarded fix followed by Undo.
+
 - **Core** (`PondsideCoreTests`): lossless CST (`tree.reconstructed ==
   text`), minimal-diff `ScoreEditor` edits and their inverses, note input,
   accidental visibility/entry and contextual glyph toggling (`AccidentalTests`),

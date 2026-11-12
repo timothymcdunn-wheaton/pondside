@@ -486,6 +486,13 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         editor.onSelectionChange = { [weak self] range in
             self?.editorSelectionChanged(range)
         }
+        editor.askAgent = {
+            Self.agent(UserDefaults.standard.string(forKey: Self.agentKey))
+                .map { "score agent (\($0.harness.title))" } ?? "the score agent"
+        }
+        editor.onAsk = { [weak self] request, file, ranges, text in
+            self?.runSourceSelectionRequest(request, file: file, ranges: ranges, text: text)
+        }
     }
 
     // MARK: Selection model
@@ -5440,6 +5447,26 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         runPatchRequest(request, agent: agent, patch: patch, context: .object(fields), general: true)
     }
 
+    private func runSourceSelectionRequest(_ request: String, file: URL, ranges: [NSRange], text: String) {
+        let diagnostics = (try? JSONValue.from(score.files.first { $0.url == file }?.diagnostics ?? [])) ?? .array([])
+        guard let context = SourceSelectionContext.make(score: score.url, file: file, text: text, ranges: ranges,
+                                                        diagnostics: diagnostics) else { return }
+        score.flushPendingSaves()
+        // Contract auditing may refuse a save. Never let the agent address
+        // unsaved editor offsets against a different file on disk.
+        guard score.files.allSatisfy({ (try? String(contentsOf: $0.url, encoding: .utf8)) == $0.text }),
+              (try? String(contentsOf: file, encoding: .utf8)) == text else {
+            statusBar.flash("Save the source changes before asking the agent; see the source diagnostics")
+            return
+        }
+        guard let agent = Self.agent(UserDefaults.standard.string(forKey: Self.agentKey))
+                ?? AgentRun.choose(preference: UserDefaults.standard.string(forKey: Self.agentKey), model: Self.opencodeModel) else {
+            statusBar.flash("No agent: choose one in Settings (⌘,)")
+            return
+        }
+        runRequest(request, agent: agent, context: context, target: .sourceSelection)
+    }
+
     /// ␣ e N: the patch agent's next request starts a new conversation (the
     /// patch doc keeps what it knew).
     private func newPatchConversation() {
@@ -5498,7 +5525,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         requestSession = session
         requestIdle?.cancel()
         let snapshot = Dictionary(score.files.map { ($0.url, $0.text) }, uniquingKeysWith: { a, _ in a })
-        if let section = canvas.graphicSectionSelection {
+        if target != .sourceSelection, let section = canvas.graphicSectionSelection {
             let diagnostics = Set(score.files.flatMap { file in
                 file.diagnostics.map { Self.agentDiagnosticKey($0, file: file) }
             })

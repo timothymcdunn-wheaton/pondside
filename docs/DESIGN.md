@@ -907,6 +907,23 @@ tools insist on a read first. Now:
   `ly:grob-system` can be `()`, which used to reach `ly:grob-object` and
   fail without a diagnostic.
 
+**Requests from LilyPond source.** Selecting code, including part of one
+line, shows the same request chip as the SuperCollider editor. It opens a
+growing request card for the score agent. The context freezes the active
+`.ly`/`.ily` file, exact UTF-16 selection ranges and text, numbered selected
+lines and twenty surrounding lines per range; gaps in multiple selections
+are context only. Pending source saves must succeed before submission.
+Changing files or editing the source dismisses the card. Its geometry uses
+TextKit's input-client API so the source remains in TextKit 2.
+
+The score agent receives the LilyPond skill on every source request and
+uses the existing graphics-role MCP tools, with native writes blocked.
+Syntax questions use `answer_user` and its follow-up dialog without editing;
+fixes use guarded atomic `edit` calls with the root score, the shared score
+contract preflight and returned engraving diagnostics. This surface has no
+marked graphic range or visual scaling instruction. It shares the score
+conversation, request queue, progress and cross-file undo with the lens.
+
 **The patch agent.** A request at a point in the score about the
 electronics ("more reverb here", "a grain cloud on this chord") goes to a
 second agent with its own conversation (⇥ from the lens's request line, or
