@@ -1026,6 +1026,11 @@ has and streams its output.
   ~0.5 s, cached in `~/Library/Caches/Pondside/SuperCollider`. Completion
   infers the receiver from what the text shows (a class, a literal,
   `SinOsc.ar(…)`), else offers every method; ⎋ asks explicitly.
+  Patch-defined functions also show parameter names, defaults and the active
+  argument for `~name.(…)`, `~name.value(…)` and local function variables.
+  The editor reads literal assignments with `|…|` or `arg …;` headers from
+  the current text, respecting lexical scopes, without evaluating the patch.
+
 - **Help**: ⌘D renders the SCDoc page for the class or method at the
   caret (`SCDoc.prepareHelpForURL`) and shows it below the editor; links
   are rendered before they are followed, and ⌘↩ runs code selected in a

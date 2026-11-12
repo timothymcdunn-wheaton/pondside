@@ -130,6 +130,22 @@ final class SCCompletionTests: XCTestCase {
         XCTAssertNil(SCCompletion.signature("SinOsc.ar(1);", caret: 13, library: library))
     }
 
+    func testPatchFunctionSignatures() {
+        func hint(_ source: String) -> SCCompletion.Signature? {
+            SCCompletion.signature(source, caret: source.utf16.count, library: .init())
+        }
+        XCTAssertEqual(hint("~tone = { |freq = 440, amp = 0.1| freq }; ~tone.(220, ")?.display,
+                       "~tone.(freq: 440, ‹amp: 0.1›)")
+        XCTAssertEqual(hint("~tone = { arg freq = 440, amp = 0.1; freq }; ~tone.value(amp: ")?.activeArgument, 1)
+        XCTAssertEqual(hint("(var f = { |xs = [1, 2], gain = 1| xs }; f.(")?.method.arguments.map(\.defaultValue), ["[1, 2]", "1"])
+        XCTAssertEqual(hint("f = { }; f.value(")?.method.arguments, [])
+        XCTAssertEqual(hint("( ~f = { |freq| }; )\n( ~f.(")?.method.arguments.first?.name, "freq")
+        XCTAssertNil(hint("{ var f = { |hidden| }; }; f.("))
+        XCTAssertNil(hint("~f = { |old| }; ~f = 3; ~f.("))
+        XCTAssertEqual(hint("~f = { |outer| }; { var f = { |inner| }; f.(")?.method.arguments.first?.name, "inner")
+        XCTAssertEqual(hint("// ~f = { |fake| };\n~f.("), nil)
+    }
+
     func testHelpTopic() {
         XCTAssertEqual(SCCompletion.helpTopic("SinOsc.ar", caret: 3, library: library), .init(word: "SinOsc"))
         XCTAssertEqual(SCCompletion.helpTopic("SinOsc.ar", caret: 9, library: library),

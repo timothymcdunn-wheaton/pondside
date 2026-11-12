@@ -329,7 +329,9 @@ public enum SCCompletion {
         func word(_ i: Int) -> String { String(decoding: u[tokens[i].range], as: UTF16.self) }
         let callee = tokens[open - 1]
         var method: SCClassLibrary.Method?
-        if callee.kind == .className {
+        if let local = localFunction(call: open, tokens: tokens, u: u) {
+            method = local
+        } else if callee.kind == .className {
             method = library.method("new", of: word(open - 1), classSide: true)
         } else if callee.kind == .identifier, open >= 2, word(open - 2) == "." {
             let name = word(open - 1)
