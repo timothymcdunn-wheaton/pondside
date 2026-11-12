@@ -38,6 +38,10 @@ final class StatusBarView: NSView {
         super.init(frame: frameRect)
         wantsLayer = true
         layer?.backgroundColor = Theme.chrome.cgColor
+        // A hard edge: nothing the bar holds may draw above or below it,
+        // however long or multi-line the text it is given.
+        clipsToBounds = true
+        layer?.masksToBounds = true
 
         dot.wantsLayer = true
         dot.layer?.cornerRadius = 4
@@ -131,6 +135,15 @@ final class StatusBarView: NSView {
             rightLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
             rightLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
+        // Every line stays within the bar's height, and the right-hand
+        // readout gives way before it can push past the leading edge.
+        for v in [statusLabel, hintsLabel, rightLabel, errorControls, stopButton] as [NSView] {
+            v.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: 1).isActive = true
+            v.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor).isActive = true
+        }
+        rightLabel.leadingAnchor.constraint(greaterThanOrEqualTo: stopButton.trailingAnchor, constant: 18).isActive = true
+        rightLabel.setContentCompressionResistancePriority(.defaultLow + 2, for: .horizontal)
+        rightLabel.lineBreakMode = .byTruncatingHead
     }
 
     @available(*, unavailable)
@@ -158,9 +171,15 @@ final class StatusBarView: NSView {
     @objc private func stopClicked() { onStopAgent() }
 
     private static func label(_ color: NSColor) -> NSTextField {
-        let l = NSTextField(labelWithString: "")
+        let l = StatusLine(labelWithString: "")
         l.font = Theme.secondaryFont
         l.textColor = color
+        l.usesSingleLineMode = true
+        l.maximumNumberOfLines = 1
+        l.cell?.wraps = false
+        l.cell?.isScrollable = false
+        l.cell?.truncatesLastVisibleLine = true
+        l.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         l.translatesAutoresizingMaskIntoConstraints = false
         return l
     }
@@ -384,5 +403,46 @@ final class StatusBarView: NSView {
             self.flashTask = nil
             self.renderStatus()
         }
+    }
+}
+
+/// A status-bar label that can only ever hold one line: line breaks, tabs
+/// and other separators in whatever it is given (a LilyPond message, an
+/// agent's reply, a hint) become spaces before they reach the cell.
+@MainActor
+private final class StatusLine: NSTextField {
+    override var stringValue: String {
+        get { super.stringValue }
+        set { super.stringValue = Self.flatten(newValue) }
+    }
+
+    override var attributedStringValue: NSAttributedString {
+        get { super.attributedStringValue }
+        set {
+            guard newValue.string.contains(where: Self.breaks) else {
+                super.attributedStringValue = newValue
+                return
+            }
+            let flat = NSMutableAttributedString(attributedString: newValue)
+            let text = flat.string as NSString
+            var i = text.length - 1
+            while i >= 0 {
+                let r = text.rangeOfComposedCharacterSequence(at: i)
+                if Self.breaks(Character(text.substring(with: r))) {
+                    flat.replaceCharacters(in: r, with: " ")
+                }
+                i = r.location - 1
+            }
+            super.attributedStringValue = flat
+        }
+    }
+
+    private static func breaks(_ c: Character) -> Bool {
+        c.isNewline || c == "\t"
+    }
+
+    private static func flatten(_ s: String) -> String {
+        guard s.contains(where: breaks) else { return s }
+        return String(s.map { breaks($0) ? " " : $0 })
     }
 }
