@@ -93,6 +93,61 @@ final class CueTests: XCTestCase {
         XCTAssertTrue(inB.contains("(SkipEvent 1/4 1/4 (pondsideBarB . 2/3) (pondsideBarB . 1))"), inB)
     }
 
+    /// A layout cue voice whose music stops before the score does (it ends
+    /// with bar A): a cue in bar C pads the gap with a skip anchored for
+    /// its time, so it lands at bar C, not on the voice's last moment. A
+    /// second `q` there finds that cue; one in bar D goes after it.
+    func testACuePastTheEndOfALayoutVoiceKeepsItsMoment() throws {
+        var text = """
+        % pondside-structure v1
+        pondsideBarA = { \\time 4/4 s1*4/4 }
+        pondsideBarB = { \\time 3/4 s1*3/4 }
+        pondsideBarC = { \\time 3/4 s1*3/4 }
+        pondsideBarD = { \\time 3/4 s1*3/4 }
+        pondsideTimeline = #(make-sequential-music (map (lambda (name) name) '(pondsideBarA pondsideBarB pondsideBarC pondsideBarD)))
+        fl = { \\pondsideMeasure \\pondsideBarA { c'1 } | \\pondsideMeasure \\pondsideBarB { d'2. } | \\pondsideMeasure \\pondsideBarC { e'2. } | \\pondsideMeasure \\pondsideBarD { f'2. } | }
+        cues = {
+          \\pondsideLayout #'(
+            (SkipEvent 0/1 0/1 (pondsideBarA . 0) (pondsideBarA . 0))
+            (SkipEvent 1/1 1/1 (pondsideBarA . 0) (pondsideBarA . 1))
+          ) \\pondsideTimeline {
+          s4*0\\ecue "1" s1
+          }
+        }
+        \\score { << \\new Staff \\fl \\new Staff \\cues >> }
+        """
+        func add(atNote n: Int) throws -> CueStaves.Placement {
+            let tree = SyntaxTree(text)
+            let note = tree.events.indices.filter { tree.events[$0].kind == .note }[n]
+            let (result, placed) = try place(text, event: note)
+            let anchors = StructuralEditing.layoutAnchorEditsInAfter(before: tree, after: SyntaxTree(result), root: tree)
+            text = anchors.apply(to: result)
+            return placed
+        }
+        func moment(_ label: String) -> LensFraction? {
+            let tree = SyntaxTree(text)
+            let cue = tree.cues.first { $0.label == label }!
+            return CollectionTimeline(tree: tree, root: tree, at: cue.command.lowerBound)?.moment(at: cue.command.lowerBound)
+        }
+        XCTAssertNil(try add(atNote: 2).existing)
+        XCTAssertTrue(text.contains("s4*0\\ecue \"1\" s1 s4*3 s4*0\\ecue \"2\""), text)
+        XCTAssertTrue(text.contains("(SkipEvent 3/4 3/4 (pondsideBarB . 0/1) (pondsideBarB . 1))"), text)
+        XCTAssertEqual(moment("1"), .zero)
+        XCTAssertEqual(moment("2"), LensFraction(7, 4))
+        XCTAssertEqual(try add(atNote: 2).existing?.label, "2")
+        XCTAssertNil(try add(atNote: 3).existing)
+        XCTAssertEqual(moment("2"), LensFraction(7, 4))
+        XCTAssertEqual(moment("3"), LensFraction(10, 4))
+    }
+
+    /// Music added after a voice's last skip goes after what rides on it:
+    /// cue 1 stays on its own `s4*0`.
+    func testACueAtTheVoicesEndLeavesTheLastCueOnItsSkip() throws {
+        let text = "fl = { c'4 d' e' f' }\ncues = { s2 s4*0\\ecue \"1\" }\n\\score { << \\new Staff \\fl \\new Staff \\cues >> }"
+        let (result, _) = try place(text, event: 3)
+        XCTAssertEqual(result.split(separator: "\n")[1], "cues = { s2 s4*0\\ecue \"1\" s4 s4*0\\ecue \"2\" }")
+    }
+
     func testACueAlreadyAtTheMomentIsReturned() throws {
         let text = "fl = { c'4 d' }\ncues = { s4*0\\ecue \"1\" s2 }\n\\score { << \\new Staff \\fl \\new Staff \\cues >> }"
         let (result, placed) = try place(text, event: 0)

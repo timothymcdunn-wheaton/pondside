@@ -246,6 +246,17 @@ struct CollectionTimeline {
             for c in tree.collections where body.contains(c.command.lowerBound) && c.command.lowerBound >= at {
                 at = max(at, c.command.upperBound)
             }
+            // And after what rides on the last skip (`s4*0\ecue "42"`): new
+            // music between a skip and its cue would carry that cue off.
+            if let after {
+                at = max(at, tree.events[after].postEvents.map(\.upperBound).max() ?? at)
+                var riding = tree.cues.filter { body.contains($0.command.lowerBound) }.makeIterator()
+                while let cue = riding.next() {
+                    guard cue.command.lowerBound >= at,
+                          bytes[at..<cue.command.lowerBound].allSatisfy({ $0 == 0x20 || $0 == 0x09 }) else { continue }
+                    at = cue.command.upperBound
+                }
+            }
             let lead = " "
             if gap > .zero {
                 let skip = "s" + Self.durationText(gap) + " "
