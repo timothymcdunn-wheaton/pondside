@@ -49,6 +49,29 @@ final class EngravingMapTests: XCTestCase {
         XCTAssertEqual(rebuild(old, new, hunks), new)
     }
 
+    /// Past the unit limit, lines are compared: a cue added at a voice's
+    /// end and its anchors rewritten at its start stay two spans, so the
+    /// new cue does not map onto every cue between them.
+    func testTooManyUnitsFallBackToLines() {
+        let middle = (1...40).map { "  s4*0\\ecue \"\($0)\" s4*7 |\n" }.joined()
+        let old = "cues = {\n  #'(\n    (SkipEvent 1 1)\n  ) {\n" + middle + "  s4*10\n  }\n}\n"
+        let anchors = String(repeating: "    (SkipEvent 3/4 3/4 (pondsideBarAS . 0/1) (pondsideBarAS . 1))\n", count: 3)
+        let new = old.replacingOccurrences(of: "    (SkipEvent 1 1)\n", with: "    (SkipEvent 1 1)\n" + anchors)
+            .replacingOccurrences(of: "  s4*10\n", with: "  s4*10 s4*3 s4*0\\ecue \"41\"\n")
+        let hunks = TextDiff.hunks(from: old, to: new, maxEdits: 64)
+        XCTAssertEqual(rebuild(old, new, hunks), new)
+        XCTAssertTrue(hunks.count >= 2, "\(hunks)")
+        let map = EngravingMap(engraved: old, current: new)
+        let cue = utf16("\\ecue \"41\"", in: new)
+        let a = map.engravedOffset(forCurrent: cue), b = map.engravedOffset(forCurrent: cue + 10)
+        XCTAssertGreaterThan(a, utf16("\\ecue \"40\"", in: old), "the new cue maps after cue 40, not over every cue")
+        XCTAssertEqual(a, b)
+        // The rewrites rebuild exactly at any limit.
+        for limit in [1, 4, 16, 256] {
+            XCTAssertEqual(rebuild(old, new, TextDiff.hunks(from: old, to: new, maxEdits: limit)), new, "\(limit)")
+        }
+    }
+
     /// A second slur added before the first one is engraved: the newly
     /// selected notes map to themselves in the engraved text, not back to
     /// the first slur.

@@ -170,9 +170,13 @@ extension StructuralEditing {
         let middle = anchors[op..<(anchors.count - os)]
         // Nothing replaced (a cue inserted): the moment of the skip that follows, else the one before's end.
         let from = middle.first?.start ?? (anchors.indices.contains(op) ? anchors[op].start : op > 0 ? anchors[op - 1].end : .zero)
-        let to = middle.last?.end ?? from
         let changed = newSlots[np..<(newSlots.count - ns)]
         let total = changed.reduce(LensFraction.zero) { $0 + $1.written }
+        // Music added after the voice's last skip (`q` past its end writes
+        // `s4*3 s4*0\ecue "42"`) stands for its written time from that end,
+        // not for none: else the new cue falls on the voice's last moment.
+        let appended = middle.isEmpty && op == anchors.count
+        let to = middle.last?.end ?? (appended ? from + total : from)
         // Evaluated length per written length, from the skips replaced (1 for a plain skip).
         let oldWritten = middle.reduce(LensFraction.zero) { $0 + $1.written }
         let oldEffective = middle.reduce(LensFraction.zero) { $0 + $1.effective }
