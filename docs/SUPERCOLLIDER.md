@@ -319,6 +319,22 @@ blocks), because their code runs in the mix too. The audit reports their
 lines as `dependencies/x.scd:12`. Migration puts its marks in them, as
 comments only, and keeps each one first as `.before-pondside.scd`.
 
+Before assessing those rules, Pondside checks matching `()`, `{}` and `[]`
+with a stack over the SuperCollider tokens. A missing or incompatible closer
+is reported as a syntax issue, naming the opening line and expected closer
+(and the incompatible closer's line, when present). Brackets in strings,
+symbols, characters and comments are ignored; unterminated quoted text and
+block comments get their own diagnostics. This is a structural check, not a
+complete SuperCollider parser; sclang still diagnoses other syntax errors.
+
+Syntax issues in the main patch or a required dependency take precedence over
+migration findings. The app offers **Open Source** at the offending line,
+without an agent picker or a refactor action. Migration does not rewrite,
+annotate, move or back up malformed files. Repair the syntax, then use
+**File → Make Patch Pondside-Ready…** to run the normal checks again. Source
+cannot always determine which same-kind closer was omitted; diagnostics name
+the unmatched opener found by the stack and never insert a guessed closure.
+
 ### What Pondside does by itself
 
 `pondside patch --fix`, the MCP tool `patch_migrate`, and the app's

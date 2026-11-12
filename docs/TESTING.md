@@ -29,7 +29,8 @@ check the skipped tests before claiming success.
   managed layout anchors and reversible edits (`CueClipboardTests`), and
   content edits without unrelated project audits
   (`UnmeteredInputPlanTests`), pane layouts (including the
-  Agent Log toggle), engraving settings, the lens, SuperCollider parsing,
+  Agent Log toggle), engraving settings, the lens, SuperCollider parsing
+  and bracket/quote/comment diagnostics (`SCStructureTests`),
   Score Setup (`ScoreSetupTests`: instrument matching, staff names and
   clefs through variables and files, `front-matter.ily` sections, notes
   and legend, header fields, legend candidates found in the instrumental
@@ -40,8 +41,9 @@ check the skipped tests before claiming success.
   marked section's interpolated edge moments (`SectionTimeMapTests`), the
   staff-line window recipe (`StaffLineWindowTests`) and the bounded raw
   compiler log (`CompilerLogTests`).
-- **Timing**: cue timing, handler sync, patch migration, the patch outline
-  and doc (`PatchOutlineTests`: items and their lines, what a handler
+- **Timing**: cue timing, handler sync, patch migration (syntax errors take
+  precedence and migration leaves malformed sources/dependencies untouched),
+  the patch outline and doc (`PatchOutlineTests`: items and their lines, what a handler
   touches, notes kept across rebuilds and flagged stale when their code
   changes, the Lexicon include's load line).
 - **Lexicon**: entry loading and validation, engraving each entry, the

@@ -112,6 +112,7 @@ public enum PatchContract {
     /// Normalize old multi-block Pondside patches without reprinting user
     /// functions. Each original block keeps its local scope and its comments.
     public static func consolidate(_ text: String, score: String) -> String {
+        guard SCStructure.issue(in: text) == nil else { return text }
         let ranges = SCRegion.topLevelBlocks(in: text)
         let required = ranges.filter { !isLiveOnly($0, in: text) }
         if required.count == 1, mainBlock(in: text) == required.first { return text }
@@ -200,6 +201,7 @@ public enum PatchContract {
     }
 
     public static func issues(in text: String, patch: URL? = nil, headless: Bool = false) -> [String] {
+        if let issue = SCStructure.issue(in: text) { return [issue.message] }
         var issues: [String] = []
         let blocks = SCRegion.topLevelBlocks(in: text).filter { !isLiveOnly($0, in: text) }
         if blocks.count != 1 || mainBlock(in: text) != blocks.first {
@@ -301,6 +303,10 @@ public enum PatchContract {
             guard seen.insert(file).inserted else { continue }
             guard let text = overrides[file] ?? (try? String(contentsOf: file, encoding: .utf8)) else {
                 throw Failure("Missing patch dependency: \(file.path)")
+            }
+            if let issue = SCStructure.issue(in: text) {
+                failures.append(file.lastPathComponent + ": " + issue.message)
+                continue // Its load/block structure cannot be trusted until repaired.
             }
             if file == root { failures += issues(in: text, patch: file, headless: headless) }
             else {
