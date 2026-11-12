@@ -565,6 +565,17 @@ its implementation only to adapt it.
 
 ### Skills (resources and prompts)
 
+The LilyPond source selection card uses the score agent (`--role graphics`)
+and includes `skill://lilypond` and the score contract. Its request context
+has `scope: "source-selection"`, `score`, `requested_file`, the file's latest
+`diagnostics`, and `selections`:
+each contains exact `text`, `location_utf16`, `length_utf16`, `from_line`,
+`to_line`, numbered `lines`, and twenty surrounding lines in `around`.
+Separate selections exclude gaps. Syntax answers use `answer_user`; fixes
+use the existing guarded `edit` tool with the root score and its contract
+preflight and engraving checks. Additional skills/references remain
+available through `resources/read`. No separate write path is introduced.
+
 | URI / prompt | Use |
 |---|---|
 | `lexicon://guide/graphics` · `graphic-notation` | graphic notation from the marked range: one `edit` from the numbered context (it returns the engraving); the `section-window` so only the box changes; terse words to params ("taller", "denser"), scaled to be visible at a glance; new graphics in the same box; the core entries; envelopes; legend. It routes notation/layout requests to `skill://lilypond` |

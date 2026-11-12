@@ -24,6 +24,16 @@ final class SCSelectionAsk: NSView, NSTextFieldDelegate {
     private let field = NSTextField()
     private let caption = NSTextField(labelWithString: "")
     private var tracking: NSTrackingArea?
+    private var collapsedToolTip = "Ask the patch agent about these lines"
+
+    /// Reuse the same request card in the LilyPond source editor.
+    func configureForScore() {
+        collapsedToolTip = "Ask the score agent about this LilyPond code"
+        field.placeholderString = "Ask about this LilyPond code… e.g. explain this syntax, fix this error"
+        icon.image = NSImage(systemSymbolName: "sparkle", accessibilityDescription: "Ask the score agent")
+        setAccessibilityLabel("Ask the score agent about the selected LilyPond code")
+        toolTip = collapsedToolTip
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -48,7 +58,7 @@ final class SCSelectionAsk: NSView, NSTextFieldDelegate {
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilityLabel("Ask the patch agent about the selected lines")
-        toolTip = "Ask the patch agent about these lines"
+        toolTip = collapsedToolTip
         collapse()
     }
 
@@ -75,7 +85,7 @@ final class SCSelectionAsk: NSView, NSTextFieldDelegate {
         layer?.backgroundColor = Theme.chrome.cgColor
         layer?.borderColor = Theme.accent.withAlphaComponent(0.65).cgColor
         alphaValue = 0.9
-        toolTip = "Ask the patch agent about these lines"
+        toolTip = collapsedToolTip
         needsLayout = true
     }
 

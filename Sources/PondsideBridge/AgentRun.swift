@@ -437,6 +437,7 @@ public struct AgentRun: Sendable {
         case emptySection
         case notes
         case project
+        case sourceSelection
     }
 
     static let graphicRules = """
@@ -509,6 +510,38 @@ public struct AgentRun: Sendable {
 
     static func graphicsPromptBody(request: String, context: String, score: URL, followUp: Bool,
                                    target: RequestTarget) -> String {
+        if target == .sourceSelection {
+            let lilypond = MCPServer.skills.first { $0.folder == "lilypond" }.flatMap(MCPServer.skillText) ?? ""
+            return """
+            \(ScoreContract.notice)
+
+            LilyPond source selection request: \(request)
+            Root score: \(score.path)
+            Frozen editor context (UTF-16 offsets; numbered lines are context, exact `text` is selected):
+            \(context)
+
+            This request is about the current source selection in requested_file. Separate selections
+            exclude the gaps between them. Nearby lines are context only. Change selected code and
+            other code only as the request requires; preserve unrelated music, formatting and comments.
+            A syntax question needs an explanation, not an edit: use answer_user for the answer.
+            Read pondside://contract before editing. Follow skill://lilypond below; fetch its references
+            or other LilyPond skills through resources/read when needed. Use the score agent's MCP tools:
+            read only missing context with your read-only file tool, use edit with root set to the root score for atomic,
+            contract-checked changes, and inspect its returned engraving diagnostics. Do not bypass the
+            edit tool with native file writes or weaken generated helpers to make a fix pass. Use check
+            if diagnostics are needed before an edit; after edit use its returned check. Repair new
+            errors before declaring success. For layout changes use render when visual inspection is
+            needed. If a structural change cannot preserve the contract, explain the limitation with
+            answer_user. Do not force a graphic or Lexicon entry for an ordinary syntax fix.
+            This frozen selection may precede queued requests or follow-ups. Use old text guards in
+            edits; if the file changed, read the relevant current lines and rebase the fix before retrying.
+            Never apply stale line numbers without checking the old text. A follow-up refers to this
+            source selection and the conversation, not to a new selection on the engraved page.
+            Keep the final status to one short line; explanations belong in answer_user.
+
+            \(lilypond)
+            """
+        }
         if target == .project {
             return ScoreContract.notice + "\n\nGeneral LilyPond project request: \(request)\n\(context)\nThe scope is the requested file/project, not a marked graphics range. Use atomic MCP edits; preserve shared definitions and wrappers. Read only missing lines needed for the request, check the returned engraving, and reply in one short line."
         }
