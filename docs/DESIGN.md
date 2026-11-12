@@ -2254,6 +2254,14 @@ only selected event text, while patch requests for multiple cues include each
 cue's complete patch context in `selected_cues` (handler, time and dependencies).
 The from/to summary is context; it does not select intervening notes or cues.
 
+Metered notation paste fills shared measures event by event, continuing in
+the next wrapper of the same voice whenever an event ends exactly at the
+barline. A single event may not straddle a meter boundary; that rejects
+the entire paste. Following measures use their own shared meter. Existing
+music retains its pitches and durations, and the complete paste is one
+undoable source edit. When the voice has no following measure, paste asks
+for another measure instead of reporting a duration overflow.
+
 ### Navigating LilyPond errors
 
 The app-wide status bar follows editor focus. In the SuperCollider editor

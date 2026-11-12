@@ -71,9 +71,12 @@ of Scheme/front-matter templates.
 Local note-entry tests cover overflow in only the changed measure,
 cross-measure continuation (including full-measure rests), preservation of
 relative pitches and inherited durations, and unmetered shortening that
-retains enough space for other voices. Inline rejection feedback is
-rendered offscreen for visual checks; it must remain click-through and
-respect Reduce Motion and Increase Contrast.
+retains enough space for other voices. Notation-paste regressions cover
+full-bar continuation, several pasted bars, exact fills versus a single
+crossing note, meter changes, voice isolation, tuplets, cross-bar slurs/ties,
+and byte-exact undo. Inline rejection feedback is rendered offscreen for
+visual checks; it must remain click-through and respect Reduce Motion and
+Increase Contrast.
 `StructuralEditingEngravingTests` checks pitches/durations/moments before
 and after migration against LilyPond, the 5/4 → break → 3/2 regression,
 full-measure rest resizing, explicit break moments after padding and

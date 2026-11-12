@@ -2,6 +2,12 @@
 /// durations, so it keeps sounding the same in another score or octave mode.
 public enum NotationClipboard {
     public static func copy(tree: SyntaxTree, events indices: [Int]) -> String? {
+        copy(tree: tree, events: indices, preservingSpans: false)
+    }
+
+    // A partition of an already-canonical clipboard retains spans whose other
+    // endpoint is in another measure of the same paste.
+    static func copy(tree: SyntaxTree, events indices: [Int], preservingSpans: Bool) -> String? {
         let selected = Array(Set(indices)).sorted()
         guard let first = selected.first,
               selected.allSatisfy({ tree.events.indices.contains($0) && tree.events[$0].acceptsNoteEntry }),
@@ -61,8 +67,8 @@ public enum NotationClipboard {
             var previous = ""
             for post in event.postEvents {
                 let text = tree.string(post)
-                if ["(", ")", "\\(", "\\)", "[", "]"].contains(text), !paired.contains(post.lowerBound) { continue }
-                if text == "~", index == selected.last { continue }
+                if !preservingSpans, ["(", ")", "\\(", "\\)", "[", "]"].contains(text), !paired.contains(post.lowerBound) { continue }
+                if !preservingSpans, text == "~", index == selected.last { continue }
                 if needsSeparator(after: previous) { result += " " }
                 result += text
                 previous = text
@@ -93,6 +99,10 @@ extension ScoreEditor {
         let incoming = SyntaxTree(text)
         guard incoming.issues.isEmpty,
               let copied = NotationClipboard.copy(tree: incoming, events: Array(incoming.events.indices)) else { return nil }
+        return pasteCanonicalNotation(copied, after: anchor, insertionAt: insertionAt, parsing: parsing)
+    }
+
+    func pasteCanonicalNotation(_ copied: String, after anchor: Int, insertionAt: Int?, parsing: ((String) -> SyntaxTree)?) -> ScoreEdit? {
         let canonical = SyntaxTree(copied)
         let language = tree.events[anchor].language
         let names = canonical.notes.filter { $0.role == .event }.map { note in
@@ -103,7 +113,7 @@ extension ScoreEditor {
         guard at >= tree.events[anchor].range.upperBound, at <= tree.bytes.count else { return nil }
         var edits = [TextEdit.insert(" " + fragment + " ", at: at)]
         if let next = tree.events.first(where: { $0.range.lowerBound >= at }), next.explicitDuration == nil,
-           incoming.events.last?.effectiveDuration != next.effectiveDuration {
+           canonical.events.last?.effectiveDuration != next.effectiveDuration {
             edits.append(.insert(next.effectiveDuration.text, at: next.durationInsertion))
         }
         let parse = parsing ?? { SyntaxTree($0, language: tree.notes.first?.language ?? tree.events.first?.language ?? .nederlands) }
