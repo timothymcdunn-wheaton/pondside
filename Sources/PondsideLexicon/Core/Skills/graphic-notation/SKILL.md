@@ -33,13 +33,21 @@ at a terminal, with no selection, or one that isn't on an instance), ask the
 user to select an example in the score instead of searching renders or
 reading whole files.
 
-## The fast path (1 call per file)
+## The fast path (one coordinated edit)
 
 A request from the lens comes with `score_context` already in it. Its code
 (`definition`, `drawing`, `uses`, `music`) is numbered as in the file
 (`412| `, not part of the line).
 
-1. One atomic MCP `edit` per file, using `from_line`/`to_line` for every hunk
+1. For bar splits or other structural changes across files, use MCP
+   `edit_files` with `root` and `files: [{file, edits}]`. Include the shared
+   measure definitions and matching wrappers in every voice in the same call;
+   read missing voice context before preparing it. Keep the original bar's
+   identity for the first segment, give new segments unused bar names, and
+   distribute each voice's music without changing its duration or pitches.
+   Preserve layout/timeline anchors and move an ending break to the last
+   segment. Never submit the shared definitions and voices in separate calls.
+   For changes within one file, use one atomic MCP `edit`, using `from_line`/`to_line` for every hunk
    (optionally with `old` copied exactly as a guard): no reading the file
    first and no native Edit/Write. **Every range in a call refers to the same
    pre-edit snapshot; inserted lines do not renumber later hunks.** Never
