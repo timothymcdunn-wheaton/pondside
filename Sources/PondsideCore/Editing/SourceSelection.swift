@@ -15,9 +15,11 @@ public struct SourceSelection: Sendable, Hashable {
     public func targets(in tree: SyntaxTree) -> (events: [Int], notes: [Int]) {
         var events = Set<Int>(), notes = Set<Int>()
         for r in ranges {
-            if !r.isEmpty, let n = tree.notes.firstIndex(where: {
-                $0.role == .event && $0.spelledRange.lowerBound <= r.lowerBound && r.upperBound <= $0.spelledRange.upperBound
-            }), let e = tree.notes[n].event, tree.events[e].kind == .chord {
+            if !r.isEmpty, let e = tree.eventIndex(at: r.lowerBound), tree.events[e].kind == .chord,
+               let n = tree.events[e].notes.first(where: {
+                   let note = tree.notes[$0]
+                   return note.role == .event && note.spelledRange.lowerBound <= r.lowerBound && r.upperBound <= note.spelledRange.upperBound
+               }) {
                 notes.insert(n)
             } else if r.isEmpty {
                 if let e = tree.eventIndex(at: r.lowerBound), tree.events[e].range.upperBound > r.lowerBound || tree.events[e].range.isEmpty {

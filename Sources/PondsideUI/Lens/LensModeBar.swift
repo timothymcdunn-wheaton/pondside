@@ -42,6 +42,7 @@ enum LensMode: Int, CaseIterable {
 
     /// One size for every lens popover, so ⇥ never resizes it: wide enough
     /// for a few bars, never wider than the score pane.
+    @MainActor
     static func size(for anchor: LensAnchor) -> NSSize {
         let room = anchor.view.enclosingScrollView?.contentView.bounds.width ?? anchor.view.bounds.width
         return NSSize(width: min(640, max(380, room - 48)), height: barHeight + 136 + 42)
@@ -64,17 +65,26 @@ final class LensModeBar: NSSegmentedControl {
         }
     }
 
+    private var configuration: (LensMode, Set<LensMode>, [LensMode: String])?
+
     /// `current` selected; the others enabled when `available`; `unavailable`
     /// tooltips say why one isn't.
     func configure(current: LensMode, available: Set<LensMode>, unavailable: [LensMode: String] = [:]) {
-        segmentCount = LensMode.allCases.count
-        segmentStyle = .rounded
-        trackingMode = .selectOne
-        controlSize = .small
+        if let previous = configuration, previous.0 == current, previous.1 == available, previous.2 == unavailable { return }
+        let firstConfiguration = configuration == nil
+        configuration = (current, available, unavailable)
+        if firstConfiguration {
+            segmentCount = LensMode.allCases.count
+            segmentStyle = .rounded
+            trackingMode = .selectOne
+            controlSize = .small
+            for m in LensMode.allCases {
+                setImage(m.icon, forSegment: m.rawValue)
+                setLabel(compact ? "" : m.title, forSegment: m.rawValue)
+                setImageScaling(.scaleProportionallyDown, forSegment: m.rawValue)
+            }
+        }
         for m in LensMode.allCases {
-            setImage(m.icon, forSegment: m.rawValue)
-            setLabel(compact ? "" : m.title, forSegment: m.rawValue)
-            setImageScaling(.scaleProportionallyDown, forSegment: m.rawValue)
             setEnabled(m == current || available.contains(m), forSegment: m.rawValue)
             setToolTip(available.contains(m) || m == current ? m.help : (unavailable[m] ?? m.help), forSegment: m.rawValue)
         }

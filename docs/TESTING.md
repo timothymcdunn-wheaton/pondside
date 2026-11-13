@@ -232,3 +232,123 @@ and chronological source-edit replay. Lens tests cover selectable skip
 rests, navigation and edit targets, silent measures with multiple skips,
 and unchanged collection timing/source mappings. The muted skip rests are
 a lens-only editing aid; no LilyPond source or engraving glyph is added.
+
+### Notation lens performance
+
+`LensTests` covers selection-only reuse (including separate selections), cache
+boundaries and a managed preview whose project deliberately fails contract
+validation. `LensModelWorkerTests` covers cancelled requests and changed source
+and selection. `SourceSelectionTests` compares indexed overlap lookup with the
+exhaustive result at every byte boundary of notes, chords, graces and lyrics.
+These regressions require XCTest; the app remains compile-checked, so manually
+check rapid arrows across a lens window edge, changing files/selections during
+preparation, Escape before an opening completes, and metered/unmetered input.
+
+For repeatable release timings without XCTest, compile the standalone driver
+alongside Core (Swift 6.4.1 on macOS):
+
+```sh
+swiftc -O -parse-as-library $(rg --files Sources/PondsideCore -g '*.swift') scripts/lens-timing.swift -o .build/lens-timing-run
+.build/lens-timing-run
+# Optional read-only reference, root followed by included voice:
+.build/lens-timing-run /path/to/score.ly /path/to/flute.ly
+```
+
+The driver measures nine cold window builds and 10,000 cached selection
+updates. Parsing the source CST, MusicXML import/layout and AppKit/SwiftUI
+presentation are outside these timings. It also checks indexed selection
+against exhaustive lookup. Generated scores contain 100, 1,000 and 4,000
+managed measures, with full-measure rests mixed with pitched music. They
+intentionally lack the contract runtime: rendering a preview must not depend
+on a full project audit.
+
+Local optimized measurements (2026-11-13):
+
+| Input | Cold model median | Cached model selection |
+| --- | ---: | ---: |
+| 100 managed bars | 0.49 ms | 0.0004 ms |
+| 1,000 managed bars | 5.19 ms | 0.0004 ms |
+| 4,000 managed bars | 32.85 ms | 0.0004 ms |
+| as-the-wind3 flute.ly (53,562 bytes, 1,207 events) | 1.94 ms | 0.0022 ms |
+
+The original 4,000-bar model took about 60 ms at the beginning, middle and end
+of the staff. Indexed managed traversal roughly halves that cost, and cold
+construction now runs off the main actor. On the real reference, cold model
+cost remains around 1–2 ms; the improvement is removing that work from the
+presentation path and retaining it across engraving updates. These are model
+timings, not an end-to-end frame-latency guarantee.
+
+### Collection navigation, note edits and chrome stability
+
+The follow-up investigation found two costs outside the earlier model timings:
+`SyntaxTree.collections` rediscovered every collection on each lookup, and
+`updateCollectionAnchor` created a new `VoiceMoments` timeline on every selection.
+On `as-the-wind3/electronics.ly`, the debug Core measured about 17 ms per
+collection lookup and 300 ms per cold anchor. Collections now belong to the
+immutable CST; timeline construction shares one lexical index and runs on
+`SelectionMomentWorker`, which retains its timeline until source revisions change.
+The follow-up debug measurements were 0.001 ms and 17 ms respectively; optimized
+measurements put cold anchor preparation at 0.74 ms, on its worker.
+
+The AppKit host now keeps the music view fixed during selection changes and
+uses prepared geometry for a native outline around selected notes/graces/rests.
+An offscreen run of 100 collection selections retained one music-view install
+and one layout; host load/layout/display calls measured 0.11 ms median versus
+0.27 ms before. These calls do not measure an entire window-server frame.
+The mode bar no longer resets its segment count and images for each key; the
+footer, meter icon, expression and accidental controls retain unchanged values.
+Intermediate TextKit selection callbacks cannot refresh the lens during an edit.
+
+`LensNotePreparationTests` covers consecutive collection pitch edits, exact
+inverse restoration and metered overflow rejection. `EngravingMapTests` covers
+composing separated known replacements before the background diff arrives.
+`SelectionMomentWorkerTests` checks anchor reuse and source invalidation;
+`SourcePresentationTests` checks Unicode UTF-16 decoration and missing engraving.
+XCTest still requires full Xcode; the following standalone checks work with the
+Command Line Tools and the Swift 6.4.1 toolchain.
+
+After `swift build --target PondsideUI`, compile/run the worker smoke driver:
+
+```sh
+bin="$(swift build --show-bin-path)"
+swiftc -swift-version 6 -parse-as-library -I "$bin" "$bin/PondsideCore.o" Sources/PondsideEngrave/LensNotePreparation.swift Sources/PondsideEngrave/SelectionMomentWorker.swift Sources/PondsideEngrave/SourcePresentation.swift scripts/lens-interaction-smoke.swift -o .build/lens-interaction-smoke
+.build/lens-interaction-smoke
+# Optional read-only root and voice arguments add timings on a real collection:
+.build/lens-interaction-smoke /path/to/score.ly /path/to/electronics.ly
+```
+
+The smoke checks sequential pitch intentions, byte-exact inverses, cancellation,
+strict meter overflow, Unicode decoration, composed page mappings and anchor
+invalidation. On an optimized Core and optimized worker driver, twenty pitch
+changes in the reference voice measured 3.82 ms median, 6.45 ms maximum for
+source/command/lens preparation, all off the main actor. Debug preparation was
+36.7 ms median. These measurements exclude renderer layout and TextKit mutation;
+use a release app when judging interaction latency.
+
+The offscreen AppKit harness verifies that repeated selections reuse the music
+surface/layout and that the mode bar remains selected on Notation:
+
+```sh
+swiftc -swift-version 6 -parse-as-library -target "$(uname -m)-apple-macos15.0" -I "$bin" "$bin/PondsideCore.o" "$bin"/SheetMusic*.o Sources/PondsideUI/Theme.swift Sources/PondsideUI/Lens/NotationLensSession.swift Sources/PondsideUI/Lens/LensModeBar.swift Sources/PondsideUI/Lens/LensScoreAdapter.swift Sources/PondsideUI/Lens/LensScoreHostView.swift Sources/PondsideEngrave/LensNotePreparation.swift scripts/lens-host-smoke.swift -o .build/lens-host-smoke
+cp -R "$bin/swift-sheet-music_SheetMusicLayoutApple.bundle" .build/
+.build/lens-host-smoke
+```
+
+It also checks eight successive pitch commands through model preparation, renderer
+layout and host installation, then writes `.build/lens-selection.png` for visual inspection and accepts the same
+optional root/voice arguments. Manually check rapid pitch/duration edits followed
+by Undo, Escape during preparation, source changes during a pending command,
+held arrows across window boundaries and graphics-icon/footer stability. The
+remaining main-actor boundaries are TextKit mutation and actual view installation;
+other score commands retain their existing source-edit path. A per-CST prepared
+lens timeline and direct renderer-model generation remain potential improvements
+for cold windows, with broader semantic checks required before replacing XML.
+
+In the release AppKit harness on the reference collection, selection calls
+measured 0.019 ms median (0.085 ms maximum); pitch command through preparation,
+layout and host installation measured 6.18 ms median (8.12 ms maximum). These
+include the renderer worker and host installation but exclude the document's
+TextKit mutation, autosave, and final window-server display. Audit-freshness
+checks now use retained CST identities, avoiding project-wide hashing on each
+accepted note edit. A full contract audit is still required after external edits
+and runs on its existing background worker.

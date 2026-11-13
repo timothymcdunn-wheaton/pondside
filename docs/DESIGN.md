@@ -2039,6 +2039,33 @@ reuse the displayed layout. Revision checks discard stale layout results.
 A separate worker coalesces coordinated source commits; unmetered deletion,
 pitch and duration changes use this same proposed-CST pipeline as insertion.
 Neither disk writes nor LilyPond engraving block the proposed notation.
+Committed-source lens windows also prepare on a serial actor, with cancellation
+and source/file/selection revision guards. The lens presentation path only retargets a
+cached window or presents a prepared one; it never builds a timeline/XML or
+checks the shared-measure contract. Cache validity uses immutable CST identity,
+and a new engraving alone does not discard it. Indexed event and chord-member
+lookups keep ordinary selection changes local. Managed timeline traversal
+indexes wrapper starts and event counts instead of repeatedly searching all
+wrappers. Queued arrow presses survive preparation at a window edge; Escape
+cancels a pending opening. MusicXML parsing/layout retain their separate actor.
+Collection discovery is part of each immutable CST, with binary event lookup;
+selection never rediscovers collections. Page-anchor timing uses a separate
+cached worker, with one lexical context index per voice timeline. The lens's
+music surface is unchanged during navigation: prepared source-to-item geometry
+drives a native selection overlay, including collection graces. Scrolling only
+follows a target outside the comfortable visible area, without a key-by-key
+animation. Source/page highlighting and RPC selection feedback follow after a
+short navigation pause. Mode controls and footer text update only when their
+values change, and intermediate TextKit carets during an edit never reconfigure
+the lens. Open-lens pitch, octave, accidental and duration commands prepare their
+source, local length check and lens model on a worker. Queued intentions resolve
+against each predecessor's accepted source without waiting for autosave or
+engraving; undo registration still occurs with the accepted source change.
+Known minimal replacements compose the page offset map immediately while a
+background diff compacts it. Syntax and cue decoration coalesce after input.
+Contract-audit freshness compares retained CST identities instead of hashing
+every project file for each built-in note edit; the audit itself stays on its
+background worker.
 Note undo/redo in both input modes restores exact source revisions and
 explicit before/after selections through the same provisional-CST pipeline.
 Actions register with NSUndoManager as soon as a draft is prepared; inverse

@@ -25,6 +25,10 @@ final class LensScoreHostView: NSView {
     private var targetMeasure = 0
     private var lensWindow: LensScoreWindow?
     private var renderedScore: Score?
+    private var selectionGeometry: LensSelectionGeometry?
+    private var targetPoint: CGPoint?
+    private(set) var scoreViewInstallCount = 0
+    private(set) var selectionUpdateCount = 0
     private var hosting: NSHostingView<ScoreView>?
     private let cursorView = LensCursorView()
     private(set) var layoutCount = 0
@@ -77,9 +81,9 @@ final class LensScoreHostView: NSView {
         let selectionHandler = onSelectEvent
         loadTask?.cancel()
         if let previous = lensWindow, LensLayoutWorker.sameMusic(previous, lens),
-           let score = renderedScore, let document {
+           renderedScore != nil, document != nil {
             isLoading = false
-            install(lens, score: score, document: document, options: options, selectionHandler: selectionHandler)
+            updateSelection(lens, selectionHandler: selectionHandler)
             return
         }
         isLoading = true
@@ -92,7 +96,7 @@ final class LensScoreHostView: NSView {
                 self.loadTask = nil
                 self.layoutCount = prepared.layoutCount
                 self.lastLayoutWasOnMainThread = prepared.wasOnMainThread
-                self.install(lens, score: prepared.score, document: prepared.document, options: options, selectionHandler: selectionHandler)
+                self.install(lens, score: prepared.score, document: prepared.document, geometry: prepared.geometry, options: options, selectionHandler: selectionHandler)
             } catch is CancellationError { }
             catch {
                 guard let self, self.loadRevision == revision else { return }
@@ -103,7 +107,7 @@ final class LensScoreHostView: NSView {
         }
     }
 
-    private func install(_ lens: LensScoreWindow, score: Score, document: LayoutDocument, options: ScoreViewOptions, selectionHandler: ((Int, Bool, Bool) -> Void)?) {
+    private func install(_ lens: LensScoreWindow, score: Score, document: LayoutDocument, geometry: LensSelectionGeometry, options: ScoreViewOptions, selectionHandler: ((Int, Bool, Bool) -> Void)?) {
         displayedSelectionHandler = selectionHandler
         displayedSlurHandler = onSelectSlur
         displayedMarkHandler = onSelectMark
@@ -111,28 +115,13 @@ final class LensScoreHostView: NSView {
         self.lensWindow = lens
         self.renderedScore = score
 
-        targetMeasure = lens.target?.measureIndex ?? 0
-        let selected = LensScoreAdapter.items(of: lens, in: score)
-        var selection: ScoreSelection
-        if let (id, item) = LensScoreAdapter.target(of: lens, in: score) {
-            target = id
-            selection = selected.count > 1 ? .multi(selected) : .single(item)
-        } else {
-            selection = selected.isEmpty ? .none : .multi(selected)
-            target = nil
-        }
-        // A selected slur is outlined instead of its notes: the renderer
-        // tints notes and text only, so the outline is drawn here.
-        cursorView.slurRects = []
-        if !enteringNotes, let index = lens.selectedSlur,
-           let id = LensScoreAdapter.slurID(of: index, in: lens, score: score) {
-            selection = .none
-            cursorView.slurRects = ScoreHitTester(document: document).elementHitRects(for: .slur(id))
-        }
-
+        selectionGeometry = geometry
+        // The music surface is immutable until its music changes. Selection
+        // lives in the AppKit overlay, so arrows never replace a SwiftUI tree.
         let view = ScoreView(document: document, score: score, options: options,
-            selection: enteringNotes ? .none : selection,
+            selection: .none,
             voiceColors: Dictionary(uniqueKeysWithValues: (0..<4).map { ($0, Color(nsColor: Theme.accent)) }))
+        scoreViewInstallCount += 1
         let hosting: NSHostingView<ScoreView>
         if let existing = self.hosting {
             hosting = existing
@@ -143,14 +132,7 @@ final class LensScoreHostView: NSView {
         }
         hosting.frame = NSRect(origin: .zero, size: document.size)
         cursorView.frame = hosting.bounds
-        if enteringNotes {
-            let point = target.flatMap { document.chordStemOrigin(at: $0) }
-            let system = document.systems.first
-            let measure = system?.measures.first { $0.measureIndex == targetMeasure }
-            cursorView.cursor = point ?? CGPoint(x: (system?.origin.x ?? 0) + (measure?.origin.x ?? 0) + 24,
-                                                y: (system?.origin.y ?? 0) + (measure?.origin.y ?? 0) + 30)
-        } else { cursorView.cursor = nil }
-        cursorView.needsDisplay = true
+        updateSelection(lens, selectionHandler: selectionHandler)
         hosting.addSubview(cursorView, positioned: .above, relativeTo: nil)
         let clip = scrollView.contentView
         let previous = clip.bounds.origin
@@ -158,6 +140,30 @@ final class LensScoreHostView: NSView {
         clip.scroll(to: NSPoint(x: min(previous.x, max(0, document.size.width - clip.bounds.width)), y: previous.y))
         scrollView.reflectScrolledClipView(clip)
         onLoad?()
+    }
+
+    private func updateSelection(_ lens: LensScoreWindow, selectionHandler: ((Int, Bool, Bool) -> Void)?) {
+        selectionUpdateCount += 1
+        displayedSelectionHandler = selectionHandler
+        displayedSlurHandler = onSelectSlur
+        displayedMarkHandler = onSelectMark
+        lensWindow = lens
+        targetMeasure = lens.target?.measureIndex ?? 0
+        let targetIndex = lens.events.firstIndex { $0.sourceEvent == lens.targetEvent }
+        let geometry = targetIndex.flatMap { selectionGeometry?.events[$0] }
+        target = geometry?.anchor
+        targetPoint = geometry?.point
+        let selected = Set(lens.selected)
+        cursorView.selectionRects = enteringNotes ? [] : lens.events.enumerated().flatMap { index, event in
+            selected.contains(event.sourceEvent) ? (selectionGeometry?.events[index]?.rects ?? []) : []
+        }
+        cursorView.slurRects = []
+        if !enteringNotes, let slur = lens.selectedSlur {
+            cursorView.selectionRects = []
+            cursorView.slurRects = selectionGeometry?.slurs[slur] ?? []
+        }
+        cursorView.cursor = enteringNotes ? targetPoint : nil
+        cursorView.needsDisplay = true
     }
 
     // Keep AppKit event ownership outside NSHostingView: SwiftUI may replace
@@ -217,8 +223,8 @@ final class LensScoreHostView: NSView {
         guard let document, let hosting = scrollView.documentView else { return }
         let clip = scrollView.contentView
         let point: CGPoint
-        if let target, let origin = document.chordStemOrigin(at: target) {
-            point = origin
+        if let targetPoint {
+            point = targetPoint
         } else {
             let system = document.systems.first
             let measure = system?.measures.first { $0.measureIndex == targetMeasure }
@@ -227,6 +233,8 @@ final class LensScoreHostView: NSView {
                 y: (system?.origin.y ?? 0) + (measure?.origin.y ?? 0)
             )
         }
+        let inset = min(60, clip.bounds.width / 4)
+        if clip.bounds.insetBy(dx: inset, dy: 0).contains(point) { return }
         let maxX = max(0, hosting.frame.width - clip.bounds.width)
         let maxY = max(0, hosting.frame.height - clip.bounds.height)
         let origin = NSPoint(
@@ -255,9 +263,10 @@ private final class LensCursorView: NSView {
     var cursor: CGPoint?
     /// The selected slur's pieces, outlined like a selection on the page.
     var slurRects: [CGRect] = []
+    var selectionRects: [CGRect] = []
     override var isFlipped: Bool { true }
     override func draw(_ dirtyRect: NSRect) {
-        for rect in slurRects {
+        for rect in selectionRects + slurRects {
             let outline = NSBezierPath(roundedRect: rect.insetBy(dx: -3, dy: -3), xRadius: 3, yRadius: 3)
             outline.lineWidth = 1.5
             Theme.accent.withAlphaComponent(0.15).setFill()
@@ -285,6 +294,7 @@ private actor LensLayoutWorker {
         var lens: LensScoreWindow
         var score: Score
         var document: LayoutDocument
+        var geometry: LensSelectionGeometry
         var layoutCount: Int
         var wasOnMainThread: Bool
     }
@@ -308,9 +318,50 @@ private actor LensLayoutWorker {
         try Task.checkCancellation()
         let document = LayoutEngine.layout(score: score, options: options, availableWidth: 10_000, cache: cache)
         count += 1
-        let prepared = Prepared(lens: lens, score: score, document: document, layoutCount: count, wasOnMainThread: Thread.isMainThread)
+        let geometry = LensSelectionGeometry(lens: lens, score: score, document: document)
+        let prepared = Prepared(lens: lens, score: score, document: document, geometry: geometry, layoutCount: count, wasOnMainThread: Thread.isMainThread)
         recent.insert(prepared, at: 0)
         if recent.count > 6 { recent.removeLast() }
         return prepared
+    }
+}
+
+/// Source identities and screen geometry prepared once beside layout. No XML,
+/// score adapter walks, or hit-testing run when selection changes.
+@available(macOS 15.0, *)
+private struct LensSelectionGeometry: Sendable {
+    struct Event: Sendable {
+        var rects: [CGRect]
+        var anchor: VoiceElementID?
+        var point: CGPoint?
+    }
+    var events: [Int: Event] = [:]
+    var slurs: [Int: [CGRect]] = [:]
+
+    init(lens: LensScoreWindow, score: Score, document: LayoutDocument) {
+        var rects: [ScoreItemID: CGRect] = [:]
+        for system in document.systems {
+            for column in system.eventColumns {
+                rects[column.id] = column.bbox.offsetBy(dx: system.origin.x, dy: system.origin.y)
+            }
+        }
+        var selected = lens
+        for (index, event) in lens.events.enumerated() {
+            selected.targetEvent = event.sourceEvent
+            selected.selected = [event.sourceEvent]
+            for i in selected.events.indices { selected.events[i].isTarget = selected.events[i].sourceEvent == event.sourceEvent }
+            let items = LensScoreAdapter.items(of: selected, in: score)
+            let target = LensScoreAdapter.target(of: selected, in: score)
+            let boxes = items.compactMap { rects[$0] }
+            let point = target.flatMap { rects[$0.1] }.map { CGPoint(x: $0.midX, y: $0.midY) }
+                ?? target.flatMap { document.chordStemOrigin(at: $0.0) }
+            events[index] = Event(rects: boxes, anchor: target?.0, point: point)
+        }
+        let tester = ScoreHitTester(document: document)
+        for index in lens.slurs.indices {
+            if let id = LensScoreAdapter.slurID(of: index, in: lens, score: score) {
+                slurs[index] = tester.elementHitRects(for: .slur(id))
+            }
+        }
     }
 }

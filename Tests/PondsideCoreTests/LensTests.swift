@@ -32,6 +32,28 @@ final class LensTests: XCTestCase {
         return try XCTUnwrap(Array(measures)[safe: target.measureIndex])
     }
 
+    func testCachedSelectionDoesNotChangeMusicAndRejectsEventsOutsideWindow() throws {
+        let tree = SyntaxTree("{ c'4( d' e' f') | g'1 | a'1 }")
+        var window = try XCTUnwrap(LensScoreBuilder.build(tree: tree, selection: tree.events[0].range, radius: 0))
+        let xml = window.xml
+        XCTAssertTrue(window.select(target: 2, selected: [0, 2], selection: tree.events[2].range, tree: tree))
+        XCTAssertEqual(window.selected, [0, 2])
+        XCTAssertEqual(window.target?.sourceEvent, 2)
+        XCTAssertEqual(window.xml, xml)
+        XCTAssertFalse(window.select(target: 4, selected: [4], selection: tree.events[4].range, tree: tree))
+        XCTAssertEqual(window.targetEvent, 2)
+    }
+
+    func testPreviewDoesNotAuditManagedContract() throws {
+        let root = SyntaxTree(StructuralEditing.marker + "\npondsideBarA = { \\time 3/4 s2. }\npondsideBarB = { \\time 4/4 s1 }")
+        XCTAssertThrowsError(try StructuralEditing.validate([.init(id: "root", tree: root)], root: "root"))
+        let source = SyntaxTree("music = { \\pondsideMeasure \\pondsideBarA { { R1 } } \\pondsideMeasure \\pondsideBarB { c'4 d' e' f' } }")
+        let window = try XCTUnwrap(LensScoreBuilder.build(tree: source, selection: source.events[0].range, structure: root))
+        XCTAssertEqual(window.bars, 1...2)
+        XCTAssertTrue(window.xml.contains("<beats>3</beats><beat-type>4</beat-type>"))
+        XCTAssertEqual(window.events.last?.measureIndex, 1)
+    }
+
     func testSharedEmptyMeasureHasSelectableEntryAnchor() throws {
         let original = "\\score { \\new Staff { \\time 4/4 c1 } }"
         let files = [StructuralEditing.File(id: "score.ly", tree: SyntaxTree(original))]

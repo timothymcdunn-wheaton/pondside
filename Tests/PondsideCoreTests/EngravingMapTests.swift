@@ -25,6 +25,19 @@ final class EngravingMapTests: XCTestCase {
         return String(decoding: out, as: UTF16.self)
     }
 
+    func testKnownReplacementsComposeBeforeBackgroundDiff() {
+        var map = EngravingMap(engraved: "abcdefghij", current: "abcdefghij")
+        map.recordReplacement(in: 7..<8, newLength: 3)
+        map.recordReplacement(in: 1..<2, newLength: 2)
+        XCTAssertEqual(map.currentOffset(forEngraved: 4), 5)
+        XCTAssertEqual(map.currentOffset(forEngraved: 9), 12)
+        XCTAssertEqual(map.engravedOffset(forCurrent: 5), 4)
+        XCTAssertEqual(map.engravedOffset(forCurrent: 12), 9)
+        map.recordReplacement(in: 0..<1, newLength: 0)
+        XCTAssertEqual(map.currentOffset(forEngraved: 4), 4)
+        XCTAssertEqual(map.engravedOffset(forCurrent: 11), 9)
+    }
+
     func testTwoEditsStayTwoHunks() {
         let old = "{ c'4 d' e' f' | g' a' b' c'' }"
         let new = "{ c'4( d' e') f' | g'( a' b') c'' }"

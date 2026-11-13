@@ -887,6 +887,10 @@ Events, sent as notifications to subscribers:
 | `compile.finished` | the score's summary, as in `app.documents` |
 | `selection.changed` | the selection, as in `document.selection` |
 
+Rapid lens navigation and prepared note edits coalesce `selection.changed`
+notifications after a short input pause; they report the latest selection.
+`document.selection` always returns the current selection immediately.
+
 The app's `document.selection` and `selection.changed` include `ranges`, an
 array of `{ start, end, text }` for the exact selected source ranges, and
 `cues`, the labels of selected cue commands. With multiple ranges the legacy

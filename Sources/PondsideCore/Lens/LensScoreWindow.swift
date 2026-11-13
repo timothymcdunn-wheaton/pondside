@@ -183,6 +183,19 @@ public struct LensScoreWindow: Sendable {
 
     public var target: LensEvent? { events.first { $0.isTarget } }
 
+    /// Selection-only updates touch the displayed window, never rebuild a
+    /// timeline or MusicXML. False asks the caller to prepare a new window.
+    @discardableResult
+    public mutating func select(target: Int, selected: [Int], selection: Range<Int>, tree: SyntaxTree) -> Bool {
+        let available = Set(events.map(\.sourceEvent))
+        guard available.contains(target), selected.allSatisfy({ available.contains($0) }) else { return false }
+        targetEvent = target
+        self.selected = selected.isEmpty ? [target] : selected
+        for i in events.indices { events[i].isTarget = events[i].sourceEvent == target }
+        updateSelectedSlur(selection: selection, tree: tree)
+        return true
+    }
+
     /// Sets `selectedSlur` from the source selection: the slur whose mark
     /// the selection is exactly, else none. A strip reused for a new
     /// selection must call this too, or it keeps the old slur.
@@ -260,7 +273,7 @@ public enum LensScoreBuilder {
     }
 
     public static func build(tree: SyntaxTree, selection: Range<Int>, radius: Int = 4, structure: SyntaxTree? = nil, selectedEvents: [Int]? = nil) -> LensScoreWindow? {
-        guard let target = targetEvent(tree: tree, selection: selection),
+        guard !Task.isCancelled, let target = targetEvent(tree: tree, selection: selection),
               let block = LensBlockFinder.block(in: tree, at: tree.events[target].range.lowerBound)
         else { return nil }
         var context = LensContextScanner.scan(tree, block: block.context)
@@ -275,8 +288,9 @@ public enum LensScoreBuilder {
             }
         }
         context.times.sort { $0.offset < $1.offset }
+        guard !Task.isCancelled else { return nil }
         let timeline = LensTimeline(tree: tree, block: block, context: &context)
-        guard let targetMeasure = timeline.events.first(where: { $0.sourceEvent == target })?.measureIndex else {
+        guard !Task.isCancelled, let targetMeasure = timeline.events.first(where: { $0.sourceEvent == target })?.measureIndex else {
             return nil
         }
 
@@ -463,6 +477,9 @@ struct LensTimeline {
     private var eventAt: [Int: Int] = [:]
     private var onsets: [Int: LensFraction] = [:]
     private var commandOnsets: [Int: LensFraction] = [:]
+    private var managedAtStart: [Int: LensTime] = [:]
+    private var managedBodies: [(body: Range<Int>, time: LensTime)] = []
+    private var managedEventCounts: [Int: Int] = [:]
     /// `<< … >>` in the block, outermost first.
     private var simultaneous: [SyntaxNode] = []
 
@@ -470,6 +487,13 @@ struct LensTimeline {
         self.tree = tree
         self.block = block
         self.context = context
+        managedBodies = context.managedMeasures.sorted { $0.body.lowerBound < $1.body.lowerBound }
+        for measure in managedBodies { managedAtStart[measure.body.lowerBound] = measure.time }
+        for index in block.events {
+            if let measure = managedMeasure(at: tree.events[index].range.lowerBound) {
+                managedEventCounts[measure.body.lowerBound, default: 0] += 1
+            }
+        }
         for index in block.events { eventAt[tree.events[index].range.lowerBound] = index }
         _ = walk(tree.root, at: .zero)
 
@@ -507,7 +531,7 @@ struct LensTimeline {
 
     /// Returns the time after `node`.
     private mutating func walk(_ node: SyntaxNode, at time: LensFraction) -> LensFraction {
-        guard node.range.overlaps(block.range) else { return time }
+        guard !Task.isCancelled, node.range.overlaps(block.range) else { return time }
         if node.kind == .event, let index = eventAt[node.range.lowerBound] {
             onsets[index] = time
             return time + length(of: index)
@@ -524,10 +548,22 @@ struct LensTimeline {
         }
         var current = time
         for child in node.children { current = walk(child, at: current) }
-        if let managed = context.managedMeasures.first(where: { $0.body.lowerBound == node.range.lowerBound + 1 && $0.body.upperBound == node.range.upperBound - 1 }) {
-            return time + managed.time.wholeNotes
+        if node.kind == .sequential, let meter = managedAtStart[node.range.lowerBound + 1] {
+            return time + meter.wholeNotes
         }
         return current
+    }
+
+    /// Managed wrappers are disjoint and ordered. Lookup must not scan the
+    /// entire staff for every node/rest in a long score.
+    private func managedMeasure(at offset: Int) -> (body: Range<Int>, time: LensTime)? {
+        var low = 0, high = managedBodies.count
+        while low < high {
+            let mid = (low + high) / 2
+            if managedBodies[mid].body.lowerBound <= offset { low = mid + 1 } else { high = mid }
+        }
+        guard low > 0, managedBodies[low - 1].body.contains(offset) else { return nil }
+        return managedBodies[low - 1]
     }
 
     private func length(of index: Int) -> LensFraction {
@@ -536,8 +572,8 @@ struct LensTimeline {
         if StructuralEditing.isEmptyChord(event) { return .zero }
         if event.kind == .spacer && tree.string(event.range) == "s1*0" { return .zero }
         if event.kind == .multiMeasureRest,
-           let managed = context.managedMeasures.first(where: { $0.body.contains(event.range.lowerBound) }),
-           block.events.filter({ managed.body.contains(tree.events[$0].range.lowerBound) }).count == 1 {
+           let managed = managedMeasure(at: event.range.lowerBound),
+           managedEventCounts[managed.body.lowerBound] == 1 {
             return managed.time.wholeNotes
         }
         let whole = event.effectiveDuration.wholeNotes
@@ -559,6 +595,7 @@ struct LensTimeline {
         var ordinals: [Int: (measure: Int, next: Int)] = [:]
 
         for index in block.events {
+            guard !Task.isCancelled else { return }
             guard let onset = onsets[index] else { continue }
             let event = tree.events[index]
             let offset = event.range.lowerBound

@@ -210,28 +210,60 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     private struct MouseInsertion { var event: Int; var octave: Int }
     private var mouseInsertion: MouseInsertion?
     private var lens: (any NotationLensSession)?
-    private var cachedLens: (source: String, structure: String, window: LensScoreWindow)?
+    private var cachedLens: (source: SyntaxNode, structure: SyntaxNode, window: LensScoreWindow)?
+    private let lensModelWorker = LensModelWorker()
+    private var lensPreparation: Task<Void, Never>?
+    private var lensPreparationRevision = 0
     private var lensSelectionAnchor: Int?
+    private var pendingLensSteps: [Int] = []
+    private var preparingLensNavigation = false
     private var navigationFollowTask: Task<Void, Never>?
 
     private func lensContent() -> LensScoreWindow? {
         if let draft = inputProvisional { return draft.value.lens }
         let selection = selectionUTF8()
-        let selected = targets().events + targets().notes.compactMap { tree.notes[$0].event }
-        if var cached = cachedLens, cached.source == tree.text, cached.structure == score.root.text,
+        let targetSelection = targets()
+        let selected = targetSelection.events + targetSelection.notes.compactMap { tree.notes[$0].event }
+        if var cached = cachedLens, cached.source === tree.root, cached.structure === score.root.tree.root,
            let target = selected.first ?? tree.eventIndex(at: selection.lowerBound),
-           cached.window.events.contains(where: { $0.sourceEvent == target }),
-           selected.allSatisfy({ index in cached.window.events.contains { $0.sourceEvent == index } }) {
-            cached.window.targetEvent = target
-            cached.window.selected = selected.isEmpty ? [target] : selected
-            for i in cached.window.events.indices { cached.window.events[i].isTarget = cached.window.events[i].sourceEvent == target }
-            cached.window.updateSelectedSlur(selection: selection, tree: tree)
+           cached.window.select(target: target, selected: selected, selection: selection, tree: tree) {
             cachedLens = cached
             return cached.window
         }
-        guard let content = LensScoreBuilder.build(tree: tree, selection: selection, structure: score.root.tree, selectedEvents: selected) else { return nil }
-        cachedLens = (tree.text, score.root.text, content)
-        return content
+        return nil
+    }
+
+    /// Freeze cheap CST references here; all full-file indexing and timeline/XML
+    /// construction belongs to the worker, never the presentation path.
+    private func prepareLens(unavailable: ((DocumentWindowController) -> Void)? = nil, _ completion: @escaping (DocumentWindowController) -> Void) {
+        lensPreparation?.cancel()
+        lensPreparationRevision += 1
+        let revision = lensPreparationRevision
+        let source = tree
+        let structure = score.root.tree
+        let file = activeFile.url
+        let selection = selectionUTF8()
+        let ranges = selectionRangesUTF8()
+        let target = targets()
+        let selected = target.events + target.notes.compactMap { source.notes[$0].event }
+        let modelWorker = lensModelWorker
+        let worker = Task.detached(priority: .userInitiated) {
+            await modelWorker.prepare(tree: source, selection: selection, structure: structure, selectedEvents: selected)
+        }
+        lensPreparation = Task { @MainActor [weak self] in
+            let content = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+            guard !Task.isCancelled, let self, self.lensPreparationRevision == revision else { return }
+            self.lensPreparation = nil
+            guard self.activeFile.url == file, self.tree.root === source.root,
+                  self.score.root.tree.root === structure.root,
+                  self.selectionRangesUTF8() == ranges else {
+                self.cancelLensNavigation()
+                return
+            }
+            guard let content else { unavailable?(self); return }
+            self.cachedLens = (source.root, structure.root, content)
+            completion(self)
+        }
     }
 
     private func followNavigationAfterPause() {
@@ -241,6 +273,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
             guard !Task.isCancelled, let self else { return }
             self.editor.textView.scrollRangeToVisible(self.editor.textView.selectedRange())
             self.refreshHighlight(reveal: true)
+            AppRPC.shared.publish("selection.changed", self.rpcSelection)
         }
     }
 
@@ -487,7 +520,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
             guard let self, !self.applyingStructuralEdit else { return }
             self.score.userEdited(self.activeFile, text: text, prepared: self.preparedScoreTree)
             AppRPC.shared.publish("score.changed", ["path": .string(self.activeFile.url.path), "by": "app"])
-            self.rebuildEngravingMap()
+            self.rebuildEngravingMap(preservingMapping: self.applyingScoreEdit)
             if !self.applyingScoreEdit, !self.activeFile.undoManager.isUndoing, !self.activeFile.undoManager.isRedoing {
                 self.closeLens()
             }
@@ -576,8 +609,21 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     /// kind: an explicit one stays until ⎋, any other closes once the
     /// stepping stops (and any render it waits for has landed).
     private func showLens(closesOnRender: Bool, navigating: Bool = false) {
+        if preparingLensNavigation { cancelLensNavigation() }
+        let awaitingGeneration = score.renderGeneration + 1
+        guard let content = lensContent() else {
+            prepareLens(unavailable: { $0.showPreparedLens(closesOnRender: closesOnRender, navigating: navigating, awaitingGeneration: awaitingGeneration) }) {
+                $0.showPreparedLens(closesOnRender: closesOnRender, navigating: navigating, awaitingGeneration: awaitingGeneration)
+            }
+            return
+        }
+        lensPreparation?.cancel()
+        showPreparedLens(content, closesOnRender: closesOnRender, navigating: navigating, awaitingGeneration: awaitingGeneration)
+    }
+
+    private func showPreparedLens(_ prepared: LensScoreWindow? = nil, closesOnRender: Bool, navigating: Bool, awaitingGeneration: Int) {
         let selection = selectionUTF8()
-        guard var content = lensContent() else {
+        guard var content = prepared ?? lensContent() else {
             lensLog.debug("no lens for selection \(selection.lowerBound)..<\(selection.upperBound)")
             if closesOnRender {
                 if !lensWasExplicit { closeLens() }
@@ -598,6 +644,10 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
                 self?.statusBar.flash(message)
             }
             session.onClose = { [weak self] in
+                if self?.lensNoteTask != nil { self?.lensNoteDismissed = true }
+                self?.lensPreparation?.cancel()
+                self?.lensPreparation = nil
+                self?.cancelLensNavigation()
                 self?.lensCloseTask?.cancel()
                 self?.lensClosesOnRender = false
                 self?.lensWasExplicit = false
@@ -607,7 +657,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         }
         guard let lens else { return }
         markExpressions(&content)
-        let modes = lensModes
+        let modes = lensModeAvailability(notationTarget: true)
         lens.unmetered = unmeteredStart != nil
         lens.enteringNotes = enteringNotes || mouseInsertion != nil
         let inputTree = inputProvisional?.value.tree ?? tree
@@ -625,7 +675,6 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         lens.armedAccidental = noteInput.armedAccidental
         let displayedFile = activeFile.url
         let displayedTree = inputProvisional?.value.tree ?? tree
-        let displayedText = displayedTree.text
         let displayedHistory = inputHistory
         let displayedVersion = inputProvisional?.sequence ?? inputCommittedCount
         lens.onSelectEvent = { [weak self] index, extend, toggle in
@@ -643,7 +692,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
                 }
                 return
             }
-            guard self.activeFile.url == displayedFile, self.tree.text == displayedText,
+            guard self.activeFile.url == displayedFile, self.tree.root === displayedTree.root,
                   self.tree.events.indices.contains(index) else {
                 self.showLens(closesOnRender: false, navigating: true)
                 return
@@ -659,7 +708,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         }
         lens.onSelectSlur = { [weak self] index, phrasing in
             guard let self else { return }
-            guard !self.hasPendingNoteInput, self.activeFile.url == displayedFile, self.tree.text == displayedText,
+            guard !self.hasPendingNoteInput, self.activeFile.url == displayedFile, self.tree.root === displayedTree.root,
                   self.tree.events.indices.contains(index) else {
                 self.showLens(closesOnRender: false, navigating: true)
                 return
@@ -674,7 +723,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         }
         lens.onSelectMark = { [weak self] index, kind, toggle in
             guard let self else { return }
-            guard !self.hasPendingNoteInput, self.activeFile.url == displayedFile, self.tree.text == displayedText,
+            guard !self.hasPendingNoteInput, self.activeFile.url == displayedFile, self.tree.root === displayedTree.root,
                   self.tree.events.indices.contains(index) else {
                 self.showLens(closesOnRender: false, navigating: true)
                 return
@@ -712,7 +761,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         if closesOnRender, !lensClosesOnRender, lensWasExplicit { return }
         lensWasExplicit = !closesOnRender
         lensClosesOnRender = closesOnRender
-        lensAwaitingGeneration = score.renderGeneration + 1
+        lensAwaitingGeneration = awaitingGeneration
         if closesOnRender { scheduleLensClose(after: Self.lensMinimumOpen) }
     }
 
@@ -744,23 +793,54 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     /// voice, the lens following.
     private func stepLens(_ step: Int) {
         if hasPendingNoteInput { afterNoteInput { [weak self] in self?.stepLens(step) }; return }
+        pendingLensSteps.append(step)
+        guard !preparingLensNavigation else { return }
+        advanceLensNavigation()
+    }
+
+    private func advanceLensNavigation() {
+        guard let step = pendingLensSteps.first else { return }
         synchronizeScoreSource()
         let inserting = enteringNotes || mouseInsertion != nil
-        enteringNotes = false
-        mouseInsertion = nil
-        guard var content = lensContent() else { NSSound.beep(); return }
-        var next = content.neighbor(step, inserting: inserting)
+        guard let content = lensContent() else {
+            preparingLensNavigation = true
+            prepareLens(unavailable: { $0.cancelLensNavigation() }) {
+                $0.preparingLensNavigation = false
+                $0.advanceLensNavigation()
+            }
+            return
+        }
+        let next = content.neighbor(step, inserting: inserting)
         if next == nil {
             // The cached strip may end before the voice does. Recenter only
             // at its edge, then keep reusing the new strip during navigation.
             cachedLens = nil
-            if let fresh = lensContent() { content = fresh; next = content.neighbor(step, inserting: inserting) }
+            preparingLensNavigation = true
+            prepareLens(unavailable: { $0.cancelLensNavigation() }) { controller in
+                controller.preparingLensNavigation = false
+                guard let fresh = controller.lensContent(), fresh.neighbor(step, inserting: inserting) != nil else {
+                    controller.cancelLensNavigation()
+                    NSSound.beep()
+                    return
+                }
+                controller.advanceLensNavigation()
+            }
+            return
         }
         guard let next else { NSSound.beep(); return }
+        enteringNotes = false
+        mouseInsertion = nil
+        pendingLensSteps.removeFirst()
         lensSelectionAnchor = next
-        setSelection(utf8: tree.events[next].range, scroll: false)
+        setSelection(utf8: tree.events[next].range, scroll: false, refresh: false)
         followNavigationAfterPause()
         showLens(closesOnRender: false, navigating: true)
+        advanceLensNavigation()
+    }
+
+    private func cancelLensNavigation() {
+        pendingLensSteps.removeAll()
+        preparingLensNavigation = false
     }
 
     /// First Escape leaves note selection for cursor entry; the next dismisses.
@@ -769,7 +849,11 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
 
     @discardableResult
     func escapeNotationLens(event: NSEvent? = nil) -> Bool {
-        guard lens?.isOpen == true else { return false }
+        guard lens?.isOpen == true else {
+            guard lensPreparation != nil else { return false }
+            closeLens()
+            return true
+        }
         // AppKit's popover delegate and the window monitor can see the same
         // Escape. It must advance exactly one stage for that physical event.
         if let event {
@@ -809,6 +893,11 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func closeLens(animated: Bool = false, _ why: StaticString = #function) {
+        if lensNoteTask != nil { lensNoteDismissed = true }
+        lensPreparation?.cancel()
+        lensPreparation = nil
+        lensPreparationRevision += 1
+        cancelLensNavigation()
         if hasPendingNoteInput { inputLensDismissed = true }
         if lens?.isOpen == true { lensLog.debug("close (\(why)), animated: \(animated)") }
         lensCloseTask?.cancel()
@@ -855,29 +944,47 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         return (selected.events, selected.notes)
     }
 
-    private func setSelection(utf8 range: Range<Int>, scroll: Bool = true) {
+    private var deferringSelectionFeedback = false
+
+    private func setSelection(utf8 range: Range<Int>, scroll: Bool = true, refresh: Bool = true) {
+        if !refresh, gridSelectionFile != activeFile.url || gridSelectionRanges != [range] {
+            gridMoment = nil
+            gridSelectionFile = activeFile.url
+            gridSelectionRanges = [range]
+        }
         let text = editor.text
         let a = OffsetConversion.utf16(fromUTF8: range.lowerBound, in: text)
         let b = OffsetConversion.utf16(fromUTF8: range.upperBound, in: text)
         scoreIsDriving = true
+        deferringSelectionFeedback = !refresh
         editor.select(NSRange(location: a, length: b - a), scroll: scroll)
+        deferringSelectionFeedback = false
         scoreIsDriving = false
-        refreshHighlight(reveal: scroll)
+        if refresh { refreshHighlight(reveal: scroll) }
     }
 
-    private func setSelections(_ ranges: [Range<Int>], scroll: Bool = true) {
+    private func setSelections(_ ranges: [Range<Int>], scroll: Bool = true, refresh: Bool = true) {
         let selection = SourceSelection(ranges: ranges)
+        if !refresh, gridSelectionFile != activeFile.url || gridSelectionRanges != selection.ranges {
+            gridMoment = nil
+            gridSelectionFile = activeFile.url
+            gridSelectionRanges = selection.ranges
+        }
         let text = editor.text
         scoreIsDriving = true
+        deferringSelectionFeedback = !refresh
         editor.textView.selectedRanges = selection.ranges.map { r in
             let a = OffsetConversion.utf16(fromUTF8: r.lowerBound, in: text)
             let b = OffsetConversion.utf16(fromUTF8: r.upperBound, in: text)
             return NSValue(range: NSRange(location: a, length: b - a))
         }
+        deferringSelectionFeedback = false
         scoreIsDriving = false
         if scroll { editor.textView.scrollRangeToVisible(editor.textView.selectedRange()) }
-        refreshHighlight(reveal: scroll)
-        AppRPC.shared.publish("selection.changed", rpcSelection)
+        if refresh {
+            refreshHighlight(reveal: scroll)
+            AppRPC.shared.publish("selection.changed", rpcSelection)
+        }
     }
 
     private func toggleSelection(_ range: Range<Int>) {
@@ -885,9 +992,9 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         setSelections(current.toggling(range, in: tree).ranges)
     }
 
-    private func selectEvents(_ indices: [Int]) {
+    private func selectEvents(_ indices: [Int], scroll: Bool = true, refresh: Bool = true) {
         guard let first = indices.min(), let last = indices.max() else { return }
-        setSelection(utf8: tree.events[first].range.lowerBound..<tree.events[last].range.upperBound)
+        setSelection(utf8: tree.events[first].range.lowerBound..<tree.events[last].range.upperBound, scroll: scroll, refresh: refresh)
     }
 
     private var engraving: EngravingMap?
@@ -895,37 +1002,9 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     /// the engraved text, sorted by offset.
     private var linkOffsets: [(offset: Int, position: SourcePosition)] = []
 
-    /// Source colouring from the parsed tree: one pass over the leaves, with a
-    /// UTF-8 → UTF-16 table so it stays linear on large files.
-    private func highlightSyntax() {
-        let text = editor.text
-        var utf16At = [Int](repeating: 0, count: text.utf8.count + 1)
-        var u8 = 0, u16 = 0
-        for scalar in text.unicodeScalars {
-            let n8 = String(scalar).utf8.count, n16 = scalar.utf16.count
-            for k in 0..<n8 { utf16At[u8 + k] = u16 }
-            u8 += n8
-            u16 += n16
-        }
-        if u8 < utf16At.count { utf16At[u8] = u16 }
-        var runs: [(NSRange, NSColor)] = []
-        tree.root.forEachLeaf { leaf in
-            let color: NSColor?
-            switch leaf.kind {
-            case .lineComment, .blockComment: color = Theme.syntaxComment
-            case .command, .escapedPunct: color = Theme.syntaxCommand
-            case .string: color = Theme.syntaxString
-            case .number, .dot: color = Theme.syntaxNumber
-            case .hash, .schemeText, .embeddedOpen, .embeddedClose: color = Theme.syntaxScheme
-            case .openBrace, .closeBrace, .openSimultaneous, .closeSimultaneous, .barCheck: color = Theme.syntaxPunctuation
-            default: color = nil
-            }
-            guard let color, leaf.range.upperBound < utf16At.count else { return }
-            let a = utf16At[leaf.range.lowerBound], b = utf16At[leaf.range.upperBound]
-            runs.append((NSRange(location: a, length: b - a), color))
-        }
-        editor.showSyntax(runs)
-    }
+    private var sourcePresentationTask: Task<Void, Never>?
+    private var syntaxPresentationTask: Task<Void, Never>?
+    private var sourcePresentationRevision = 0
 
     /// Cache the engraved snapshot, so typing does not repeatedly parse old source.
     private var engravedCueCache: [URL: (text: String, tree: SyntaxTree, appearances: [Range<Int>: CueStaves.Appearance])] = [:]
@@ -973,22 +1052,48 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         canvas.setVisibleCueAnnotations(visible)
     }
 
-    private func rebuildEngravingMap() {
-        reconcileCueFeedback()
-        cachedLens = nil
-        highlightSyntax()
-        guard let engraved = activeFile.engravedText else {
-            engraving = nil
-            linkOffsets = []
-            return
+    private func rebuildEngravingMap(preservingMapping: Bool = false) {
+        sourcePresentationTask?.cancel()
+        syntaxPresentationTask?.cancel()
+        sourcePresentationRevision += 1
+        let revision = sourcePresentationRevision
+        let source = tree
+        let file = activeFile.url
+        let engraved = activeFile.engravedText
+        let positions = activeFile.linkedPositions
+        if !preservingMapping { engraving = nil; linkOffsets = [] }
+        let worker = Task.detached(priority: .userInitiated) {
+            SourcePresentation.prepare(tree: source, engraved: engraved, positions: positions)
         }
-        let map = EngravingMap(engraved: engraved, current: editor.text)
-        engraving = map
-        linkOffsets = activeFile.linkedPositions
-            .compactMap { p -> (offset: Int, position: SourcePosition)? in
-                map.engravedOffset(of: p).map { (offset: $0, position: p) }
+        sourcePresentationTask = Task { @MainActor [weak self] in
+            let prepared = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+            guard !Task.isCancelled, let self, self.sourcePresentationRevision == revision,
+                  self.activeFile.url == file, self.tree.root === source.root else { return }
+            self.sourcePresentationTask = nil
+            self.engraving = prepared.map
+            self.linkOffsets = prepared.links.map { (offset: $0.offset, position: $0.position) }
+            // TextKit decoration is independent of the notation's response.
+            // Coalesce it while keys arrive rather than restyling the file on
+            // every intermediate source revision.
+            self.syntaxPresentationTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(150))
+                guard !Task.isCancelled, let self, self.sourcePresentationRevision == revision else { return }
+                self.reconcileCueFeedback()
+                self.refreshHighlight(reveal: false)
+                self.editor.showSyntax(prepared.syntax.map { run in
+                    let color: NSColor
+                    switch run.kind {
+                    case .command: color = Theme.syntaxCommand
+                    case .comment: color = Theme.syntaxComment
+                    case .string: color = Theme.syntaxString
+                    case .number: color = Theme.syntaxNumber
+                    case .scheme: color = Theme.syntaxScheme
+                    case .punctuation: color = Theme.syntaxPunctuation
+                    }
+                    return (NSRange(location: run.range.lowerBound, length: run.range.count), color)
+                })
             }
-            .sorted { $0.offset < $1.offset }
+        }
     }
 
     private func refreshHighlight(reveal: Bool) {
@@ -1092,11 +1197,12 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func editorSelectionChanged(_ range: NSRange) {
+        guard !deferringSelectionFeedback, !applyingScoreEdit else { return }
         AppRPC.shared.publish("selection.changed", rpcSelection)
         guard !scoreIsDriving else { return }
         refreshHighlight(reveal: true)
         lensSelectionAnchor = targets().events.first
-        if lens?.isOpen == true { showLens(closesOnRender: false, navigating: true) }
+        if !applyingScoreEdit, lens?.isOpen == true { showLens(closesOnRender: false, navigating: true) }
     }
 
     // MARK: Applying score edits
@@ -1104,34 +1210,40 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     private var preparedScoreTree: SyntaxTree?
 
     /// Applies a score edit as one undoable change, then selects its result.
-    private func apply(_ edit: ScoreEdit?, collection: Bool = false) {
+    private func apply(_ edit: ScoreEdit?, collection: Bool = false, prepared: LensNotePreparation.Proposal? = nil) {
         guard var edit, !edit.isEmpty else { NSSound.beep(); return }
-        // An edit inside an evaluated layout voice keeps its anchors in step.
-        if tree.text.contains("\\pondsideLayout") {
-            let edited = SyntaxTree(edit.edits.apply(to: tree.text))
-            let anchors = StructuralEditing.layoutAnchorEdits(before: tree, after: edited, root: score.root.tree)
-            if !anchors.isEmpty, (edit.edits + anchors).normalized.isNonOverlapping {
-                let moved = StructuralEditing.layoutAnchorEditsInAfter(before: tree, after: edited, root: score.root.tree)
-                edit = ScoreEdit(name: edit.name, edits: edit.edits + anchors,
-                                 selectionAnchors: edit.selectionAnchors.map { moved.mapOffset($0) })
+        let proposed: SyntaxTree
+        if let prepared {
+            edit = prepared.edit
+            proposed = prepared.tree
+        } else {
+            // An edit inside an evaluated layout voice keeps its anchors in step.
+            if tree.text.contains("\\pondsideLayout") {
+                let edited = SyntaxTree(edit.edits.apply(to: tree.text))
+                let anchors = StructuralEditing.layoutAnchorEdits(before: tree, after: edited, root: score.root.tree)
+                if !anchors.isEmpty, (edit.edits + anchors).normalized.isNonOverlapping {
+                    let moved = StructuralEditing.layoutAnchorEditsInAfter(before: tree, after: edited, root: score.root.tree)
+                    edit = ScoreEdit(name: edit.name, edits: edit.edits + anchors,
+                                     selectionAnchors: edit.selectionAnchors.map { moved.mapOffset($0) })
+                }
             }
-        }
-        // A collection is zero-length music: it never grows the unmetered
-        // bar, so its edits apply directly, as in metered entry.
-        if unmeteredStart != nil, !collection, !selectionInCollection {
-            enqueueUnmeteredEdit(edit)
-            return
-        }
-        let proposed = structuralFile(activeFile).parse(edit.edits.apply(to: tree.text))
-        if StructuralEditing.isManaged(score.root.tree) {
-            do {
-                try StructuralEditing.verifyContentEdit(in: activeFile.url.path, before: tree,
-                    proposed: proposed, root: score.root.tree, timeless: timelessCommands)
-            } catch let overflow as StructuralEditing.Overflow {
-                showLens(closesOnRender: false)
-                lens?.showFeedback("Doesn’t fit in \(overflow.meter.beats)/\(overflow.meter.beatType) · ⌥U for unmetered entry")
+            // A collection is zero-length music: it never grows the unmetered
+            // bar, so its edits apply directly, as in metered entry.
+            if unmeteredStart != nil, !collection, !selectionInCollection {
+                enqueueUnmeteredEdit(edit)
                 return
-            } catch { structuralError(error); return }
+            }
+            proposed = structuralFile(activeFile).parse(edit.edits.apply(to: tree.text))
+            if StructuralEditing.isManaged(score.root.tree) {
+                do {
+                    try StructuralEditing.verifyContentEdit(in: activeFile.url.path, before: tree,
+                        proposed: proposed, root: score.root.tree, timeless: timelessCommands)
+                } catch let overflow as StructuralEditing.Overflow {
+                    showLens(closesOnRender: false)
+                    lens?.showFeedback("Doesn’t fit in \(overflow.meter.beats)/\(overflow.meter.beatType) · ⌥U for unmetered entry")
+                    return
+                } catch { structuralError(error); return }
+            }
         }
         editFeedback?.dismiss()
         editFeedback = nil
@@ -1157,6 +1269,11 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         manager.disableUndoRegistration()
         applyingScoreEdit = true
         preparedScoreTree = proposed
+        for change in edit.edits.sorted(by: { $0.range.lowerBound > $1.range.lowerBound }) {
+            let start = OffsetConversion.utf16(fromUTF8: change.range.lowerBound, in: old)
+            let end = OffsetConversion.utf16(fromUTF8: change.range.upperBound, in: old)
+            engraving?.recordReplacement(in: start..<end, newLength: change.replacement.utf16.count)
+        }
         editor.replace(NSRange(location: a, length: b - a), with: replacement, actionName: edit.name)
         preparedScoreTree = nil
         applyingScoreEdit = false
@@ -1169,18 +1286,20 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
             new.events.firstIndex { $0.range.lowerBound == anchor } ?? new.eventIndex(at: anchor)
         }
         if selected.isEmpty {
-            setSelection(utf8: lo..<lo, scroll: false)
+            setSelection(utf8: lo..<lo, scroll: false, refresh: prepared == nil)
         } else if wasDiscontiguous {
             let members = selectedMembers.compactMap { offset in new.notes.first { $0.name.lowerBound == offset } }
             let memberEvents = Set(members.compactMap(\.event))
-            setSelections(selected.filter { !memberEvents.contains($0) }.map { new.events[$0].range } + members.map(\.spelledRange))
+            setSelections(selected.filter { !memberEvents.contains($0) }.map { new.events[$0].range } + members.map(\.spelledRange), scroll: prepared == nil, refresh: prepared == nil)
         } else {
-            selectEvents(selected)
+            selectEvents(selected, scroll: prepared == nil, refresh: prepared == nil)
         }
+        if prepared != nil { followNavigationAfterPause() }
         let afterSelection = NoteSelection(file: activeFile.url, range: selectionUTF8(), entering: enteringNotes, ranges: selectionRangesUTF8())
         registerNoteUndo(expected: beforeSources, replacements: [activeFile.url: tree.text], before: beforeSelection, after: afterSelection,
                          manager: manager, name: edit.name, token: NoteUndoToken())
-        showLens(closesOnRender: true)
+        if let prepared { cachedLens = (tree.root, score.root.tree.root, prepared.lens) }
+        if !lensNoteDismissed || lensNoteTask == nil { showLens(closesOnRender: true) }
     }
 
     private func synchronizeScoreSource() {
@@ -1488,36 +1607,43 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     /// The dashed line where the selected collection is anchored, at its
     /// moment in the current text drawn on the latest engraving: a move
     /// shows at once, before the engraving that prints it.
+    private let selectionMomentWorker = SelectionMomentWorker()
+    private var selectionMomentTask: Task<Void, Never>?
+    private var selectionMomentRevision = 0
+
     private func updateCollectionAnchor() {
+        selectionMomentTask?.cancel()
+        selectionMomentRevision += 1
+        let revision = selectionMomentRevision
         let files = score.files
         guard let file = files.firstIndex(where: { $0 === activeFile }) else {
             canvas.setCollectionAnchor(nil, reveal: false)
             return
         }
-        var moment: LensFraction?
-        if let collection = selectedCollection() {
-            // Read from the text: a collection just moved or made has no glyphs yet.
-            var moments = VoiceMoments(trees: files.map(\.tree))
-            moment = moments.moment(file: file, offset: collection.command.lowerBound)
-        } else if let first = targets().events.min() {
-            // Engraved music: a lookup. Typed since: read from the text.
-            moment = momentMap?.moment(file: file, positions: highlighted)
-            if moment == nil {
-                var moments = VoiceMoments(trees: files.map(\.tree))
-                moment = moments.event(file: file, index: first)?.onset
-            }
-        }
-        moment = gridMoment ?? moment
-        selectionMoment = moment
-        updateTransportPosition()
-        guard let moment else {
-            canvas.setCollectionAnchor(nil, reveal: false)
-            updateHints()
+        if let gridMoment { displaySelectionMoment(gridMoment); return }
+        let collection = selectedCollection()
+        let event = targets().events.min()
+        if collection == nil, let moment = momentMap?.moment(file: file, positions: highlighted) {
+            displaySelectionMoment(moment)
             return
         }
-        // The map may be the previous engraving's for a moment after a new
-        // one lands; it is close, and replaced as soon as it's built.
-        canvas.setCollectionAnchor(momentMap?.position(at: moment), reveal: true)
+        guard collection != nil || event != nil else { displaySelectionMoment(nil); return }
+        let trees = files.map(\.tree)
+        let worker = selectionMomentWorker
+        selectionMomentTask = Task { @MainActor [weak self] in
+            let moment = await worker.moment(trees: trees, file: file, event: event, collection: collection?.command.lowerBound)
+            guard !Task.isCancelled, let self, self.selectionMomentRevision == revision,
+                  self.score.files.map({ ObjectIdentifier($0.tree.root) }) == trees.map({ ObjectIdentifier($0.root) }) else { return }
+            self.selectionMomentTask = nil
+            self.displaySelectionMoment(moment)
+        }
+    }
+
+    private func displaySelectionMoment(_ moment: LensFraction?) {
+        let moment = gridMoment ?? moment
+        selectionMoment = moment
+        updateTransportPosition()
+        canvas.setCollectionAnchor(moment.flatMap { momentMap?.position(at: $0) }, reveal: true)
         updateHints()
     }
 
@@ -1853,10 +1979,11 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     private var inputHistory: InputHistory?
     private var inputWriteFailed = false
     private var inputBarriers: [() -> Void] = []
-    var hasPendingNoteInput: Bool { inputTask != nil || inputCommitTask != nil || !pendingNotes.isEmpty }
+    var hasPendingNoteInput: Bool { lensNoteTask != nil || inputTask != nil || inputCommitTask != nil || !pendingNotes.isEmpty }
 
     func flushPendingNoteInput() async {
         while hasPendingNoteInput {
+            if let task = lensNoteTask { await task.value }
             if let task = inputTask { await task.value }
             if let task = inputCommitTask { await task.value }
         }
@@ -2048,7 +2175,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         inputDraftSelection = nil
         if !inputWriteFailed, let final = inputProvisional {
             if selectionRangesUTF8() != (final.value.plan.selectionRanges ?? [final.value.plan.selectionRange]) { setSelections(final.value.plan.selectionRanges ?? [final.value.plan.selectionRange], scroll: false) }
-            cachedLens = (tree.text, score.root.text, final.value.lens)
+            cachedLens = (tree.root, score.root.tree.root, final.value.lens)
         }
         inputBase = nil
         inputAnchor = nil
@@ -2073,7 +2200,79 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     private var breakAwaitingGeneration: Int?
     private var enteringNotes = false
 
+    private let lensNoteWorker = LensNotePreparation()
+    private var lensNoteTask: Task<Void, Never>?
+    private var queuedLensActions: [InputAction] = []
+    private var lensNoteDismissed = false
+
+    private func prepareLensNote(_ action: InputAction) {
+        let source = tree
+        let structure = score.root.tree
+        let file = structuralFile(activeFile)
+        let ranges = selectionRangesUTF8()
+        let trees = score.files.map(\.tree)
+        let worker = lensNoteWorker
+        lensNoteDismissed = false
+        let task = Task.detached(priority: .userInitiated) {
+            try await worker.prepare(action, file: file, structure: structure, files: trees, ranges: ranges)
+        }
+        lensNoteTask = Task { @MainActor [weak self] in
+            defer {
+                if let self {
+                    self.lensNoteTask = nil
+                    while self.lensNoteTask == nil, !self.queuedLensActions.isEmpty {
+                        self.perform(self.queuedLensActions.removeFirst())
+                    }
+                    if !self.hasPendingNoteInput {
+                        let actions = self.inputBarriers
+                        self.inputBarriers = []
+                        for action in actions { action() }
+                    }
+                }
+            }
+            do {
+                let prepared = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+                guard !Task.isCancelled, let self else { return }
+                guard self.activeFile.url.path == file.id,
+                      self.tree.root === source.root, self.score.root.tree.root === structure.root else {
+                    self.queuedLensActions.removeAll()
+                    return
+                }
+                let shifted = self.highlighted
+                self.apply(prepared.edit, prepared: prepared)
+                if case .move(let move) = action {
+                    switch move {
+                    case .step(let n): self.canvas.provisionalShift(shifted, path: file.id, halfSpaces: n)
+                    case .octave(let n): self.canvas.provisionalShift(shifted, path: file.id, halfSpaces: n * 7)
+                    case .chromatic: break
+                    }
+                }
+                self.updateInputStatus(refreshLens: false)
+            } catch is CancellationError { }
+            catch {
+                guard !Task.isCancelled, let self else { return }
+                if let overflow = error as? StructuralEditing.Overflow {
+                    self.lens?.showFeedback("Doesn’t fit in \(overflow.meter.beats)/\(overflow.meter.beatType) · ⌥U for unmetered entry")
+                } else { self.lens?.showRejection(String(describing: error)) }
+            }
+        }
+    }
+
     private func perform(_ action: InputAction) {
+        if lensNoteTask != nil { queuedLensActions.append(action); return }
+        if !hasPendingNoteInput, lens?.isOpen == true, !enteringNotes, mouseInsertion == nil,
+           unmeteredStart == nil || selectionInCollection {
+            switch action {
+            case .move, .setDuration, .toggleDot, .toggleAccidental:
+                let selected = targets()
+                if !selected.events.isEmpty || !selected.notes.isEmpty {
+                    if case .toggleAccidental = action { noteInput.clearAccidental() }
+                    prepareLensNote(action)
+                    return
+                }
+            default: break
+            }
+        }
         // Collection edits bypass the unmetered draft: let it land first.
         if hasPendingNoteInput, unmeteredStart == nil || selectionInCollection {
             afterNoteInput { [weak self] in self?.perform(action) }
@@ -2480,13 +2679,13 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    private func updateInputStatus() {
+    private func updateInputStatus(refreshLens: Bool = true) {
         updateExpressionEntry()
         let accidental = noteInput.armedAccidental.map { $0 == 2 ? "♯ next" : ($0 == -2 ? "♭ next" : "♮ next") }
         statusBar.setInput(armed: [noteInput.armedDuration?.text, accidental].compactMap { $0 }.joined(separator: " "), buffer: noteInput.bufferText,
                            completion: noteInput.completion)
         updateHints()
-        if lens?.isOpen == true || expressionShown { showLens(closesOnRender: false, navigating: true) }
+        if refreshLens, lens?.isOpen == true || expressionShown { showLens(closesOnRender: false, navigating: true) }
         if noteInput.expression == nil { expressionShown = false }
     }
 
@@ -3554,6 +3753,11 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
             default: return false
             }
             updateHints()
+            return true
+        }
+        if lensNoteTask != nil, event.charactersIgnoringModifiers?.lowercased() == "z", flags.contains(.command) {
+            queuedLensActions.removeAll()
+            lensNoteTask?.cancel()
             return true
         }
         if hasPendingNoteInput, event.charactersIgnoringModifiers?.lowercased() == "z", flags.contains(.command) {
@@ -5365,11 +5569,15 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
     /// The lenses the selection offers: the Notation Lens when it is in
     /// notes, the patch agent when there is a patch, the score's agent always.
     private var lensModes: (available: Set<LensMode>, unavailable: [LensMode: String]) {
+        lensModeAvailability()
+    }
+
+    private func lensModeAvailability(notationTarget: Bool = false) -> (available: Set<LensMode>, unavailable: [LensMode: String]) {
         var available: Set<LensMode> = []
         var unavailable: [LensMode: String] = [:]
         if canvas.graphicSectionSelection != nil || hasNoteSelection { available.insert(.graphics) }
         else { unavailable[.graphics] = "Select notes, or ⌥drag across the staff to mark a graphics range" }
-        if inputProvisional != nil || LensScoreBuilder.hasTarget(tree: tree, selection: selectionUTF8()) { available.insert(.notation) }
+        if notationTarget || inputProvisional != nil || LensScoreBuilder.hasTarget(tree: tree, selection: selectionUTF8()) { available.insert(.notation) }
         else { unavailable[.notation] = "No notes here to show (a graphic, or a part the lens can't draw)" }
         if score.patchURL != nil { available.insert(.patch) }
         else { unavailable[.patch] = "This score has no Pondside patch yet: File › Make Patch Pondside-Ready… (␣ f m)" }

@@ -204,18 +204,26 @@ final class ScoreDocument {
     /// (it preserves the contract by construction), so the GUI's edits skip
     /// the whole-project check (165 ms on a 4,000-line score) unless a Source
     /// or outside edit came since; that edit is audited in the background.
-    private var auditedRevision: [URL: ContentHash]?
+    private struct ContractRevision: Equatable, Sendable {
+        var roots: [URL: SyntaxNode]
+        nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.roots.count == rhs.roots.count && lhs.roots.allSatisfy { url, root in rhs.roots[url] === root }
+        }
+    }
+    private var auditedRevision: ContractRevision?
     private var auditTask: Task<Void, Never>?
 
-    private var currentRevision: [URL: ContentHash] {
-        Dictionary(uniqueKeysWithValues: files.map { ($0.url, ContentHash($0.text)) })
+    /// Immutable CST identities are sufficient for audit freshness. Hashing
+    /// every project file here made built-in note edits scale with project size.
+    private var currentRevision: ContractRevision {
+        ContractRevision(roots: Dictionary(uniqueKeysWithValues: files.map { ($0.url, $0.tree.root) }))
     }
 
     /// Built-in structural edits may skip `validate` (`validatingContract: false`).
     var contractAudited: Bool { auditedRevision != nil && auditedRevision == currentRevision }
 
     /// After a built-in edit: audited before means audited now.
-    private func carryAudit(from before: [URL: ContentHash]) {
+    private func carryAudit(from before: ContractRevision) {
         if auditedRevision == before { auditedRevision = currentRevision } else { scheduleAudit() }
     }
 

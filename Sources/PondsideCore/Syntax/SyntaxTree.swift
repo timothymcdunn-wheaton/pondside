@@ -119,6 +119,8 @@ public struct SyntaxTree: Sendable {
     public let root: SyntaxNode
     public let notes: [NoteInfo]
     public let events: [MusicEvent]
+    /// Derived once with the CST, never rescanned during selection or rendering.
+    public let collections: [ScoreCollection]
     /// Places the parser had to recover: stray closers, unterminated blocks.
     public let issues: [Range<Int>]
     public let includes: [IncludeDirective]
@@ -141,6 +143,7 @@ public struct SyntaxTree: Sendable {
         self.root = root
         self.notes = parser.notes
         self.events = parser.events
+        self.collections = Self.scanCollections(root: root, bytes: bytes, events: parser.events)
         self.issues = parser.issues
         self.includes = parser.includes
         self.finalLanguage = parser.currentLanguage
@@ -175,7 +178,19 @@ public struct SyntaxTree: Sendable {
     /// Events overlapping `range`, in order.
     public func eventIndices(overlapping range: Range<Int>) -> [Int] {
         if range.isEmpty { return eventIndex(at: range.lowerBound).map { [$0] } ?? [] }
-        return events.indices.filter { events[$0].range.overlaps(range) }
+        // Events are in source order (as eventIndex(at:) also requires).
+        // Selection updates must not inspect every event in a long file.
+        var low = 0, high = events.count
+        while low < high {
+            let mid = (low + high) / 2
+            if events[mid].range.upperBound <= range.lowerBound { low = mid + 1 } else { high = mid }
+        }
+        var result: [Int] = []
+        while low < events.count, events[low].range.lowerBound < range.upperBound {
+            if events[low].range.overlaps(range) { result.append(low) }
+            low += 1
+        }
+        return result
     }
 
     /// The note whose name starts at `offset` (what point-and-click reports).
