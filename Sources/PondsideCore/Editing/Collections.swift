@@ -596,13 +596,14 @@ public enum CollectionStaves {
     /// An empty collection at the moment `offset` (the selection's start)
     /// has in `trees[file]`, in `target`'s music (`k` with music selected:
     /// the collections staff, `collectionStaff`). A moment inside a note
-    /// there moves to where the note ends (`snapped`).
+    /// there moves to where the note ends (`snapped`). `moment` overrides
+    /// the source onset for an independently positioned metrical cursor.
     public static func insertEmpty(at offset: Int, file: Int, into target: Voice, trees: [SyntaxTree],
-                                   parse: @escaping (Int, String) -> SyntaxTree) -> Move? {
+                                   moment: LensFraction? = nil, parse: @escaping (Int, String) -> SyntaxTree) -> Move? {
         guard trees.indices.contains(file), trees.indices.contains(target.file) else { return nil }
         let root = trees.first
         let source = trees[file]
-        guard let here = CollectionTimeline(tree: source, root: root, at: offset)?.moment(at: offset),
+        guard let here = moment ?? CollectionTimeline(tree: source, root: root, at: offset)?.moment(at: offset),
               let timeline = CollectionTimeline(tree: trees[target.file], root: root, at: target.value.lowerBound + 1),
               let (spot, snapped) = timeline.spot(at: here) else { return nil }
         let destination = trees[target.file]

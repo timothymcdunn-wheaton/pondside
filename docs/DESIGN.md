@@ -2347,6 +2347,10 @@ the step and ⌥↓ doubles it, from 1/128 to a whole note. Holding ⌥ shows
 with a visible line also teaches ⌥←/→ without holding the modifier.
 The transport stamp follows this transient position. Selecting different
 music returns the line to that selection; navigation never edits the score.
+Add Collection and Add Cue use this grid moment rather than the selected
+event’s onset, splitting the destination voice’s skip when needed. A cursor
+three quarter-note beats into a whole note therefore anchors at 3/4, while
+the sustained note stays unchanged.
 
 ### Empty unmetered entry and skip selection
 

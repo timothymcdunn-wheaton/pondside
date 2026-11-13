@@ -156,6 +156,21 @@ final class CollectionTests: XCTestCase {
         XCTAssertFalse(made.snapped)
     }
 
+    func testCollectionUsesGridMomentInsideSelectedWholeNote() throws {
+        let text = "fl = { c'1 }\nel = { s1 }\n\\score { << \\new Staff \\fl \\new Staff = \"elec\" \\el >> }"
+        let tree = SyntaxTree(text)
+        let target = try XCTUnwrap(CollectionStaves.collectionStaff(trees: [tree]))
+        let made = try XCTUnwrap(CollectionStaves.insertEmpty(at: tree.events[0].range.lowerBound, file: 0, into: target,
+            trees: [tree], moment: LensFraction(3, 4), parse: { SyntaxTree($1) }))
+        let result = try XCTUnwrap(made.edits[0]).apply(to: text)
+        XCTAssertTrue(result.contains("fl = { c'1 }"), result)
+        XCTAssertTrue(result.contains("el = { s4*3 \\collection { } s4 }"), result)
+        XCTAssertFalse(made.snapped)
+        let updated = SyntaxTree(result)
+        var moments = VoiceMoments(trees: [updated])
+        XCTAssertEqual(moments.moment(file: 0, offset: made.anchor.offset), LensFraction(3, 4))
+    }
+
     /// At the end of its voice, the next collection (and a repeat) goes after
     /// it, not before it with the new skip pushing it later.
     func testTheNextCollectionAtTheVoicesEndGoesAfterIt() {

@@ -148,9 +148,9 @@ public enum CueStaves {
     /// Cue `label` at the moment `offset` (the selection's start) has in
     /// `trees[file]`, in `target`'s music, as `s4*0\ecue "label"`.
     public static func insert(label: String, at offset: Int, file: Int, into target: CollectionStaves.Voice,
-                              trees: [SyntaxTree], parse: @escaping (Int, String) -> SyntaxTree) -> Placement? {
+                              trees: [SyntaxTree], moment: LensFraction? = nil, parse: @escaping (Int, String) -> SyntaxTree) -> Placement? {
         guard trees.indices.contains(file), trees.indices.contains(target.file) else { return nil }
-        guard let here = CollectionTimeline(tree: trees[file], root: trees.first, at: offset)?.moment(at: offset) else { return nil }
+        guard let here = moment ?? CollectionTimeline(tree: trees[file], root: trees.first, at: offset)?.moment(at: offset) else { return nil }
         return insert(command: "\\ecue \"\(label)\"", label: label, moment: here, into: target, trees: trees, parse: parse)
     }
 

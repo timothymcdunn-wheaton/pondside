@@ -1358,14 +1358,23 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         let r = selectionUTF8()
         // At a collection: the next one starts where this one's engraving
         // ends, not at its moment (where the two would print on top of each other).
-        if mouseInsertion == nil,
+        if gridMoment == nil, mouseInsertion == nil,
            let current = selectedCollection() ?? targets().events.max().flatMap({ tree.collection(containingEvent: $0) }) {
             insertCollection(following: current)
             return
         }
         // Music selected: a collection at its start, on the score's
         // collections staff (⌥⇧↑↓ then moves it to another).
-        if mouseInsertion == nil, let first = targets().events.min(), insertCollection(atStartOf: first) { return }
+        if gridMoment != nil {
+            let offset = targets().events.min().map { tree.events[$0].range.lowerBound } ?? r.lowerBound
+            guard insertCollection(atOffset: offset) else {
+                statusBar.flash("No place for a collection at the cursor in this voice")
+                NSSound.beep()
+                return
+            }
+            return
+        }
+        if mouseInsertion == nil, let first = targets().events.min(), insertCollection(atOffset: tree.events[first].range.lowerBound) { return }
         let anchor = mouseInsertion.flatMap { tree.events.indices.contains($0.event) ? $0.event : nil }
             ?? targets().events.max()
             ?? tree.events.lastIndex { $0.range.upperBound <= r.lowerBound && $0.acceptsNoteEntry }
@@ -1386,20 +1395,19 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         statusBar.flash("Collection: type a–g · = - for sharp and flat · ⌥←→ moves it · ⎋ ends")
     }
 
-    /// An empty collection at the moment `event` starts, on the staff the
+    /// An empty collection at the grid cursor or source offset, on the staff the
     /// score keeps its collections on (`CollectionStaves.collectionStaff`),
     /// else on the event's own; selected for entry with the lens open.
     /// False when neither can take one (the caller falls back).
-    private func insertCollection(atStartOf event: Int) -> Bool {
+    private func insertCollection(atOffset offset: Int) -> Bool {
         let files = score.files
-        guard let file = files.firstIndex(where: { $0 === activeFile }), tree.events.indices.contains(event) else { return false }
+        guard let file = files.firstIndex(where: { $0 === activeFile }) else { return false }
         let parsers = files.map { structuralFile($0) }
         let trees = parsers.map(\.tree)
-        let offset = tree.events[event].range.lowerBound
         let detected = CollectionStaves.collectionStaff(trees: trees)
         guard let target = detected ?? CollectionStaves.voices(trees: trees).first(where: { $0.file == file && $0.value.contains(offset) }),
               let made = CollectionStaves.insertEmpty(at: offset, file: file, into: target, trees: trees,
-                                                      parse: { parsers[$0].parse($1) }) else { return false }
+                                                      moment: gridMoment, parse: { parsers[$0].parse($1) }) else { return false }
         ensureCollectionsKit()
         let changes = made.edits.map { StructuralEditing.Change(file: files[$0.key].url.path, edits: $0.value) }
         // The file it changes first: its undo is that file's, which ⌘Z reaches.
@@ -6314,7 +6322,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         let parsers = files.map { structuralFile($0) }
         let trees = parsers.map(\.tree)
         guard let file = files.firstIndex(where: { $0 === activeFile }),
-              let first = targets().events.min(), tree.events.indices.contains(first) else {
+              gridMoment != nil || targets().events.min() != nil else {
             statusBar.flash("Select the music where the cue goes")
             NSSound.beep()
             return
@@ -6324,9 +6332,10 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
             NSSound.beep()
             return
         }
+        let offset = targets().events.min().map { tree.events[$0].range.lowerBound } ?? selectionUTF8().lowerBound
         let label = CueStaves.nextLabel(trees: trees)
-        guard let placed = CueStaves.insert(label: label, at: tree.events[first].range.lowerBound, file: file, into: target,
-                                            trees: trees, parse: { parsers[$0].parse($1) }) else {
+        guard let placed = CueStaves.insert(label: label, at: offset, file: file, into: target,
+                                            trees: trees, moment: gridMoment, parse: { parsers[$0].parse($1) }) else {
             statusBar.flash("No place for a cue at this moment in \\\(target.name)")
             NSSound.beep()
             return
@@ -6339,7 +6348,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         }
         let changes = placed.edits.map { StructuralEditing.Change(file: files[$0.key].url.path, edits: $0.value) }
         // The ghost: the new cue's number over the music it starts at, until the engraving shows the box.
-        let ghostPath = activeFile.url.path, ghostAt = firstHighlighted()
+        let ghostPath = activeFile.url.path, ghostAt = gridMoment == nil ? firstHighlighted() : nil
         if destination !== activeFile { showFile(destination) }
         guard applyStructural(changes, name: "Add Cue \(label)") else { return }
         if let ghostAt {

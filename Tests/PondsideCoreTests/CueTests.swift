@@ -15,6 +15,22 @@ final class CueTests: XCTestCase {
         return (result, placed)
     }
 
+    func testCueUsesGridMomentInsideSelectedWholeNote() throws {
+        let text = "fl = { c'1 }\ncues = { s4*0\\ecue \"1\" s1 }\n\\score { << \\new Staff \\fl \\new Staff \\cues >> }"
+        let tree = SyntaxTree(text)
+        let target = try XCTUnwrap(CueStaves.cueVoice(trees: [tree]))
+        let placed = try XCTUnwrap(CueStaves.insert(label: "2", at: tree.events[0].range.lowerBound, file: 0,
+            into: target, trees: [tree], moment: LensFraction(3, 4), parse: { SyntaxTree($1) }))
+        let result = try XCTUnwrap(placed.edits[0]).apply(to: text)
+        XCTAssertTrue(result.contains("fl = { c'1 }"), result)
+        XCTAssertTrue(result.contains("s4*3 s4*0\\ecue \"2\" s4"), result)
+        XCTAssertFalse(placed.snapped)
+        XCTAssertNil(placed.existing)
+        let updated = SyntaxTree(result)
+        let cue = try XCTUnwrap(updated.cues.first { $0.label == "2" })
+        XCTAssertEqual(CueStaves.appearances(in: updated, root: updated)[cue.command]?.moment, LensFraction(3, 4))
+    }
+
     func testFindsCuesAndTheirLabels() {
         let tree = SyntaxTree("c = { s4*0\\ecue \"1\" \\edesc \"x\" s2 s4*0\\ecue \"2\" s2 }")
         XCTAssertEqual(tree.cues.map(\.label), ["1", "2"])
