@@ -2,6 +2,18 @@ import XCTest
 @testable import PondsideCore
 
 final class SourceSelectionTests: XCTestCase {
+    func testIndexedEventLookupMatchesOverlapAtEveryBoundary() {
+        for text in ["{ c'4<e' g'>8r8 s4 q4 }", "{ \\grace { c'16 d' } e'4~ e'4 }", "\\lyricmode { one two -- three }"] {
+            let tree = SyntaxTree(text)
+            for lower in 0...tree.bytes.count {
+                for upper in (lower + 1)...(tree.bytes.count + 1) {
+                    let range = lower..<upper
+                    XCTAssertEqual(tree.eventIndices(overlapping: range), tree.events.indices.filter { tree.events[$0].range.overlaps(range) })
+                }
+            }
+        }
+    }
+
     func testNoncontiguousNotesEditOnlyTheirTargets() throws {
         let tree = SyntaxTree("\\relative c' { c4 d e f g }")
         let ranges = [tree.events[0].range, tree.events[3].range]

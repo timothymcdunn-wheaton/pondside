@@ -2039,6 +2039,15 @@ reuse the displayed layout. Revision checks discard stale layout results.
 A separate worker coalesces coordinated source commits; unmetered deletion,
 pitch and duration changes use this same proposed-CST pipeline as insertion.
 Neither disk writes nor LilyPond engraving block the proposed notation.
+Committed-source lens windows also prepare on a serial actor, with cancellation
+and source/file/selection revision guards. The lens presentation path only retargets a
+cached window or presents a prepared one; it never builds a timeline/XML or
+checks the shared-measure contract. Cache validity uses immutable CST identity,
+and a new engraving alone does not discard it. Indexed event and chord-member
+lookups keep ordinary selection changes local. Managed timeline traversal
+indexes wrapper starts and event counts instead of repeatedly searching all
+wrappers. Queued arrow presses survive preparation at a window edge; Escape
+cancels a pending opening. MusicXML parsing/layout retain their separate actor.
 Note undo/redo in both input modes restores exact source revisions and
 explicit before/after selections through the same provisional-CST pipeline.
 Actions register with NSUndoManager as soon as a draft is prepared; inverse

@@ -202,28 +202,60 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     private struct MouseInsertion { var event: Int; var octave: Int }
     private var mouseInsertion: MouseInsertion?
     private var lens: (any NotationLensSession)?
-    private var cachedLens: (source: String, structure: String, window: LensScoreWindow)?
+    private var cachedLens: (source: SyntaxNode, structure: SyntaxNode, window: LensScoreWindow)?
+    private let lensModelWorker = LensModelWorker()
+    private var lensPreparation: Task<Void, Never>?
+    private var lensPreparationRevision = 0
     private var lensSelectionAnchor: Int?
+    private var pendingLensSteps: [Int] = []
+    private var preparingLensNavigation = false
     private var navigationFollowTask: Task<Void, Never>?
 
     private func lensContent() -> LensScoreWindow? {
         if let draft = inputProvisional { return draft.value.lens }
         let selection = selectionUTF8()
-        let selected = targets().events + targets().notes.compactMap { tree.notes[$0].event }
-        if var cached = cachedLens, cached.source == tree.text, cached.structure == score.root.text,
+        let targetSelection = targets()
+        let selected = targetSelection.events + targetSelection.notes.compactMap { tree.notes[$0].event }
+        if var cached = cachedLens, cached.source === tree.root, cached.structure === score.root.tree.root,
            let target = selected.first ?? tree.eventIndex(at: selection.lowerBound),
-           cached.window.events.contains(where: { $0.sourceEvent == target }),
-           selected.allSatisfy({ index in cached.window.events.contains { $0.sourceEvent == index } }) {
-            cached.window.targetEvent = target
-            cached.window.selected = selected.isEmpty ? [target] : selected
-            for i in cached.window.events.indices { cached.window.events[i].isTarget = cached.window.events[i].sourceEvent == target }
-            cached.window.updateSelectedSlur(selection: selection, tree: tree)
+           cached.window.select(target: target, selected: selected, selection: selection, tree: tree) {
             cachedLens = cached
             return cached.window
         }
-        guard let content = LensScoreBuilder.build(tree: tree, selection: selection, structure: score.root.tree, selectedEvents: selected) else { return nil }
-        cachedLens = (tree.text, score.root.text, content)
-        return content
+        return nil
+    }
+
+    /// Freeze cheap CST references here; all full-file indexing and timeline/XML
+    /// construction belongs to the worker, never the presentation path.
+    private func prepareLens(unavailable: ((DocumentWindowController) -> Void)? = nil, _ completion: @escaping (DocumentWindowController) -> Void) {
+        lensPreparation?.cancel()
+        lensPreparationRevision += 1
+        let revision = lensPreparationRevision
+        let source = tree
+        let structure = score.root.tree
+        let file = activeFile.url
+        let selection = selectionUTF8()
+        let ranges = selectionRangesUTF8()
+        let target = targets()
+        let selected = target.events + target.notes.compactMap { source.notes[$0].event }
+        let modelWorker = lensModelWorker
+        let worker = Task.detached(priority: .userInitiated) {
+            await modelWorker.prepare(tree: source, selection: selection, structure: structure, selectedEvents: selected)
+        }
+        lensPreparation = Task { @MainActor [weak self] in
+            let content = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+            guard !Task.isCancelled, let self, self.lensPreparationRevision == revision else { return }
+            self.lensPreparation = nil
+            guard self.activeFile.url == file, self.tree.root === source.root,
+                  self.score.root.tree.root === structure.root,
+                  self.selectionRangesUTF8() == ranges else {
+                self.cancelLensNavigation()
+                return
+            }
+            guard let content else { unavailable?(self); return }
+            self.cachedLens = (source.root, structure.root, content)
+            completion(self)
+        }
     }
 
     private func followNavigationAfterPause() {
@@ -567,8 +599,21 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     /// kind: an explicit one stays until ⎋, any other closes once the
     /// stepping stops (and any render it waits for has landed).
     private func showLens(closesOnRender: Bool, navigating: Bool = false) {
+        if preparingLensNavigation { cancelLensNavigation() }
+        let awaitingGeneration = score.renderGeneration + 1
+        guard let content = lensContent() else {
+            prepareLens(unavailable: { $0.showPreparedLens(closesOnRender: closesOnRender, navigating: navigating, awaitingGeneration: awaitingGeneration) }) {
+                $0.showPreparedLens(closesOnRender: closesOnRender, navigating: navigating, awaitingGeneration: awaitingGeneration)
+            }
+            return
+        }
+        lensPreparation?.cancel()
+        showPreparedLens(content, closesOnRender: closesOnRender, navigating: navigating, awaitingGeneration: awaitingGeneration)
+    }
+
+    private func showPreparedLens(_ prepared: LensScoreWindow? = nil, closesOnRender: Bool, navigating: Bool, awaitingGeneration: Int) {
         let selection = selectionUTF8()
-        guard var content = lensContent() else {
+        guard var content = prepared ?? lensContent() else {
             lensLog.debug("no lens for selection \(selection.lowerBound)..<\(selection.upperBound)")
             if closesOnRender {
                 if !lensWasExplicit { closeLens() }
@@ -589,6 +634,9 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
                 self?.statusBar.flash(message)
             }
             session.onClose = { [weak self] in
+                self?.lensPreparation?.cancel()
+                self?.lensPreparation = nil
+                self?.cancelLensNavigation()
                 self?.lensCloseTask?.cancel()
                 self?.lensClosesOnRender = false
                 self?.lensWasExplicit = false
@@ -598,7 +646,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         }
         guard let lens else { return }
         markExpressions(&content)
-        let modes = lensModes
+        let modes = lensModeAvailability(notationTarget: true)
         lens.unmetered = unmeteredStart != nil
         lens.enteringNotes = enteringNotes || mouseInsertion != nil
         let inputTree = inputProvisional?.value.tree ?? tree
@@ -616,7 +664,6 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         lens.armedAccidental = noteInput.armedAccidental
         let displayedFile = activeFile.url
         let displayedTree = inputProvisional?.value.tree ?? tree
-        let displayedText = displayedTree.text
         let displayedHistory = inputHistory
         let displayedVersion = inputProvisional?.sequence ?? inputCommittedCount
         lens.onSelectEvent = { [weak self] index, extend, toggle in
@@ -634,7 +681,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
                 }
                 return
             }
-            guard self.activeFile.url == displayedFile, self.tree.text == displayedText,
+            guard self.activeFile.url == displayedFile, self.tree.root === displayedTree.root,
                   self.tree.events.indices.contains(index) else {
                 self.showLens(closesOnRender: false, navigating: true)
                 return
@@ -650,7 +697,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         }
         lens.onSelectSlur = { [weak self] index, phrasing in
             guard let self else { return }
-            guard !self.hasPendingNoteInput, self.activeFile.url == displayedFile, self.tree.text == displayedText,
+            guard !self.hasPendingNoteInput, self.activeFile.url == displayedFile, self.tree.root === displayedTree.root,
                   self.tree.events.indices.contains(index) else {
                 self.showLens(closesOnRender: false, navigating: true)
                 return
@@ -665,7 +712,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         }
         lens.onSelectMark = { [weak self] index, kind, toggle in
             guard let self else { return }
-            guard !self.hasPendingNoteInput, self.activeFile.url == displayedFile, self.tree.text == displayedText,
+            guard !self.hasPendingNoteInput, self.activeFile.url == displayedFile, self.tree.root === displayedTree.root,
                   self.tree.events.indices.contains(index) else {
                 self.showLens(closesOnRender: false, navigating: true)
                 return
@@ -703,7 +750,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         if closesOnRender, !lensClosesOnRender, lensWasExplicit { return }
         lensWasExplicit = !closesOnRender
         lensClosesOnRender = closesOnRender
-        lensAwaitingGeneration = score.renderGeneration + 1
+        lensAwaitingGeneration = awaitingGeneration
         if closesOnRender { scheduleLensClose(after: Self.lensMinimumOpen) }
     }
 
@@ -735,23 +782,54 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     /// voice, the lens following.
     private func stepLens(_ step: Int) {
         if hasPendingNoteInput { afterNoteInput { [weak self] in self?.stepLens(step) }; return }
+        pendingLensSteps.append(step)
+        guard !preparingLensNavigation else { return }
+        advanceLensNavigation()
+    }
+
+    private func advanceLensNavigation() {
+        guard let step = pendingLensSteps.first else { return }
         synchronizeScoreSource()
         let inserting = enteringNotes || mouseInsertion != nil
-        enteringNotes = false
-        mouseInsertion = nil
-        guard var content = lensContent() else { NSSound.beep(); return }
-        var next = content.neighbor(step, inserting: inserting)
+        guard let content = lensContent() else {
+            preparingLensNavigation = true
+            prepareLens(unavailable: { $0.cancelLensNavigation() }) {
+                $0.preparingLensNavigation = false
+                $0.advanceLensNavigation()
+            }
+            return
+        }
+        let next = content.neighbor(step, inserting: inserting)
         if next == nil {
             // The cached strip may end before the voice does. Recenter only
             // at its edge, then keep reusing the new strip during navigation.
             cachedLens = nil
-            if let fresh = lensContent() { content = fresh; next = content.neighbor(step, inserting: inserting) }
+            preparingLensNavigation = true
+            prepareLens(unavailable: { $0.cancelLensNavigation() }) { controller in
+                controller.preparingLensNavigation = false
+                guard let fresh = controller.lensContent(), fresh.neighbor(step, inserting: inserting) != nil else {
+                    controller.cancelLensNavigation()
+                    NSSound.beep()
+                    return
+                }
+                controller.advanceLensNavigation()
+            }
+            return
         }
         guard let next else { NSSound.beep(); return }
+        enteringNotes = false
+        mouseInsertion = nil
+        pendingLensSteps.removeFirst()
         lensSelectionAnchor = next
         setSelection(utf8: tree.events[next].range, scroll: false)
         followNavigationAfterPause()
         showLens(closesOnRender: false, navigating: true)
+        advanceLensNavigation()
+    }
+
+    private func cancelLensNavigation() {
+        pendingLensSteps.removeAll()
+        preparingLensNavigation = false
     }
 
     /// First Escape leaves note selection for cursor entry; the next dismisses.
@@ -760,7 +838,11 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
 
     @discardableResult
     func escapeNotationLens(event: NSEvent? = nil) -> Bool {
-        guard lens?.isOpen == true else { return false }
+        guard lens?.isOpen == true else {
+            guard lensPreparation != nil else { return false }
+            closeLens()
+            return true
+        }
         // AppKit's popover delegate and the window monitor can see the same
         // Escape. It must advance exactly one stage for that physical event.
         if let event {
@@ -800,6 +882,10 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func closeLens(animated: Bool = false, _ why: StaticString = #function) {
+        lensPreparation?.cancel()
+        lensPreparation = nil
+        lensPreparationRevision += 1
+        cancelLensNavigation()
         if hasPendingNoteInput { inputLensDismissed = true }
         if lens?.isOpen == true { lensLog.debug("close (\(why)), animated: \(animated)") }
         lensCloseTask?.cancel()
@@ -966,7 +1052,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
 
     private func rebuildEngravingMap() {
         reconcileCueFeedback()
-        cachedLens = nil
+        // Engraving changes do not invalidate source-derived lens music.
         highlightSyntax()
         guard let engraved = activeFile.engravedText else {
             engraving = nil
@@ -2021,7 +2107,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         inputDraftSelection = nil
         if !inputWriteFailed, let final = inputProvisional {
             if selectionRangesUTF8() != (final.value.plan.selectionRanges ?? [final.value.plan.selectionRange]) { setSelections(final.value.plan.selectionRanges ?? [final.value.plan.selectionRange], scroll: false) }
-            cachedLens = (tree.text, score.root.text, final.value.lens)
+            cachedLens = (tree.root, score.root.tree.root, final.value.lens)
         }
         inputBase = nil
         inputAnchor = nil
@@ -5305,11 +5391,15 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
     /// The lenses the selection offers: the Notation Lens when it is in
     /// notes, the patch agent when there is a patch, the score's agent always.
     private var lensModes: (available: Set<LensMode>, unavailable: [LensMode: String]) {
+        lensModeAvailability()
+    }
+
+    private func lensModeAvailability(notationTarget: Bool = false) -> (available: Set<LensMode>, unavailable: [LensMode: String]) {
         var available: Set<LensMode> = []
         var unavailable: [LensMode: String] = [:]
         if canvas.graphicSectionSelection != nil || hasNoteSelection { available.insert(.graphics) }
         else { unavailable[.graphics] = "Select notes, or ⌥drag across the staff to mark a graphics range" }
-        if inputProvisional != nil || LensScoreBuilder.hasTarget(tree: tree, selection: selectionUTF8()) { available.insert(.notation) }
+        if notationTarget || inputProvisional != nil || LensScoreBuilder.hasTarget(tree: tree, selection: selectionUTF8()) { available.insert(.notation) }
         else { unavailable[.notation] = "No notes here to show (a graphic, or a part the lens can't draw)" }
         if score.patchURL != nil { available.insert(.patch) }
         else { unavailable[.patch] = "This score has no Pondside patch yet: File › Make Patch Pondside-Ready… (␣ f m)" }

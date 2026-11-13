@@ -202,3 +202,58 @@ alone before writing, bad guards, concurrent source revisions, rollback
 after a later write failure, role scope, and tool discovery/routing.
 These tests use temporary scores and need no LilyPond. They still require
 XCTest and a full Xcode toolchain on macOS.
+
+### Notation lens performance
+
+`LensTests` covers selection-only reuse (including separate selections), cache
+boundaries and a managed preview whose project deliberately fails contract
+validation. `LensModelWorkerTests` covers cancelled requests and changed source
+and selection. `SourceSelectionTests` compares indexed overlap lookup with the
+exhaustive result at every byte boundary of notes, chords, graces and lyrics.
+These regressions require XCTest; the app remains compile-checked, so manually
+check rapid arrows across a lens window edge, changing files/selections during
+preparation, Escape before an opening completes, and metered/unmetered input.
+
+For repeatable release timings without XCTest, compile the standalone driver
+alongside Core (Swift 6.4.1 on macOS):
+
+```sh
+swiftc -O -parse-as-library $(rg --files Sources/PondsideCore -g '*.swift') scripts/lens-timing.swift -o .build/lens-timing-run
+.build/lens-timing-run
+# Optional read-only reference, root followed by included voice:
+.build/lens-timing-run /path/to/score.ly /path/to/flute.ly
+```
+
+The driver measures nine cold window builds and 10,000 cached selection
+updates. Parsing the source CST, MusicXML import/layout and AppKit/SwiftUI
+presentation are outside these timings. It also checks indexed selection
+against exhaustive lookup. Generated scores contain 100, 1,000 and 4,000
+managed measures, with full-measure rests mixed with pitched music. They
+intentionally lack the contract runtime: rendering a preview must not depend
+on a full project audit.
+
+Local optimized measurements (2026-11-13):
+
+| Input | Cold model median | Cached model selection |
+| --- | ---: | ---: |
+| 100 managed bars | 0.49 ms | 0.0004 ms |
+| 1,000 managed bars | 5.19 ms | 0.0004 ms |
+| 4,000 managed bars | 32.85 ms | 0.0004 ms |
+| as-the-wind3 flute.ly (53,562 bytes, 1,207 events) | 1.94 ms | 0.0022 ms |
+
+The original 4,000-bar model took about 60 ms at the beginning, middle and end
+of the staff. Indexed managed traversal roughly halves that cost, and cold
+construction now runs off the main actor. On the real reference, cold model
+cost remains around 1–2 ms; the improvement is removing that work from the
+presentation path and retaining it across engraving updates. These are model
+timings, not an end-to-end frame-latency guarantee.
+
+The next profiling targets, if visible latency remains, are source mutation
+and AppKit presentation: metered `apply` still parses its proposed source and
+performs local content-length verification before requesting the lens; TextKit,
+source highlighting and engraving-map refresh also share the main actor.
+A cold window still needs a staff-wide context/timeline on its worker. A
+per-CST prepared timeline cache would reduce repeated cold navigation across
+window boundaries; direct renderer-model generation could remove MusicXML
+import. Neither is needed for selection-only reuse, and both need broader
+semantic checks before replacing the existing adapter.

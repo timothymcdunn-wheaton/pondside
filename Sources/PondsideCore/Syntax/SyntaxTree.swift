@@ -175,7 +175,19 @@ public struct SyntaxTree: Sendable {
     /// Events overlapping `range`, in order.
     public func eventIndices(overlapping range: Range<Int>) -> [Int] {
         if range.isEmpty { return eventIndex(at: range.lowerBound).map { [$0] } ?? [] }
-        return events.indices.filter { events[$0].range.overlaps(range) }
+        // Events are in source order (as eventIndex(at:) also requires).
+        // Selection updates must not inspect every event in a long file.
+        var low = 0, high = events.count
+        while low < high {
+            let mid = (low + high) / 2
+            if events[mid].range.upperBound <= range.lowerBound { low = mid + 1 } else { high = mid }
+        }
+        var result: [Int] = []
+        while low < events.count, events[low].range.lowerBound < range.upperBound {
+            if events[low].range.overlaps(range) { result.append(low) }
+            low += 1
+        }
+        return result
     }
 
     /// The note whose name starts at `offset` (what point-and-click reports).
