@@ -194,6 +194,29 @@ and disk diffs, bad paths/revisions, empty history, and no changes to project
 files or the user's Git HEAD/index. Fixtures use temporary project/history
 roots; they never use the real Application Support history.
 
+### Verify the app bundle's MCP tools
+
+A source-level tool discovery test does not establish which tools a running
+lens agent receives. After adding or changing MCP tools, rebuild the whole
+app with `scripts/make-app.sh debug` and query its bundled CLI directly:
+
+```sh
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' |
+  .build/Pondside.app/Contents/Resources/pondside mcp --role graphics
+```
+
+Confirm `result.tools` includes `edit_files` for coordinated score edits.
+Use the corresponding path if testing an installed app elsewhere. Quit and
+reopen that app, then start a new graphics conversation before the lens
+smoke test. Use a disposable score for an actual split.
+
+Discovery (2026-11-13): the November 11 bundled CLI lacked `edit_files` even
+though the current source and bridge build exposed it. A direct query
+reproduced the missing tool; rebuilding the app and repeating the query
+confirmed its availability. Bridge compilation and standalone transaction
+smoke checks alone missed this packaging gap. See docs/API.md, “Lens agent
+reports a missing tool”.
+
 ### Coordinated agent score edits
 
 `ScoreEditTransactionTests` covers the MCP `edit_files` path: adding two

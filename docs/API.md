@@ -385,6 +385,30 @@ ends, so agents never wait for audio (`PONDSIDE_AGENT_AUDIO_CHECKS=1`
 brings it back; docs/SUPERCOLLIDER.md, "How the patch agent checks its
 work").
 
+### Lens agent reports a missing tool
+
+The graphics agent in the lens is the correct agent for coordinated bar
+splits. It launches `Contents/Resources/pondside` from the running app's
+bundle, rather than the CLI just built in the repository or found on PATH.
+A merge, `swift build --target PondsideBridge`, or even a standalone CLI
+build does not refresh that bundled executable.
+
+On 2026-11-13, Codex repeatedly refused a split because its session exposed
+only `edit`. The repository already implemented and advertised `edit_files`,
+but `.build/Pondside.app/Contents/Resources/pondside` was dated November 11.
+Querying that executable's graphics `tools/list` confirmed that the tool
+was absent. Rebuilding the app bundle made `edit_files` appear in its live
+response. This was a stale app bundle, not a limitation of the lens or a
+need to enable native file writes.
+
+When this happens, inspect the actual app bundle's MCP tool list and the
+Agent Log (`~/Library/Logs/Pondside/agents.jsonl`) before changing prompts
+or permissions. Build with `scripts/make-app.sh debug`, quit Pondside,
+reopen the rebuilt `.build/Pondside.app`, and start a new graphics
+conversation so an existing agent/MCP process does not retain the old
+catalog. Verify the tool on the app copy you actually launch; another
+installed copy can still contain an older CLI.
+
 ### Project history for agents
 
 Both agent roles can inspect Pondside's checkpoints through `history_list`,
