@@ -248,12 +248,77 @@ cost remains around 1–2 ms; the improvement is removing that work from the
 presentation path and retaining it across engraving updates. These are model
 timings, not an end-to-end frame-latency guarantee.
 
-The next profiling targets, if visible latency remains, are source mutation
-and AppKit presentation: metered `apply` still parses its proposed source and
-performs local content-length verification before requesting the lens; TextKit,
-source highlighting and engraving-map refresh also share the main actor.
-A cold window still needs a staff-wide context/timeline on its worker. A
-per-CST prepared timeline cache would reduce repeated cold navigation across
-window boundaries; direct renderer-model generation could remove MusicXML
-import. Neither is needed for selection-only reuse, and both need broader
-semantic checks before replacing the existing adapter.
+### Collection navigation, note edits and chrome stability
+
+The follow-up investigation found two costs outside the earlier model timings:
+`SyntaxTree.collections` rediscovered every collection on each lookup, and
+`updateCollectionAnchor` created a new `VoiceMoments` timeline on every selection.
+On `as-the-wind3/electronics.ly`, the debug Core measured about 17 ms per
+collection lookup and 300 ms per cold anchor. Collections now belong to the
+immutable CST; timeline construction shares one lexical index and runs on
+`SelectionMomentWorker`, which retains its timeline until source revisions change.
+The follow-up debug measurements were 0.001 ms and 17 ms respectively; optimized
+measurements put cold anchor preparation at 0.74 ms, on its worker.
+
+The AppKit host now keeps the music view fixed during selection changes and
+uses prepared geometry for a native outline around selected notes/graces/rests.
+An offscreen run of 100 collection selections retained one music-view install
+and one layout; host load/layout/display calls measured 0.11 ms median versus
+0.27 ms before. These calls do not measure an entire window-server frame.
+The mode bar no longer resets its segment count and images for each key; the
+footer, meter icon, expression and accidental controls retain unchanged values.
+Intermediate TextKit selection callbacks cannot refresh the lens during an edit.
+
+`LensNotePreparationTests` covers consecutive collection pitch edits, exact
+inverse restoration and metered overflow rejection. `EngravingMapTests` covers
+composing separated known replacements before the background diff arrives.
+`SelectionMomentWorkerTests` checks anchor reuse and source invalidation;
+`SourcePresentationTests` checks Unicode UTF-16 decoration and missing engraving.
+XCTest still requires full Xcode; the following standalone checks work with the
+Command Line Tools and the Swift 6.4.1 toolchain.
+
+After `swift build --target PondsideUI`, compile/run the worker smoke driver:
+
+```sh
+bin="$(swift build --show-bin-path)"
+swiftc -swift-version 6 -parse-as-library -I "$bin" "$bin/PondsideCore.o" Sources/PondsideEngrave/LensNotePreparation.swift Sources/PondsideEngrave/SelectionMomentWorker.swift Sources/PondsideEngrave/SourcePresentation.swift scripts/lens-interaction-smoke.swift -o .build/lens-interaction-smoke
+.build/lens-interaction-smoke
+# Optional read-only root and voice arguments add timings on a real collection:
+.build/lens-interaction-smoke /path/to/score.ly /path/to/electronics.ly
+```
+
+The smoke checks sequential pitch intentions, byte-exact inverses, cancellation,
+strict meter overflow, Unicode decoration, composed page mappings and anchor
+invalidation. On an optimized Core and optimized worker driver, twenty pitch
+changes in the reference voice measured 3.82 ms median, 6.45 ms maximum for
+source/command/lens preparation, all off the main actor. Debug preparation was
+36.7 ms median. These measurements exclude renderer layout and TextKit mutation;
+use a release app when judging interaction latency.
+
+The offscreen AppKit harness verifies that repeated selections reuse the music
+surface/layout and that the mode bar remains selected on Notation:
+
+```sh
+swiftc -swift-version 6 -parse-as-library -target "$(uname -m)-apple-macos15.0" -I "$bin" "$bin/PondsideCore.o" "$bin"/SheetMusic*.o Sources/PondsideUI/Theme.swift Sources/PondsideUI/Lens/NotationLensSession.swift Sources/PondsideUI/Lens/LensModeBar.swift Sources/PondsideUI/Lens/LensScoreAdapter.swift Sources/PondsideUI/Lens/LensScoreHostView.swift Sources/PondsideEngrave/LensNotePreparation.swift scripts/lens-host-smoke.swift -o .build/lens-host-smoke
+cp -R "$bin/swift-sheet-music_SheetMusicLayoutApple.bundle" .build/
+.build/lens-host-smoke
+```
+
+It also checks eight successive pitch commands through model preparation, renderer
+layout and host installation, then writes `.build/lens-selection.png` for visual inspection and accepts the same
+optional root/voice arguments. Manually check rapid pitch/duration edits followed
+by Undo, Escape during preparation, source changes during a pending command,
+held arrows across window boundaries and graphics-icon/footer stability. The
+remaining main-actor boundaries are TextKit mutation and actual view installation;
+other score commands retain their existing source-edit path. A per-CST prepared
+lens timeline and direct renderer-model generation remain potential improvements
+for cold windows, with broader semantic checks required before replacing XML.
+
+In the release AppKit harness on the reference collection, selection calls
+measured 0.019 ms median (0.085 ms maximum); pitch command through preparation,
+layout and host installation measured 6.18 ms median (8.12 ms maximum). These
+include the renderer worker and host installation but exclude the document's
+TextKit mutation, autosave, and final window-server display. Audit-freshness
+checks now use retained CST identities, avoiding project-wide hashing on each
+accepted note edit. A full contract audit is still required after external edits
+and runs on its existing background worker.

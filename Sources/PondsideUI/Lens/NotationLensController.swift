@@ -78,8 +78,7 @@ final class NotationLensController: NSObject, NotationLensSession, NSPopoverDele
                !Self.sameLine(anchor.rect, popover.positioningRect) || anchor.rect.minY < popover.positioningRect.minY - 1 {
                 popover.positioningRect = anchor.rect
             }
-            card.layoutSubtreeIfNeeded()
-            host.centerTarget(animated: !enteringNotes && !Self.reduceMotion)
+            host.centerTarget(animated: false)
             return true
         }
         guard let anchor else { return false }
@@ -87,7 +86,7 @@ final class NotationLensController: NSObject, NotationLensSession, NSPopoverDele
         let host = LensScoreHostView()
         host.onLoad = { [weak self, weak host] in
             guard let self, let host, self.host === host else { return }
-            host.centerTarget(animated: !self.enteringNotes && !Self.reduceMotion)
+            host.centerTarget(animated: false)
         }
         host.onFailure = { [weak self] message in
             self?.dismiss(animated: false)

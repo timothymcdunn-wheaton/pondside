@@ -119,6 +119,8 @@ public struct SyntaxTree: Sendable {
     public let root: SyntaxNode
     public let notes: [NoteInfo]
     public let events: [MusicEvent]
+    /// Derived once with the CST, never rescanned during selection or rendering.
+    public let collections: [ScoreCollection]
     /// Places the parser had to recover: stray closers, unterminated blocks.
     public let issues: [Range<Int>]
     public let includes: [IncludeDirective]
@@ -141,6 +143,7 @@ public struct SyntaxTree: Sendable {
         self.root = root
         self.notes = parser.notes
         self.events = parser.events
+        self.collections = Self.scanCollections(root: root, bytes: bytes, events: parser.events)
         self.issues = parser.issues
         self.includes = parser.includes
         self.finalLanguage = parser.currentLanguage

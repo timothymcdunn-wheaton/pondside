@@ -23,15 +23,25 @@ public struct ScoreCollection: Sendable, Hashable {
 
 extension SyntaxTree {
     /// Every `\collection { … }` in the file, in source order.
-    public var collections: [ScoreCollection] {
+    static func scanCollections(root: SyntaxNode, bytes: [UInt8], events: [MusicEvent]) -> [ScoreCollection] {
         var found: [ScoreCollection] = []
         root.forEachNode { node in
+            guard !node.isLeaf else { return }
             let children = node.children.filter { !$0.kind.isTrivia }
-            for i in children.indices where children[i].kind == .command && string(children[i].range) == "\\collection" {
+            for i in children.indices where children[i].kind == .command && String(decoding: bytes[children[i].range], as: UTF8.self) == "\\collection" {
                 guard i + 1 < children.count, children[i + 1].kind == .sequential else { continue }
                 let braces = children[i + 1].range
                 let body = (braces.lowerBound + 1)..<max(braces.lowerBound + 1, braces.upperBound - 1)
-                let inside = events.indices.filter { body.contains(events[$0].range.lowerBound) }
+                var low = 0, high = events.count
+                while low < high {
+                    let mid = (low + high) / 2
+                    if events[mid].range.lowerBound < body.lowerBound { low = mid + 1 } else { high = mid }
+                }
+                var inside: [Int] = []
+                while low < events.count, events[low].range.lowerBound < body.upperBound {
+                    inside.append(low)
+                    low += 1
+                }
                 found.append(ScoreCollection(command: children[i].range.lowerBound..<braces.upperBound, body: body,
                                              events: inside, notes: inside.flatMap { events[$0].notes }))
             }
@@ -75,11 +85,14 @@ struct CollectionTimeline {
     init?(tree: SyntaxTree, root: SyntaxTree?, at offset: Int) {
         self.tree = tree
         let inCollections = tree.collections
+        let contextSource = LensContextScanner.Source(tree)
+        var simultaneous: [Range<Int>] = []
+        tree.root.forEachNode { if $0.kind == .simultaneous { simultaneous.append($0.range) } }
         func zero(_ e: Int) -> Bool {
             inCollections.contains { $0.body.contains(tree.events[e].range.lowerBound) }
         }
         func segment(body: Range<Int>, start: LensFraction, length: LensFraction?) -> Segment {
-            let context = LensContextScanner.scan(tree, block: body)
+            let context = LensContextScanner.scan(contextSource, block: body)
             var cursor = LensFraction.zero
             var list: [(Int, LensFraction, LensFraction, Bool)] = []
             for e in tree.events.indices where body.contains(tree.events[e].range.lowerBound) && !zero(e) {
@@ -92,9 +105,8 @@ struct CollectionTimeline {
                 cursor = cursor + d
             }
             var split = false
-            tree.root.forEachNode { node in
-                if node.kind == .simultaneous, body.contains(node.range.lowerBound),
-                   list.contains(where: { node.range.contains(tree.events[$0.0].range.lowerBound) }) { split = true }
+            for range in simultaneous where body.contains(range.lowerBound) {
+                if list.contains(where: { range.contains(tree.events[$0.0].range.lowerBound) }) { split = true }
             }
             return Segment(body: body, start: start, length: length,
                            events: list.map { (index: $0.0, onset: $0.1, duration: $0.2, splittable: $0.3) },

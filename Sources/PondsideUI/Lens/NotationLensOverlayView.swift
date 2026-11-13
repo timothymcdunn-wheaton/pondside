@@ -37,6 +37,8 @@ final class NotationLensOverlayView: NSView {
     /// Where ⇥ goes, for the footer ("graphics"); nil when nowhere.
     var tabTarget: String?
     var enteringNotes = false
+    private var displayedUnmetered: Bool?
+    private var displayedExpression: LensExpressionEntry?
 
     static let musicHeight: CGFloat = 136
 
@@ -159,10 +161,16 @@ final class NotationLensOverlayView: NSView {
         super.layout()
     }
 
-    func setDuration(_ value: String) { duration.value = DurationValue(text: value) ?? .quarter }
+    func setDuration(_ value: String) {
+        let parsed = DurationValue(text: value) ?? .quarter
+        if duration.value != parsed { duration.value = parsed }
+    }
 
     func setArmedAccidental(_ alteration: Int?) {
-        for hint in accidentalHints { hint.isArmed = hint.alteration == alteration }
+        for hint in accidentalHints {
+            let armed = hint.alteration == alteration
+            if hint.isArmed != armed { hint.isArmed = armed }
+        }
     }
 
     /// The same red notice as on the page: its caret marks the strip's
@@ -189,6 +197,8 @@ final class NotationLensOverlayView: NSView {
     /// The expression being typed: `\mf dol` then the completion in grey,
     /// and its keys. Replaces the duration and accidental hints meanwhile.
     func setExpressionEntry(_ value: LensExpressionEntry?) {
+        guard value != displayedExpression else { return }
+        displayedExpression = value
         entryPill.isHidden = value == nil
         inputGroup.isHidden = value != nil
         guard let value else { return }
@@ -214,6 +224,8 @@ final class NotationLensOverlayView: NSView {
     }
 
     func setUnmetered(_ enabled: Bool) {
+        guard displayedUnmetered != enabled else { return }
+        displayedUnmetered = enabled
         meterIcon.image = NSImage(systemSymbolName: enabled ? "infinity" : "metronome", accessibilityDescription: enabled ? "Unmetered entry" : "Metered entry")
         meterIcon.contentTintColor = enabled ? Theme.warning : Theme.glassSecondaryText
         meterGroup.toolTip = enabled ? "Unmetered entry · ⌥U · | finishes the bar" : "Metered entry · ⌥U"
@@ -225,7 +237,8 @@ final class NotationLensOverlayView: NSView {
         // An edit's lens closes on the next render; say how to keep it.
         let tab = tabTarget.map { "  ⇥ \($0)" } ?? ""
         let keys = (explicit ? "←→ step" : "⌘L keep open  ←→ step") + tab + (enteringNotes ? "  ⎋ close" : "  ⎋ enter notes")
-        footer.stringValue = "\(fileLabel)\(staff) · \(bars)    \(keys)"
+        let footerText = "\(fileLabel)\(staff) · \(bars)    \(keys)"
+        if footer.stringValue != footerText { footer.stringValue = footerText }
         let unsupported = lens.unsupported
         badge.stringValue = unsupported.isEmpty ? "" : "ⓘ"
         badge.toolTip = unsupported.isEmpty ? nil : "Not shown in the lens: " + unsupported.joined(separator: " · ")
