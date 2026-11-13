@@ -2,6 +2,65 @@ import XCTest
 @testable import PondsideCore
 
 final class UnmeteredInputPlanTests: XCTestCase {
+    private func emptyMeasure(_ body: String = "\\barNumberCheck #2 s4*7") throws -> ([StructuralEditing.File], Int) {
+        let text = "\\score { \\new Staff { \\time 7/4 c'4*7 | \(body) } }"
+        var files = [StructuralEditing.File(id: "score.ly", tree: SyntaxTree(text))]
+        files[0].tree = SyntaxTree(try StructuralEditing.migrate(files, root: "score.ly", sharedBreaks: true).flatMap(\.edits).apply(to: text))
+        let last = try XCTUnwrap(StructuralEditing.measures(in: files[0].tree).last)
+        let anchor = try XCTUnwrap(files[0].tree.events.indices.first { last.body.contains(files[0].tree.events[$0].range.lowerBound) })
+        return (files, anchor)
+    }
+
+    func testFreshUnmeteredMeasureReplacesFullBarSkipInsteadOfAppendingAfterIt() throws {
+        let (files, anchor) = try emptyMeasure()
+        let result = try UnmeteredInputPlan.prepare([.insert(step: 0, duration: .quarter, octave: nil, accidental: nil, replacingEmptyMeasure: true)],
+            files: files, root: "score.ly", active: "score.ly", anchor: anchor)
+        let tree = result.files[0].tree
+        let last = try XCTUnwrap(StructuralEditing.measures(in: tree).last)
+        let body = tree.string(last.body)
+        XCTAssertFalse(body.contains("s4*7"), body)
+        XCTAssertTrue(body.contains("\\barNumberCheck #2"), body)
+        XCTAssertTrue(body.contains("c'4"), body)
+        XCTAssertEqual(StructuralEditing.contentMeter(in: tree, measure: last)?.wholeNotes, LensFraction(1, 4))
+        try StructuralEditing.verifyLengths(result.files, root: "score.ly")
+        var replay = files[0].tree.text
+        for change in result.changes { replay = change.edits.apply(to: replay) }
+        XCTAssertEqual(replay, tree.text)
+    }
+
+    func testExplicitSkipAnchorKeepsItsTime() throws {
+        let (files, anchor) = try emptyMeasure()
+        let result = try UnmeteredInputPlan.prepare([.insert(step: 0, duration: .quarter, octave: nil, accidental: nil)],
+            files: files, root: "score.ly", active: "score.ly", anchor: anchor)
+        let tree = result.files[0].tree
+        XCTAssertTrue(tree.string(try XCTUnwrap(StructuralEditing.measures(in: tree).last).body).contains("s4*7 c'4"))
+        try StructuralEditing.verifyLengths(result.files, root: "score.ly")
+    }
+
+    func testBurstReplacesEmptyFillerOnlyOnce() throws {
+        let (files, anchor) = try emptyMeasure("s2 s4*5")
+        let requests = [0, 1, 2].map { UnmeteredInputPlan.Request.insert(step: $0, duration: .quarter, octave: nil, accidental: nil, replacingEmptyMeasure: true) }
+        let result = try UnmeteredInputPlan.prepare(requests, files: files, root: "score.ly", active: "score.ly", anchor: anchor)
+        let tree = result.files[0].tree
+        let last = try XCTUnwrap(StructuralEditing.measures(in: tree).last)
+        let events = tree.events.filter { last.body.contains($0.range.lowerBound) }
+        XCTAssertEqual(events.filter(\.isPitched).count, 3)
+        XCTAssertTrue(events.filter { $0.kind == .spacer }.allSatisfy { tree.string($0.range) == "s1*0" })
+        try StructuralEditing.verifyLengths(result.files, root: "score.ly")
+    }
+
+    func testMarkedSkipsAndCueTimingAreNotEmptyFillers() throws {
+        for body in ["s4*7-\\markup { hold }", "s4*0\\ecue \"1\" s4*7"] {
+            let (files, _) = try emptyMeasure()
+            let original = files[0].tree
+            let measure = try XCTUnwrap(StructuralEditing.measures(in: original).last)
+            let tree = SyntaxTree([TextEdit(measure.body, " " + body + " ")].apply(to: original.text))
+            let changed = try XCTUnwrap(StructuralEditing.measures(in: tree).last)
+            let anchor = try XCTUnwrap(tree.events.indices.first { changed.body.contains(tree.events[$0].range.lowerBound) })
+            XCTAssertNil(StructuralEditing.emptyEntryFillers(in: tree, at: anchor))
+        }
+    }
+
     func testBurstResizesContractAndKeepsInputOrder() throws {
         let source = "\\score { \\new Staff { \\time 4/4 c'1 | d'1 } }"
         var files = [StructuralEditing.File(id: "score.ly", tree: SyntaxTree(source))]

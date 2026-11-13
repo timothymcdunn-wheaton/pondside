@@ -202,3 +202,10 @@ alone before writing, bad guards, concurrent source revisions, rollback
 after a later write failure, role scope, and tool discovery/routing.
 These tests use temporary scores and need no LilyPond. They still require
 XCTest and a full Xcode toolchain on macOS.
+
+Unmetered entry regressions cover imported full-bar skip filler next to a
+bar-number check, explicit skip insertion, repeated entry, guarded marks/cues
+and chronological source-edit replay. Lens tests cover selectable skip
+rests, navigation and edit targets, silent measures with multiple skips,
+and unchanged collection timing/source mappings. The muted skip rests are
+a lens-only editing aid; no LilyPond source or engraving glyph is added.

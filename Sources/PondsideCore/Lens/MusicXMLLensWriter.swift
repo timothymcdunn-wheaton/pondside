@@ -24,6 +24,7 @@ struct MusicXMLLensWriter {
     private(set) var hosts: [LensGraceHost] = []
     /// The collection notes written as stemless timed notes.
     private(set) var timedCollections: [LensTimedCollectionNote] = []
+    private(set) var spacers: [LensSpacer] = []
     /// What each of those takes from the skip after its collection.
     static let collectionSliver = LensFraction(1, 128)
     private var voices: [Int: VoiceState] = [:]
@@ -58,7 +59,7 @@ struct MusicXMLLensWriter {
             previousClef = clef
             previousKey = key
 
-            let sounding = measure.events.filter { !$0.isSpacer }
+            let sounding = measure.events.filter { !$0.isSpacer || !$0.duration.isZero }
             if sounding.isEmpty {
                 out += "      <note><rest measure=\"yes\"/><duration>\(units(measure.length))</duration><voice>1</voice></note>\n"
             }
@@ -102,7 +103,27 @@ struct MusicXMLLensWriter {
                         clefInVoice = event.clef
                     }
                     if event.isSpacer {
-                        advance(to: cursor + event.duration)
+                        let end = cursor + event.duration
+                        if written < end, waitingGraces {
+                            // The importer needs a pitched parent for graces;
+                            // keep a tiny hidden host, then show the skip's rest.
+                            let length = min(end - written, Self.collectionSliver)
+                            out += host(length, measure: measure.index, voice: voice, chords: &chords, key: key)
+                            written = written + length
+                            waitingGraces = false
+                        }
+                        if written < end {
+                            spacers.append(LensSpacer(sourceEvent: event.sourceEvent, measureIndex: measure.index,
+                                                      voiceIndex: voice, chordIndex: chords))
+                            var rest = event
+                            rest.isSpacer = false
+                            rest.isRest = true
+                            let remaining = end - written
+                            out += note(rest, voice: voice, key: key, accidentals: &accidentals,
+                                        lent: event.duration - remaining)
+                            chords += 1
+                            written = end
+                        }
                     } else if event.isMeasureRest {
                         out += "      <note><rest measure=\"yes\"/><duration>\(units(measure.length))</duration><voice>\(voice + 1)</voice></note>\n"
                         chords += 1
@@ -142,9 +163,9 @@ struct MusicXMLLensWriter {
                         if timed {
                             chords += 1
                             written = written + Self.collectionSliver
-                            // The skip after it as a hidden chord too, so the
-                            // next collection stands at its own moment.
-                            if timedRun == 0 { waitingGraces = true }
+                            // The following skip's visible editing rest now
+                            // holds the space; timed notes need no grace host.
+                            if timedRun == 0 { waitingGraces = false }
                         } else if !text.isEmpty {
                             if event.isGrace {
                                 waitingGraces = true

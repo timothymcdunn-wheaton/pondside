@@ -14,6 +14,12 @@ enum LensScoreAdapter {
     static func score(for lens: LensScoreWindow) throws -> Score {
         var score = try MusicXMLParser.parse(Data(lens.xml.utf8))
         hideGraceHosts(lens, in: &score)
+        for spacer in lens.spacers {
+            guard let at = chordElement(spacer.chordIndex, voice: spacer.voiceIndex, measure: spacer.measureIndex, in: lens, score: score) else { continue }
+            updateChord(in: &score, measure: spacer.measureIndex, slot: at.slot, index: at.index) {
+                $0.elementProperties.color = ScoreColor(red: 135, green: 139, blue: 145)
+            }
+        }
         preserveWrittenAccidentals(lens, in: &score)
         // Before anything that records element indices (tuplets): each
         // dynamic is a voice element of its own, just before its chord.
@@ -155,6 +161,9 @@ enum LensScoreAdapter {
     /// found by counting chords (a rest is an empty chord) in the voice's
     /// slot, not by trusting indices.
     static func element(of event: LensEvent, in lens: LensScoreWindow, score: Score) -> (slot: Int, index: Int)? {
+        if event.isSpacer, let spacer = lens.spacers.first(where: { $0.sourceEvent == event.sourceEvent }) {
+            return chordElement(spacer.chordIndex, voice: spacer.voiceIndex, measure: spacer.measureIndex, in: lens, score: score)
+        }
         if event.isCollection {
             guard let timed = lens.timedCollections.first(where: { $0.sourceEvent == event.sourceEvent }) else { return nil }
             return chordElement(timed.chordIndex, voice: timed.voiceIndex, measure: timed.measureIndex, in: lens, score: score)
@@ -168,6 +177,7 @@ enum LensScoreAdapter {
         // The writer's own chords (hosts, timed collection notes) don't count.
         let auxiliary = Set(lens.graceHosts.filter { $0.measureIndex == event.measureIndex && $0.voiceIndex == event.voiceIndex }.map(\.chordIndex))
             .union(lens.timedCollections.filter { $0.measureIndex == event.measureIndex && $0.voiceIndex == event.voiceIndex }.map(\.chordIndex))
+            .union(lens.spacers.filter { $0.measureIndex == event.measureIndex && $0.voiceIndex == event.voiceIndex }.map(\.chordIndex))
         var seen = 0, chords = -1
         for (index, element) in voices[slot].elements.enumerated() {
             guard case .chord = element else { continue }

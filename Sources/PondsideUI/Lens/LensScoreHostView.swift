@@ -293,7 +293,7 @@ private actor LensLayoutWorker {
     private var count = 0
 
     nonisolated static func sameMusic(_ a: LensScoreWindow, _ b: LensScoreWindow) -> Bool {
-        a.xml == b.xml && a.slurs == b.slurs && a.tuplets == b.tuplets
+        a.xml == b.xml && a.spacers == b.spacers && a.slurs == b.slurs && a.tuplets == b.tuplets
             && a.dynamics == b.dynamics && a.hairpins == b.hairpins
             && a.tremolos == b.tremolos && a.reachesEnd == b.reachesEnd
             && a.events.map { $0.notes.map(\.forcesAccidental) } == b.events.map { $0.notes.map(\.forcesAccidental) }

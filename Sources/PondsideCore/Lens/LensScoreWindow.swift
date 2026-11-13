@@ -22,6 +22,8 @@ public struct LensEvent: Sendable, Hashable {
     public var ordinal: Int
     public var notes: [LensNote]
     public var isRest: Bool
+    /// An invisible LilyPond skip, displayed as a muted editing rest.
+    public var isSpacer = false
     public var isGrace: Bool
     public var isTarget: Bool
     /// A note of a `\collection` (a grace too): the lens draws, marks and
@@ -127,6 +129,14 @@ public struct LensTimedCollectionNote: Sendable, Hashable {
     public var chordIndex: Int
 }
 
+/// A visible rest used only to select an otherwise invisible skip in the lens.
+public struct LensSpacer: Sendable, Hashable {
+    public var sourceEvent: Int
+    public var measureIndex: Int
+    public var voiceIndex: Int
+    public var chordIndex: Int
+}
+
 /// A few measures of one staff around the selection, as MusicXML.
 public struct LensScoreWindow: Sendable {
     public var xml: String
@@ -147,6 +157,7 @@ public struct LensScoreWindow: Sendable {
     public var graceHosts: [LensGraceHost] = []
     /// Collection notes written as timed, stemless notes.
     public var timedCollections: [LensTimedCollectionNote] = []
+    public var spacers: [LensSpacer] = []
     /// What the lens can't show faithfully, for a badge.
     public var unsupported: [String]
     public var targetEvent: Int
@@ -299,7 +310,7 @@ public enum LensScoreBuilder {
             if let open = openTuplets.removeValue(forKey: voice) { tuplets.append(open.span) }
         }
         for measure in measures {
-            for event in measure.events where !event.isSpacer || (measure.events.allSatisfy { $0.isSpacer } && event.sourceEvent == measure.events.first?.sourceEvent) {
+            for event in measure.events where !event.isSpacer || !event.duration.isZero || (measure.events.allSatisfy { $0.isSpacer } && event.sourceEvent == measure.events.first?.sourceEvent) {
                 let index = events.count
                 if !event.isGrace {
                     let innermost = event.tuplets.last
@@ -329,6 +340,7 @@ public enum LensScoreBuilder {
                     isTarget: event.sourceEvent == target
                 )
                 made.isCollection = event.isCollection
+                made.isSpacer = event.isSpacer
                 events.append(made)
             }
         }
@@ -348,6 +360,7 @@ public enum LensScoreBuilder {
         window.tuplets = tuplets.sorted { $0.start < $1.start }
         window.tremolos = tremolos
         window.graceHosts = writer.hosts
+        window.spacers = writer.spacers
         window.timedCollections = writer.timedCollections
         (window.dynamics, window.hairpins) = dynamicMarks(events, tree: tree, reachesEnd: window.reachesEnd)
         return window

@@ -2347,3 +2347,20 @@ the step and ⌥↓ doubles it, from 1/128 to a whole note. Holding ⌥ shows
 with a visible line also teaches ⌥←/→ without holding the modifier.
 The transport stamp follows this transient position. Selecting different
 music returns the line to that selection; navigation never edits the score.
+
+### Empty unmetered entry and skip selection
+
+Finishing an unmetered bar places an entry cursor in the next silent
+measure. Its first note replaces plain full-bar skip/rest filler (including
+imported `s4*7` beside `\barNumberCheck`) with a zero-length `s1*0` anchor.
+Commands and comments stay in place; subsequent notes extend the new music.
+An explicitly selected timed skip retains its duration, and marked skips,
+cue carriers and collections are never treated as empty filler.
+
+The Notation Lens shows timed `s` events as muted rests, only in the editing
+view. Clicking them or stepping with arrows selects the original skip, so
+duration, Delete and clipboard commands operate on its source. The footer
+identifies a selected Skip (s). The engraving remains unchanged. Zero-length
+empty-measure anchors keep their existing entry behavior; once a measure
+contains music they stay hidden. Collections retain their exact lens timing
+and source mappings while the surrounding skips become selectable.
