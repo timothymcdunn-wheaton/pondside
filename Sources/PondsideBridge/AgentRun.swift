@@ -217,7 +217,7 @@ public struct AgentRun: Sendable {
         let t = tool.lowercased()
         if t.contains("patch_audit") { return "checking" }
         if t.contains("patch_migrate") { return "migrating" }
-        if t.contains("score_context") { return "reading the score" }
+        if t.contains("score_context") || t.hasSuffix("read_source") { return "reading the score" }
         if t.hasSuffix("cues") { return "reading cues" }
         if t.hasSuffix("check") { return "checking the score" }
         if ["edit", "edit_files", "multiedit", "write", "apply_patch", "patch"].contains(where: t.hasSuffix) { return "editing" }
@@ -561,7 +561,7 @@ public struct AgentRun: Sendable {
             \(context)
             \(targetLine)
             Code in it is numbered as in its file (`412| ` is not part of the line), fresh as of now. \
-            Use edit_files for structural changes across files; otherwise one atomic MCP edit per file, with from_line/to_line for every hunk (all ranges refer to \
+            For structural changes, use read_source with root to list current score files, then file/from_line/to_line to read missing shared definitions, voice wrappers and layout anchors (follow next_line). Use edit_files for structural changes across files; otherwise one atomic MCP edit per file, with from_line/to_line for every hunk (all ranges refer to \
             the same pre-edit snapshot; inserted lines do not renumber other hunks). No native Edit/Write. \
             The reply includes the engraving, new_diagnostics and vector verification; repair a no-op or \
             outside change before responding. No renders, images or shell.
@@ -584,7 +584,7 @@ public struct AgentRun: Sendable {
             Be quick: the context has the graphic's definition, drawing code, short direct helpers in full \
             and other dependencies by exact range, numbered as in their files (`412| ` is a prefix, not part \
             of the line). `section_support` says which window helpers exist and where to insert missing ones; \
-            do not search for them. Use edit_files for structural changes across files; otherwise use edit for one atomic MCP edit per file
+            do not search for them. For structural changes, use read_source with root to list current score files, then file/from_line/to_line to read missing shared definitions, voice wrappers and layout anchors (follow next_line). Use edit_files for structural changes across files; otherwise use edit for one atomic MCP edit per file
             (root: \(score.path) for an .ily) without reading the files again: from_line/to_line for every hunk, optionally with its numbered old text as a \
             guard; no native Edit/Write. All ranges refer to the same pre-edit snapshot, so inserted lines \
             do not renumber other hunks. It returns the engraving, new_diagnostics and vector verification: \
@@ -621,7 +621,7 @@ public struct AgentRun: Sendable {
     static func notesPrompt(request: String, context: String, score: URL, followUp: Bool) -> String {
         let edits = """
         Code in the context is numbered as in its file (`412| ` is not part of the line), fresh as of now. \
-        Use edit_files for structural changes across files; otherwise one atomic MCP edit per file (root: \(score.path) for an .ily), with from_line/to_line for every \
+        For structural changes, use read_source with root to list current score files, then file/from_line/to_line to read missing shared definitions, voice wrappers and layout anchors (follow next_line). Use edit_files for structural changes across files; otherwise one atomic MCP edit per file (root: \(score.path) for an .ily), with from_line/to_line for every \
         hunk, without reading the files again; all ranges refer to the same pre-edit snapshot, so inserted \
         lines do not renumber other hunks. No native Edit/Write. The reply includes the engraving and \
         new_diagnostics: fix any new diagnostic before responding. No renders, images or shell.

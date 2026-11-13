@@ -209,3 +209,10 @@ and chronological source-edit replay. Lens tests cover selectable skip
 rests, navigation and edit targets, silent measures with multiple skips,
 and unchanged collection timing/source mappings. The muted skip rests are
 a lens-only editing aid; no LilyPond source or engraving glyph is added.
+
+`SourceReadTests` covers current include-graph discovery, paginated exact source
+(including Unicode, CRLF and trailing blank lines), unrelated/symlink target
+refusal, range bounds, role scope and MCP routing for `read_source`. These
+reads must reconstruct the original file without writing it. Use the bundled
+CLI tool list to verify both `read_source` and `edit_files` after rebuilding
+the app; bridge compilation alone does not refresh an older app bundle.

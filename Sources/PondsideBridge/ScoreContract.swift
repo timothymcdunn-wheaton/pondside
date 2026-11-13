@@ -27,6 +27,9 @@ public enum ScoreContract {
     belongs at the END of the preceding definition. When shared breaks are enabled, do not insert
     local \\break or \\pageBreak commands in voices. Do not insert local \\time, \\partial,
     \\cadenzaOn/Off, \\noBreak or \\noPageBreak into managed measure bodies.
+    Use `read_source` with root to list current .ly/.ily files in the include graph, then add
+    file and optional from_line/to_line to read missing source. Follow next_line for more.
+    This reads disk source; use exact text guards and re-read if an edit reports stale source.
     Coordinate structural changes across all affected files in one transaction using `edit_files`
     with the root score and a files array of {file, edits}; every hunk uses its pre-edit snapshot.
 

@@ -370,7 +370,7 @@ offered.
 | Role | Tools it doesn't see |
 |---|---|
 | `graphics` | `patch_context`, `patch_doc`, `patch_note`, `patch_check`, `sc_lexicon_*`, `patch_migrate`, `mix` |
-| `patch` | `check`, `query`, `render`, `lexicon_*`, `graphic_preview`, `graphic_insert`, `patch_migrate`, `mix` |
+| `patch` | `read_source`, `edit_files`, `check`, `query`, `render`, `lexicon_*`, `graphic_preview`, `graphic_insert`, `patch_migrate`, `mix` |
 
 For a bar split, submit the changed shared definitions and the corresponding
 wrappers in every voice together through `edit_files`. Preserve the original
@@ -435,6 +435,7 @@ LilyPond files; use history reads and normal scoped edits for other text.
 | `history_list` | `file` (root `.ly`), `limit?` (1–100; default 20) | `{ checkpoints: [{ revision, date, message }] }`, newest first; empty when no checkpoints exist |
 | `history_read` | `file`, `revision`, `path?` | with no `path`: `{ revision, files }`, paths relative to the score's folder; with a `path`: `{ revision, path, text }`, including a file since deleted from disk |
 | `history_diff` | `file`, `from`, `to?`, `path?` | `{ diff }`, a unified diff between checkpoints, or from `from` to current disk contents if `to` is omitted; `path` optionally selects one file |
+| `read_source` | `root`, `file?`, `from_line?`, `to_line?` | with root only: current `.ly`/`.ily` include-graph paths, line counts and unresolved includes. With file: exact disk `text`, `numbered` lines, range, total line count and `next_line` (null at EOF). Defaults to 200 lines, maximum 500 per call. Read missing shared definitions, every voice and layout anchors before `edit_files`; use text as an exact old guard. Score agent only, read-only, no engraving. |
 | `query` | `file`, `from_line?`, `to_line?` | events in order: `{ kind, text, line, character, pitches, duration, explicitDuration }` |
 | `render` | `file`, `format?` (`pdf`·`svg`·`png`), `out?` | `{ files }` |
 | `cues` | `file`, `rate?` | cues.json (below) |

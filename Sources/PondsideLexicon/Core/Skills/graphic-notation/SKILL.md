@@ -450,3 +450,13 @@ a skill already says.
 One line: the section, the numbers, and that the rest is untouched, e.g.
 "Bars 12-16 (30% of system 2 to 60% of system 3): grains 2×, 2-space ramps;
 the other systems and the rest of 15-16 unchanged."
+
+## Reading source for coordinated edits
+
+When the supplied context omits shared definitions, other voices or layout
+anchors needed for a structural change, call `read_source` with `root` to
+list the score’s current `.ly`/`.ily` include graph. Add `file` and optional
+`from_line`/`to_line` to read exact source and numbered lines; follow
+`next_line` until the required source is complete. Use `text` for exact
+`old` guards. This tool needs no shell or native file access. Submit the
+shared definitions and every affected voice together with `edit_files`.

@@ -134,3 +134,13 @@ including `.ly`/`.ily`, `.scd` patches, custom dependencies and notes; binaries,
 generated files and Pondside configuration are excluded. Older checkpoints
 may contain only score files. Apply any requested change through `edit` and
 keep the same role, selection scope and file contracts.
+
+## Reading source for coordinated edits
+
+When the supplied context omits shared definitions, other voices or layout
+anchors needed for a structural change, call `read_source` with `root` to
+list the score’s current `.ly`/`.ily` include graph. Add `file` and optional
+`from_line`/`to_line` to read exact source and numbered lines; follow
+`next_line` until the required source is complete. Use `text` for exact
+`old` guards. This tool needs no shell or native file access. Submit the
+shared definitions and every affected voice together with `edit_files`.
