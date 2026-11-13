@@ -20,6 +20,20 @@ final class CodexAgentTests: XCTestCase {
         XCTAssertFalse(args.contains("--dangerously-bypass-approvals-and-sandbox"))
         XCTAssertEqual(args.last, "change the cue")
     }
+    func testGraphicsCodexReceivesCoordinatedEditsOnFreshAndResumedTurns() {
+        for session: String? in [nil, "thread-123"] {
+            let args = agent.arguments(prompt: "split the bar", folder: URL(fileURLWithPath: "/score"),
+                                       pondside: "/pondside", session: session, role: .graphics)
+            let server = args.first { $0.hasPrefix("mcp_servers=") }
+            XCTAssertTrue(server?.contains("args=[\"mcp\",\"--role\",\"graphics\"]") == true)
+            XCTAssertFalse(server?.contains("enabled_tools") == true)
+            XCTAssertFalse(server?.contains("disabled_tools") == true)
+            XCTAssertTrue(MCPServer.tools(for: .graphics).contains { $0.name == "edit_files" })
+        }
+        let tool = #"{"type":"item.started","item":{"type":"mcp_tool_call","server":"pondside","tool":"edit_files","status":"in_progress"}}"#
+        XCTAssertEqual(agent.activity(tool[...]), "editing")
+    }
+
     func testResumeUsesTheExplicitThread() {
         let args = agent.arguments(prompt: "again", folder: URL(fileURLWithPath: "/score"), pondside: "/pondside", session: "thread-123")
         XCTAssertEqual(Array(args.prefix(2)), ["exec", "resume"])

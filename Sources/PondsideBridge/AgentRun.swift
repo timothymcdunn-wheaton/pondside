@@ -220,7 +220,7 @@ public struct AgentRun: Sendable {
         if t.contains("score_context") { return "reading the score" }
         if t.hasSuffix("cues") { return "reading cues" }
         if t.hasSuffix("check") { return "checking the score" }
-        if ["edit", "multiedit", "write", "apply_patch", "patch"].contains(where: t.hasSuffix) { return "editing" }
+        if ["edit", "edit_files", "multiedit", "write", "apply_patch", "patch"].contains(where: t.hasSuffix) { return "editing" }
         if ["grep", "glob", "search", "list", "ls"].contains(where: t.hasSuffix) { return "searching" }
         if t.hasSuffix("read") { return "reading" }
         if t.hasSuffix("bash") { return "running a command" }

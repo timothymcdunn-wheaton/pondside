@@ -54,6 +54,39 @@ final class ScoreEditTransactionTests: XCTestCase {
         XCTAssertEqual(StructuralEditing.measures(in: part).count, 6)
     }
 
+    func testBarSplitRequiresSharedDefinitionsAndEveryVoiceTogether() async throws {
+        let (dir, files) = try fixture()
+        let proposed = files.map { file in
+            var edits: [TextEdit] = []
+            for measure in StructuralEditing.measures(in: file.tree) {
+                let pitched = file.tree.string(measure.body).contains("c'1")
+                edits.append(TextEdit(measure.body, pitched ? " c'2~ " : " s1*0 "))
+                edits.append(.insert(pitched
+                    ? #" | \pondsideMeasure \pondsideBarB { c'2 }"#
+                    : #" | \pondsideMeasure \pondsideBarB { s1*0 }"#,
+                    at: measure.invocation.upperBound))
+            }
+            let text = edits.apply(to: file.tree.text).replacingOccurrences(
+                of: #"pondsideBarA = { \time 4/4 s1*4/4 }"#,
+                with: #"pondsideBarA = { \time 2/4 s1*2/4 }"# + "\n" + #"pondsideBarB = { \time 2/4 s1*2/4 }"#)
+            return StructuralEditing.File(id: file.id, tree: SyntaxTree(text))
+        }
+        let changes = proposed.map { file in StructuralEditing.Change(file: file.id,
+            edits: [TextEdit(0..<files.first { $0.id == file.id }!.tree.text.utf8.count, file.tree.text)]) }
+        let server = MCPServer(project: dir, role: .graphics)
+        for change in changes {
+            await refuses { _ = try await server.prepareScoreEdits(self.request(files, [change])) }
+        }
+        let plan = try await server.prepareScoreEdits(request(files, changes))
+        try ProjectSourceTransaction.replace(expected: plan.revisions, replacements: plan.replacements)
+        let root = SyntaxTree(try String(contentsOfFile: files[0].id, encoding: .utf8))
+        let voices = SyntaxTree(try String(contentsOfFile: files[1].id, encoding: .utf8))
+        XCTAssertEqual(StructuralEditing.names(in: root), ["pondsideBarA", "pondsideBarB"])
+        XCTAssertEqual(StructuralEditing.time(in: root, name: "pondsideBarA"), .init(beats: 2, beatType: 4))
+        XCTAssertEqual(StructuralEditing.measures(in: voices).map(\.name),
+                       ["pondsideBarA", "pondsideBarB", "pondsideBarA", "pondsideBarB"])
+    }
+
     func testLaterBadGuardAndConcurrentVoiceChangeLeaveFilesUntouched() async throws {
         let (dir, files) = try fixture()
         let changes = try StructuralEditing.insertMeasures(after: "pondsideBarA", count: 2,
