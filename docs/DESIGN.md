@@ -2337,3 +2337,13 @@ writes until repaired, including in loaded dependencies. Contract validation
 runs the same structural check before its existing performance checks. The
 app opens a separate syntax sheet with Open Source at the reported line;
 ordinary patch migration and its agent picker remain for balanced source.
+
+### Metrical position grid
+
+With the score focused, ⌥←/→ moves the dashed metrical position line by
+an eighth note by default, including between engraved events. ⌥↑ halves
+the step and ⌥↓ doubles it, from 1/128 to a whole note. Holding ⌥ shows
+`▦ 1/8` (the current step) and arrow hints in the status bar; a selection
+with a visible line also teaches ⌥←/→ without holding the modifier.
+The transport stamp follows this transient position. Selecting different
+music returns the line to that selection; navigation never edits the score.

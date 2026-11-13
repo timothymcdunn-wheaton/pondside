@@ -31,6 +31,12 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     private var playbackPaused = false
     /// Where the selection starts, for the transport's stamp when not playing.
     private var selectionMoment: LensFraction?
+    /// Transient navigation only; selecting different music returns to its onset.
+    private var gridMoment: LensFraction?
+    private var gridSelectionFile: URL?
+    private var gridSelectionRanges: [Range<Int>] = []
+    private var gridDenominator = 8
+    private var optionGridHeld = false
     private var playheadTrack: PlayheadTrack?
     private var playheadStart: Double = 0
     private var playheadSystem: (page: Int, top: Double, bottom: Double)?
@@ -428,6 +434,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
                 self.panes.collapseBar.refresh()
                 self.statusBar.clearTeachingTip()
                 self.shiftChanged(isDown: false)
+                self.optionGridHeld = false
                 self.updateHints()
             }
         }
@@ -984,6 +991,12 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
 
     private func refreshHighlight(reveal: Bool) {
         mouseInsertion = nil
+        let gridRanges = selectionRangesUTF8()
+        if gridSelectionFile != activeFile.url || gridSelectionRanges != gridRanges {
+            gridMoment = nil
+            gridSelectionFile = activeFile.url
+            gridSelectionRanges = gridRanges
+        }
         defer {
             updateCollectionAnchor()
             scheduleEmptyCollectionCheck()
@@ -1484,15 +1497,18 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
                 moment = moments.event(file: file, index: first)?.onset
             }
         }
+        moment = gridMoment ?? moment
         selectionMoment = moment
         updateTransportPosition()
         guard let moment else {
             canvas.setCollectionAnchor(nil, reveal: false)
+            updateHints()
             return
         }
         // The map may be the previous engraving's for a moment after a new
         // one lands; it is close, and replaced as soon as it's built.
         canvas.setCollectionAnchor(momentMap?.position(at: moment), reveal: true)
+        updateHints()
     }
 
     /// Bars, beats and seconds of the latest timing log, for the line's stamp.
@@ -2549,6 +2565,12 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
             ])
             return
         }
+        if optionGridHeld, window?.firstResponder === canvas, !canvas.legendArranging, !noteInput.isBuffering {
+            var gridHints = [Hint("⌥↑ ↓", "▦ 1/\(gridDenominator)")]
+            if canvas.collectionAnchor != nil { gridHints.append(Hint("⌥← →", "┆")) }
+            statusBar.setHints(gridHints)
+            return
+        }
         var hints: [Hint]
         let learning = KeyTeacher.shared.learning
         if canvas.legendArranging {
@@ -2565,6 +2587,9 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         } else {
             hints = ScoreHints.hints(for: hintSelection, learning: learning)
             if hasSelection, !learning.isLearned(Self.shiftLayerID) { hints.append(Hint("hold ⇧", "more")) }
+        }
+        if hasSelection, canvas.collectionAnchor != nil, window?.firstResponder === canvas {
+            hints.insert(Hint("⌥← →", "┆"), at: 0)
         }
         if case .errors = score.status { hints.insert(Hint("Next Error", "in the status bar jumps to the source"), at: 0) }
         if canvas.legendInView || activeFile.url.lastPathComponent == FrontMatter.fileName {
@@ -3492,10 +3517,34 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         if event.type == .flagsChanged {
             help.optionChanged(isDown: flags == .option)
             shiftChanged(isDown: flags.subtracting([.capsLock, .numericPad, .function]) == .shift)
+            optionGridHeld = flags.subtracting([.capsLock, .numericPad, .function]) == .option
+            updateHints()
             return false
         }
         help.optionChanged(isDown: false)
         shiftChanged(isDown: false)
+        optionGridHeld = flags.subtracting([.capsLock, .numericPad, .function]) == .option
+        if optionGridHeld, window.firstResponder === canvas, !noteInput.isBuffering,
+           !canvas.legendArranging, let key = event.specialKey {
+            switch key {
+            case .upArrow:
+                gridDenominator = min(128, gridDenominator * 2)
+            case .downArrow:
+                gridDenominator = max(1, gridDenominator / 2)
+            case .leftArrow, .rightArrow:
+                guard let start = gridMoment ?? selectionMoment, let momentMap else { return false }
+                let step = LensFraction(1, gridDenominator)
+                let next = max(.zero, key == .rightArrow ? start + step : start - step)
+                guard let position = momentMap.position(at: next) else { return true }
+                gridMoment = next
+                selectionMoment = next
+                canvas.setCollectionAnchor(position, reveal: true)
+                updateTransportPosition()
+            default: return false
+            }
+            updateHints()
+            return true
+        }
         if hasPendingNoteInput, event.charactersIgnoringModifiers?.lowercased() == "z", flags.contains(.command) {
             requestNoteHistory(redo: flags.contains(.shift))
             return true
