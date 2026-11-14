@@ -125,6 +125,7 @@ final class ScoreCanvasView: NSView {
     /// Replaces the pages, cross-fading so a recompile never flickers.
     func setPages(_ newPages: [EngravedPage]) {
         lastInserted = nil
+        meterHidden = []
         playhead = nil
         graphicSectionSelection = nil
         sectionDrag = nil
@@ -833,14 +834,78 @@ final class ScoreCanvasView: NSView {
         case .timeField(let text):
             v.ghosts.append(.bracket(x0: a.minX - 0.4 * space, x1: x1 + 0.6 * space, y: middle - 5 * space, text: text, space: space))
         case .syncLine:
-            // Through every staff of this system: staves stacked without a
-            // system's gap between them.
-            let column = v.staves.filter { $0.minX <= a.minX && a.minX <= $0.maxX }.sorted { $0.top < $1.top }
-            guard var i = column.firstIndex(where: { $0.top == staff.top }) else { return }
-            var j = i
-            while i > 0, column[i].top - column[i - 1].bottom < 12 * space { i -= 1 }
-            while j + 1 < column.count, column[j + 1].top - column[j].bottom < 12 * space { j += 1 }
-            v.ghosts.append(.vline(x: a.minX - 0.8 * space, y0: column[i].top, y1: column[j].bottom, space: space))
+            let system = Self.system(of: staff, at: a.minX, among: v.staves)
+            guard let top = system.first, let bottom = system.last else { return }
+            v.ghosts.append(.vline(x: a.minX - 0.8 * space, y0: top.top, y1: bottom.bottom, space: space))
+        }
+    }
+
+    /// Every staff of `staff`'s system at `x`, top to bottom: staves stacked
+    /// without a system's gap between them.
+    private static func system(of staff: Staff, at x: Double, among staves: [Staff]) -> [Staff] {
+        let space = staff.space
+        let column = staves.filter { $0.minX <= x && x <= $0.maxX }.sorted { $0.top < $1.top }
+        guard var i = column.firstIndex(where: { $0.top == staff.top }) else { return [staff] }
+        var j = i
+        while i > 0, column[i].top - column[i - 1].bottom < 12 * space { i -= 1 }
+        while j + 1 < column.count, column[j + 1].top - column[j].bottom < 12 * space { j += 1 }
+        return Array(column[i...j])
+    }
+
+    /// What a meter edit does to one bar's time signature, drawn at once:
+    /// the engraved one (linked to `old` in `rootPath`) leaves the page,
+    /// and `meter`, when the bar will print one, appears in ghost ink where
+    /// the old one stood, or else just before the bar's first note
+    /// (`first`, in `path`) on every staff of its system.
+    func provisionalTimeSignature(replacing old: Set<SourcePosition>, rootPath: String,
+                                  before first: Set<SourcePosition>, path: String, meter: LensTime?) {
+        var placed = false
+        for (v, byPosition) in linked(old, path: rootPath) {
+            guard let page = v.rendered?.page else { continue }
+            let graphics = byPosition.values.flatMap { $0 }
+            v.removed.formUnion(graphics)
+            meterHidden.append((v, Set(graphics)))
+            guard let meter else { continue }
+            // One signature per staff, all linked to the bar's one `\time`.
+            var byStaff: [Staff: [Graphic]] = [:]
+            for g in graphics {
+                guard let staff = page.staff(at: Point(g.bounds.midX, g.bounds.midY), among: v.staves) else { continue }
+                byStaff[staff, default: []].append(g)
+            }
+            let reference = byStaff.keys.first { $0.lineYs.count > 1 }?.space
+            for (staff, group) in byStaff {
+                guard let r = EngravedPage.bounds(of: group), let space = staff.lineYs.count > 1 ? staff.space : reference else { continue }
+                v.ghosts.append(.timeSignature(beats: meter.beats, beatType: meter.beatType, x: r.midX,
+                                               middle: (staff.top + staff.bottom) / 2, space: space))
+                placed = true
+            }
+        }
+        guard let meter, !placed,
+              let (v, byPosition) = linked(first, path: path).first,
+              let page = v.rendered?.page,
+              let a = EngravedPage.bounds(of: byPosition.values.flatMap { $0 }),
+              let staff = page.staff(at: Point(a.midX, a.midY), among: v.staves) else { return }
+        let space = staff.lineYs.count > 1 ? staff.space : (v.staves.first { $0.lineYs.count > 1 }?.space ?? 1)
+        let x = a.minX - 1.6 * space
+        for s in Self.system(of: staff, at: a.minX, among: v.staves) {
+            v.ghosts.append(.timeSignature(beats: meter.beats, beatType: meter.beatType, x: x,
+                                           middle: (s.top + s.bottom) / 2, space: s.lineYs.count > 1 ? s.space : space))
+        }
+    }
+
+    /// Engraved time signatures a meter edit hid, to show again if the
+    /// edit never lands (a new engraving resets every page anyway).
+    private var meterHidden: [(view: PageView, graphics: Set<Graphic>)] = []
+
+    /// Takes back `provisionalTimeSignature`: the edit was refused before
+    /// it reached the source, so no engraving will replace the ghosts.
+    func clearProvisionalTimeSignatures() {
+        for (v, graphics) in meterHidden where pageViews.contains(where: { $0 === v }) {
+            v.removed.subtract(graphics)
+        }
+        meterHidden = []
+        for v in pageViews {
+            v.ghosts.removeAll { if case .timeSignature = $0 { return true } else { return false } }
         }
     }
 
@@ -1738,6 +1803,9 @@ enum PageGhost {
     case arrow(from: Point, to: Point, space: Double)
     case bracket(x0: Double, x1: Double, y: Double, text: String, space: Double)
     case vline(x: Double, y0: Double, y1: Double, space: Double)
+    /// A time signature centred on `x`, its numerals either side of the
+    /// staff's middle line.
+    case timeSignature(beats: Int, beatType: Int, x: Double, middle: Double, space: Double)
 
     /// Whether this is the mark that a new one at `p` replaces.
     func slot(near p: Point, space: Double, placement: MarkGhost.Placement) -> Bool {
@@ -1810,7 +1878,37 @@ enum PageGhost {
             ctx.addLine(to: CGPoint(x: x, y: y1))
             ctx.strokePath()
             ctx.setLineDash(phase: 0, lengths: [])
+        case .timeSignature(let beats, let beatType, let x, let middle, let space):
+            Self.drawTimeDigits(beats, centeredAt: Point(x, middle - space), space: space, in: ctx, ink: ink)
+            Self.drawTimeDigits(beatType, centeredAt: Point(x, middle + space), space: space, in: ctx, ink: ink)
         }
+    }
+
+    /// SMuFL time-signature digits (U+E080…), two staff spaces tall; the
+    /// serif's bold numerals stand in without Bravura.
+    @MainActor private static func drawTimeDigits(_ n: Int, centeredAt p: Point, space: Double, in ctx: CGContext, ink: NSColor) {
+        let font = musicFont(size: 4 * space)
+        var chars = String(n).unicodeScalars.map { UniChar(0xE080 + Int($0.value) - 48) }
+        var glyphs = [CGGlyph](repeating: 0, count: chars.count)
+        guard CTFontGetGlyphsForCharacters(font, &chars, &glyphs, chars.count), !glyphs.contains(0) else {
+            drawText(String(n), centeredAt: p, size: 2.6 * space, italic: false, in: ctx, ink: ink)
+            return
+        }
+        var advances = [CGSize](repeating: .zero, count: glyphs.count)
+        let width = CTFontGetAdvancesForGlyphs(font, .default, glyphs, &advances, glyphs.count)
+        var box = CGRect.zero
+        CTFontGetBoundingRectsForGlyphs(font, .default, glyphs, &box, 1)
+        var positions: [CGPoint] = []
+        var pen = -width / 2
+        for advance in advances {
+            positions.append(CGPoint(x: pen, y: -box.midY))
+            pen += advance.width
+        }
+        ctx.saveGState()
+        ctx.translateBy(x: p.x, y: p.y)
+        ctx.scaleBy(x: 1, y: -1)
+        CTFontDrawGlyphs(font, glyphs, positions, glyphs.count, ctx)
+        ctx.restoreGState()
     }
 
     /// Draws `text` centred on `p` (upright in the flipped page); returns its width.

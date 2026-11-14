@@ -449,6 +449,14 @@ public enum StructuralEditing {
         return LensContextScanner.scan(root, block: node.range).times.first?.time
     }
 
+    /// The `\time` command bar `name`'s shared definition holds: what links
+    /// the time signature LilyPond prints at that bar, when it prints one.
+    public static func timeCommand(in root: SyntaxTree, name: String) -> Range<Int>? {
+        guard let (_, node) = definitions(in: root).first(where: { $0.0 == name }),
+              let offset = LensContextScanner.scan(root, block: node.range).times.first?.offset else { return nil }
+        return ScoreEditor(root).timeSignature(at: offset)
+    }
+
     /// Reuse the lexical index across shared definitions instead of indexing
     /// the entire root once for every measure in a lens refresh.
     public static func times(in root: SyntaxTree) -> [String: LensTime] {

@@ -247,6 +247,18 @@ final class StructuralEditingTests: XCTestCase {
         XCTAssertThrowsError(try StructuralEditing.planMeterRemoval(measure: "pondsideBarA", files: files, root: "score.ly"))
     }
 
+    /// The page's meter ghosts find each bar's printed signature by the
+    /// `\time` its definition holds.
+    func testTimeCommandIsTheDefinitionsTimeSignature() throws {
+        let files = try managed("flute = { \\time 4/4 c'1 | \\time 3/4 c'2. }\nelectronics = { s1 | s2. }")
+        let root = files[0].tree
+        let command = try XCTUnwrap(StructuralEditing.timeCommand(in: root, name: "pondsideBarB"))
+        XCTAssertEqual(root.string(command), "\\time 3/4")
+        let definition = try XCTUnwrap(StructuralEditing.definition(in: root, containing: command.lowerBound))
+        XCTAssertEqual(definition, "pondsideBarB")
+        XCTAssertNil(StructuralEditing.timeCommand(in: root, name: "pondsideBarZ"))
+    }
+
     func testShorterMeterNeverCutsSoundingContent() throws {
         let files = try managed()
         XCTAssertThrowsError(try StructuralEditing.changeMeter(.init(beats: 3, beatType: 4), measure: "pondsideBarA", files: files, root: "score.ly"))
