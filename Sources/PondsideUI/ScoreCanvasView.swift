@@ -150,6 +150,11 @@ final class ScoreCanvasView: NSView {
         relayout()
     }
 
+    /// The skips' markers for each page (`SkipMarkers`), for the pages shown.
+    func setSkipMarkers(_ markers: [[Graphic]]) {
+        for (v, m) in zip(pageViews, markers) { v.setSkipMarkers(m) }
+    }
+
     /// Marks systems that run into the right margin (automatic line breaks
     /// off): the overrun tinted red past a rule at the justified edge. Passive
     /// feedback; it never moves the music or takes focus.
@@ -853,8 +858,12 @@ final class ScoreCanvasView: NSView {
     }
 
     fileprivate func pageView(_ v: PageView, selected rect: Rect) {
-        let links = v.rendered?.page.linkedGraphics(in: rect, excluding: v.removed).compactMap(\.link) ?? []
-        delegate?.canvas(self, didSelect: links)
+        let graphics = v.rendered?.page.linkedGraphics(in: rect, excluding: v.removed) ?? []
+        // Skips come along only when the rectangle holds nothing else: a
+        // rectangle over notes must not take the other voices' skips, whose
+        // deletion would shift those voices.
+        let music = graphics.filter { !$0.isSkipMarker }
+        delegate?.canvas(self, didSelect: (music.isEmpty ? graphics : music).compactMap(\.link))
     }
 
     override func keyDown(with event: NSEvent) {
@@ -937,6 +946,12 @@ private final class PageView: NSView {
     }
 
     func clearHiddenHover() { hoveredHidden = nil }
+
+    func setSkipMarkers(_ markers: [Graphic]) {
+        guard let rendered else { return }
+        hoveredHidden = nil
+        rendered.setSkipMarkers(markers)
+    }
     private(set) var staves: [Staff] = []
     /// The audio's place on this page, when it is the page playing.
     var playhead: PlayheadPosition? { didSet { if playhead != oldValue { updatePlayhead() } } }

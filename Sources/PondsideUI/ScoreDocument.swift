@@ -1022,6 +1022,28 @@ final class ScoreDocument {
         }
     }
 
+    /// The skips' markers' links (`SkipMarkers`), placed after the pages
+    /// arrived: they count as engraved, so a selected skip is outlined.
+    /// Whether any file gained a position; the next engraving starts over.
+    func addSkipLinks(_ links: [PointAndClickLocation]) -> Bool {
+        var added: [ObjectIdentifier: Set<SourcePosition>] = [:]
+        var byPath: [String: SourceFile?] = [:]
+        for link in links {
+            let f: SourceFile?
+            if let cached = byPath[link.path] { f = cached } else { f = file(for: link.path); byPath[link.path] = f }
+            if let f { added[ObjectIdentifier(f), default: []].insert(link.position) }
+        }
+        var changed = false
+        for f in files {
+            guard let new = added[ObjectIdentifier(f)] else { continue }
+            let merged = Set(f.linkedPositions).union(new)
+            guard merged.count != f.linkedPositions.count else { continue }
+            f.linkedPositions = merged.sorted()
+            changed = true
+        }
+        return changed
+    }
+
     /// Splits the pages' links by file, and notes files whose music produced
     /// no links at all (DESIGN.md M2.1 B: never fail silently).
     private func distributeLinks() {

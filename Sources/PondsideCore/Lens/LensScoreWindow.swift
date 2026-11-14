@@ -285,18 +285,7 @@ public enum LensScoreBuilder {
         guard !Task.isCancelled, let target = targetEvent(tree: tree, selection: selection),
               let block = LensBlockFinder.block(in: tree, at: tree.events[target].range.lowerBound)
         else { return nil }
-        var context = LensContextScanner.scan(tree, block: block.context)
-        let authority = structure ?? tree
-        let sharedTimes = StructuralEditing.isManaged(authority) ? StructuralEditing.times(in: authority) : [:]
-        for measure in StructuralEditing.measures(in: tree) where block.range.contains(measure.invocation.lowerBound) {
-            if let meter = sharedTimes[measure.name] {
-                context.times.append((measure.invocation.lowerBound, meter))
-                context.managedMeasures.append((measure.body, meter))
-            } else {
-                context.flag("shared measure definition unavailable")
-            }
-        }
-        context.times.sort { $0.offset < $1.offset }
+        var context = self.context(tree: tree, block: block, structure: structure)
         guard !Task.isCancelled else { return nil }
         let timeline = LensTimeline(tree: tree, block: block, context: &context)
         guard !Task.isCancelled, let targetMeasure = timeline.events.first(where: { $0.sourceEvent == target })?.measureIndex else {
@@ -398,6 +387,29 @@ public enum LensScoreBuilder {
         window.timedCollections = writer.timedCollections
         (window.dynamics, window.hairpins) = dynamicMarks(events, tree: tree, reachesEnd: window.reachesEnd)
         return window
+    }
+
+    private static func context(tree: SyntaxTree, block: LensBlock, structure: SyntaxTree?) -> LensContext {
+        var context = LensContextScanner.scan(tree, block: block.context)
+        let authority = structure ?? tree
+        let sharedTimes = StructuralEditing.isManaged(authority) ? StructuralEditing.times(in: authority) : [:]
+        for measure in StructuralEditing.measures(in: tree) where block.range.contains(measure.invocation.lowerBound) {
+            if let meter = sharedTimes[measure.name] {
+                context.times.append((measure.invocation.lowerBound, meter))
+                context.managedMeasures.append((measure.body, meter))
+            } else {
+                context.flag("shared measure definition unavailable")
+            }
+        }
+        context.times.sort { $0.offset < $1.offset }
+        return context
+    }
+
+    /// When each event of `block` starts, counted from the block's start,
+    /// and how long it lasts: every voice of a `<< … \\ … >>` included.
+    public static func eventTimes(tree: SyntaxTree, block: LensBlock, structure: SyntaxTree? = nil) -> [Int: (onset: LensFraction, duration: LensFraction)] {
+        var context = self.context(tree: tree, block: block, structure: structure)
+        return LensTimeline(tree: tree, block: block, context: &context).eventTimes
     }
 
     /// Each dynamic, and each hairpin that ends inside the window: at the
@@ -502,6 +514,11 @@ struct LensTimeline {
     private var managedEventCounts: [Int: Int] = [:]
     /// `<< … >>` in the block, outermost first.
     private var simultaneous: [SyntaxNode] = []
+
+    /// Each event's onset from the block's start, and its length.
+    var eventTimes: [Int: (onset: LensFraction, duration: LensFraction)] {
+        onsets.reduce(into: [:]) { out, entry in out[entry.key] = (entry.value, length(of: entry.key)) }
+    }
 
     init(tree: SyntaxTree, block: LensBlock, context: inout LensContext) {
         self.tree = tree
