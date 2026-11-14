@@ -1214,7 +1214,12 @@ and every voice references those definitions through `\pondsideMeasure`.
 The helper returns sequential music, preserving relative pitch chains,
 puts the shared meter first and breaks last, and pads each body to its
 shared length. Elastic spacers and full-measure rests follow length
-changes; sounding content is never cut. Overflow is a LilyPond error,
+changes; sounding content is never cut. A meter shorter than a bar's
+music splits the bar instead (`splitMeterChange`): new bars after it in
+the new meter, the last holding the remainder, when every new barline
+falls between top-level notes in each voice; a barline inside a note,
+tuplet or tremolo, or in function-generated music, refuses the change.
+Overflow is a LilyPond error,
 including in a compile outside Pondside. Meters are changed at measure
 starts, never inside the selected note's tuplet/tremolo braces.
 

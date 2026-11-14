@@ -599,4 +599,59 @@ final class StructuralEditingTests: XCTestCase {
             XCTAssertEqual(indexed[measure.name], StructuralEditing.time(in: tree, name: measure.name))
         }
     }
+
+    private func split(_ files: [StructuralEditing.File], to time: LensTime, _ name: String = "pondsideBarA") throws -> [StructuralEditing.File] {
+        let plan = try StructuralEditing.planMeterChange(time, measure: name, files: files, root: "score.ly", splittingBars: true)
+        XCTAssertTrue(plan.unverified.isEmpty)
+        let after = apply(plan.changes, to: files)
+        try StructuralEditing.verifyLengths(after, root: "score.ly")
+        return after
+    }
+
+    private func bodies(_ file: StructuralEditing.File) -> [String] {
+        StructuralEditing.measures(in: file.tree).map { file.tree.string($0.body).trimmingCharacters(in: .whitespacesAndNewlines) }
+    }
+
+    func testShorterMeterSplitsBarBetweenNotesIntoNewBars() throws {
+        let files = try managed("flute = { \\time 6/4 c'4 d' e' f' g'2 | b'1. }\nelectronics = { \\time 6/4 s1*6/4 | R1*6/4 }")
+        let after = try split(files, to: .init(beats: 4, beatType: 4))
+        let order = StructuralEditing.names(in: after[0].tree)
+        XCTAssertEqual(order.count, 3)
+        XCTAssertEqual(order.map { StructuralEditing.time(in: after[0].tree, name: $0) },
+                       [LensTime(beats: 4, beatType: 4), LensTime(beats: 2, beatType: 4), LensTime(beats: 6, beatType: 4)])
+        XCTAssertEqual(bodies(after[1]), ["c'4 d' e' f'", "g'2", "b'1.", "s1*0", "s1*0", "R1*6/4"])
+        // Plain changeMeter still refuses: only the GUI's meter command splits.
+        XCTAssertThrowsError(try StructuralEditing.changeMeter(.init(beats: 4, beatType: 4), measure: "pondsideBarA", files: files, root: "score.ly"))
+    }
+
+    func testSplitMakesAsManyBarsAsNeededAndKeepsInheritedDurations() throws {
+        let files = try managed("flute = { \\time 11/4 c'2 d' e' f' g' a'4 }\nelectronics = { \\time 11/4 R1*11/4 }")
+        let after = try split(files, to: .init(beats: 4, beatType: 4))
+        XCTAssertEqual(StructuralEditing.names(in: after[0].tree).map { StructuralEditing.time(in: after[0].tree, name: $0) },
+                       [LensTime(beats: 4, beatType: 4), LensTime(beats: 4, beatType: 4), LensTime(beats: 3, beatType: 4)])
+        XCTAssertEqual(bodies(after[1]), ["c'2 d'", "e'2 f'", "g'2 a'4", "R1*11/4", "R1", "R1"])
+    }
+
+    func testSplitRefusesABarlineInsideANoteOrTuplet() throws {
+        for music in ["c'2. d'2.", "c'2 \\tuplet 3/2 { d'2 e' f' }"] {
+            let files = try managed("flute = { \\time 6/4 \(music) }\nelectronics = { \\time 6/4 s1*6/4 }")
+            let other = try managed("flute = { \\time 6/4 c'1. }\nelectronics = { \\time 6/4 \(music) }")
+            for project in [files, other] {
+                XCTAssertThrowsError(try StructuralEditing.planMeterChange(.init(beats: 4, beatType: 4), measure: "pondsideBarA",
+                                                                        files: project, root: "score.ly", splittingBars: true)) {
+                    XCTAssertTrue($0 is StructuralEditing.Overflow)
+                }
+            }
+        }
+        // A barline after a top-level tuplet, with its \\p, is between notes.
+        let files = try managed("flute = { \\time 6/4 \\tuplet 3/2 { c'2 d' e'\\p } f'4 \\clef bass g4 }\nelectronics = { \\time 6/4 s1*6/4 }")
+        let after = try split(files, to: .init(beats: 4, beatType: 4))
+        XCTAssertEqual(bodies(after[1]).prefix(2), ["\\tuplet 3/2 { c'2 d' e'\\p }", "f'4 \\clef bass g4"])
+    }
+
+    func testSplitMovesTheFinalBarlineToTheLastNewBar() throws {
+        let files = try managed("flute = { \\time 6/4 c'1 d'2 \\bar \"|.\" }\nelectronics = { \\time 6/4 s1*6/4 }")
+        let after = try split(files, to: .init(beats: 4, beatType: 4))
+        XCTAssertEqual(bodies(after[1]).prefix(2), ["c'1", "d'2 \\bar \"|.\""])
+    }
 }

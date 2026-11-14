@@ -432,7 +432,7 @@ public enum StructuralEditing {
         "\(name) = { \\time \(time.beats)/\(time.beatType) s1*\(time.beats)/\(time.beatType)\(breakCommand.map { " " + $0 } ?? "") }"
     }
 
-    private static func definitions(in tree: SyntaxTree) -> [(String, SyntaxNode)] {
+    static func definitions(in tree: SyntaxTree) -> [(String, SyntaxNode)] {
         var result: [(String, SyntaxNode)] = []
         let children = tree.root.children
         for (i, child) in children.enumerated() where child.kind == .assignment {
@@ -863,7 +863,11 @@ public enum StructuralEditing {
     /// The meter edit plus what only LilyPond can check: the bodies whose
     /// length comes from functions, when the bar gets shorter. Their
     /// statically visible notes are `knownFits`, a lower bound, never proof.
-    public static func planMeterChange(_ time: LensTime, measure name: String, files: [File], root: String, validatingContract: Bool = true) throws -> MeterPlan {
+    /// `splittingBars`: music longer than the new meter makes new bars
+    /// after this one when every barline falls between notes
+    /// (`splitMeterChange`), instead of being refused.
+    public static func planMeterChange(_ time: LensTime, measure name: String, files: [File], root: String, validatingContract: Bool = true,
+                                       splittingBars: Bool = false) throws -> MeterPlan {
         if validatingContract { try validate(files, root: root) }
         guard time.beats > 0, time.beatType > 0, time.beats <= 1024, time.beatType <= 1024,
               let file = files.first(where: { $0.id == root }), isManaged(file.tree),
@@ -887,7 +891,9 @@ public enum StructuralEditing {
                     continue
                 }
                 guard length <= time.wholeNotes else {
-                    throw Overflow(file: source.id, measure: name, meter: time)
+                    guard splittingBars else { throw Overflow(file: source.id, measure: name, meter: time) }
+                    let changes = try splitMeterChange(time, measure: name, files: files, root: root)
+                    return MeterPlan(changes: changes, measure: name, meter: time, previous: previous, unverified: [], knownFits: true)
                 }
             }
         }
@@ -953,7 +959,7 @@ public enum StructuralEditing {
         return LensTime(beats: length.numerator, beatType: length.denominator)
     }
 
-    private static func breakIn(_ tree: SyntaxTree, node: SyntaxNode) -> String? {
+    static func breakIn(_ tree: SyntaxTree, node: SyntaxNode) -> String? {
         var command: String?
         node.forEachLeaf {
             let text = tree.string($0.range)
@@ -1202,7 +1208,7 @@ public enum StructuralEditing {
 
     /// The layout anchors `(bar . fraction)` naming `bar`, as LilyPond
     /// reads them: `0`, `0/1` and `2/2` are all rationals.
-    private static func anchors(to bar: String, in bytes: [UInt8], within range: Range<Int>) -> [(range: Range<Int>, at: LensFraction)] {
+    static func anchors(to bar: String, in bytes: [UInt8], within range: Range<Int>) -> [(range: Range<Int>, at: LensFraction)] {
         let pattern = Array("(\(bar) . ".utf8)
         guard range.count >= pattern.count else { return [] }
         var result: [(Range<Int>, LensFraction)] = []
