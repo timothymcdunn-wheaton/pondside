@@ -6327,13 +6327,17 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
     private func runMeterPlan(_ plan: StructuralEditing.MeterPlan, files: [StructuralEditing.File], root: String, name: String) {
         meterRequest += 1
         let request = meterRequest
-        guard !plan.unverified.isEmpty else { applyStructural(plan.changes, name: name); return }
+        showMeterGhosts(plan)
+        guard !plan.unverified.isEmpty else {
+            if !applyStructural(plan.changes, name: name) { canvas.clearProvisionalTimeSignatures() }
+            return
+        }
         let snapshot = projectTexts
         let manager = activeFile.undoManager
         // An optimistic edit enters the history only once the probe accepts
         // it, so one it refuses leaves neither an Undo nor a Redo behind.
         let applied = plan.knownFits && applyStructural(plan.changes, name: name, registeringUndo: false)
-        if plan.knownFits && !applied { return }
+        if plan.knownFits && !applied { canvas.clearProvisionalTimeSignatures(); return }
         let commit = applied ? lastStructuralCommit : nil
         meterProbes += 1
         updateStatus()
@@ -6347,19 +6351,74 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
             switch verdict {
             case .fits:
                 if let commit { self.registerMeterUndo(commit, manager: manager, name: name); return }
-                // Superseded by a newer request or edit.
-                guard !applied, latest, self.projectTexts == snapshot else { return }
-                self.applyStructural(plan.changes, name: name)
+                // Superseded by a newer request (its ghosts stand) or edit.
+                guard !applied, latest else { return }
+                guard self.projectTexts == snapshot, self.applyStructural(plan.changes, name: name) else {
+                    self.canvas.clearProvisionalTimeSignatures()
+                    return
+                }
             case .overflow:
                 if let commit { self.revertMeter(plan, commit: commit, manager: manager, name: name) }
+                if latest { self.canvas.clearProvisionalTimeSignatures() }
                 if applied || latest { self.rejectMeter() }
             case .unknown:
                 // An applied edit stays (the engraving reports a real
                 // overflow), with its undo; a waiting one is refused.
                 if let commit { self.registerMeterUndo(commit, manager: manager, name: name); return }
                 guard latest else { return }
+                self.canvas.clearProvisionalTimeSignatures()
                 self.rejectEdit("Couldn't measure this bar's music. Check the score in Source.")
             }
+        }
+    }
+
+    /// Draws a meter plan on the page at once: each bar whose printed time
+    /// signature changes (the plan's bars and the one after them) loses the
+    /// engraved one and shows the new one in ghost ink, until LilyPond's
+    /// engraving replaces the page. Runs before the edit, on the meters and
+    /// links the page was engraved from.
+    private func showMeterGhosts(_ plan: StructuralEditing.MeterPlan) {
+        canvas.clearProvisionalTimeSignatures()
+        let root = score.root
+        let order = StructuralEditing.names(in: root.tree)
+        let before = StructuralEditing.times(in: root.tree)
+        var after = before
+        for bar in plan.measures { after[bar] = plan.meter }
+        guard let last = plan.measures.compactMap({ order.firstIndex(of: $0) }).max() else { return }
+        let bars = plan.measures + (last + 1 < order.count ? [order[last + 1]] : [])
+        // The page's time signatures link to the `\time` of each bar's
+        // definition in the root as engraved.
+        let engraved = root.engravedText
+        let engravedTree = engraved.map { $0 == root.text ? root.tree : SyntaxTree($0) }
+        let links: [(offset: Int, position: SourcePosition)] = engraved.map { text in
+            let source = SourceText(text)
+            return root.linkedPositions.compactMap { p in source.index(of: p).map { (source.utf16Offset(of: $0), p) } }
+        } ?? []
+        let rootPath = root.url.path, path = activeFile.url.path
+        let linked = { (bar: String) -> Set<SourcePosition> in
+            guard let engraved, let engravedTree,
+                  let command = StructuralEditing.timeCommand(in: engravedTree, name: bar) else { return [] }
+            let span = OffsetConversion.utf16(fromUTF8: command.lowerBound, in: engraved)
+                ..< OffsetConversion.utf16(fromUTF8: command.upperBound, in: engraved)
+            return Set(links.filter { span.contains($0.offset) }.map(\.position))
+        }
+        // A score that hides its meters (no first-bar signature on the
+        // page) gets no ghost: the engraving won't show one either.
+        guard let opening = order.first, !linked(opening).isEmpty else { return }
+        let invocations = StructuralEditing.measures(in: tree)
+        for bar in bars {
+            guard let i = order.firstIndex(of: bar) else { continue }
+            let printed = { (meters: [String: LensTime]) -> LensTime? in
+                guard let meter = meters[bar] else { return nil }
+                return i == 0 || meters[order[i - 1]] != meter ? meter : nil
+            }
+            let was = printed(before), will = printed(after)
+            guard was != will else { continue }
+            let old = linked(bar)
+            let first = invocations.first { $0.name == bar }.flatMap { measure in
+                tree.events.first { measure.body.contains($0.range.lowerBound) }
+            }.map { engravedPositions($0.range) } ?? []
+            canvas.provisionalTimeSignature(replacing: old, rootPath: rootPath, before: first, path: path, meter: will)
         }
     }
 
