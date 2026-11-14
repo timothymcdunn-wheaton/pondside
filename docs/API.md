@@ -171,7 +171,11 @@ underfilled bodies with skips, and rejects overflow. Plain spacer-only
 measures become elastic empty bodies (`s1*0` provides a source anchor).
 Single unadorned full-measure rests also follow the shared length.
 Sounding music and ordinary rests retain their written durations;
-shortening cannot cut them. Layout-only skip streams use the explicit
+shortening cannot cut them. A GUI meter shorter than a bar's music instead
+rebars it: the new meter's barlines start new bars after it, the last
+taking the remainder (6/4 set to 4/4 becomes 4/4 + 2/4), only when every
+such barline falls between top-level notes in every voice (never inside a
+note, tuplet or tremolo). Layout-only skip streams use the explicit
 measure-relative anchors described below. This works in normal LilyPond
 compiles and mockup/MIDI exports without a running app.
 

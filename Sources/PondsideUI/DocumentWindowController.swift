@@ -6284,10 +6284,10 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         let plan: StructuralEditing.MeterPlan
         do {
             plan = try StructuralEditing.planMeterChange(LensTime(beats: numbers[0], beatType: numbers[1]), measure: measure.name,
-                files: files, root: root, validatingContract: !score.contractAudited)
+                files: files, root: root, validatingContract: !score.contractAudited, splittingBars: true)
         } catch let overflow as StructuralEditing.Overflow {
             let file = URL(fileURLWithPath: overflow.file).lastPathComponent
-            rejectEdit("\(meter) is too short for the music in \(file)")
+            rejectEdit("\(meter) would put a barline inside a note in \(file)")
             return
         } catch { rejectEdit(String(describing: error)); return }
         runMeterPlan(plan, files: files, root: root, name: "Time Signature")
