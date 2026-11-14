@@ -120,7 +120,7 @@ extension EngravedPage {
     }
 
     private static func isAttachedToNote(_ g: Graphic, head h: Rect, space: Double) -> Bool {
-        guard case .path = g.content, !isNotehead(g, space: space) else { return false }
+        guard case .path = g.content, !isNotehead(g, space: space), !g.isSkipMarker else { return false }
         let b = g.bounds
         // A stem, flag, accidental, dot, articulation or ledger line. Long
         // beams and slurs belong to several notes and are left for LilyPond.

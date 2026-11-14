@@ -159,7 +159,8 @@ extension MouseEntry {
         var groups: [SourcePosition: [Graphic]] = [:]
         var order: [SourcePosition] = []
         for g in page.graphics {
-            guard let link = g.link, band.contains(Point(g.bounds.midX, g.bounds.midY)), linkedFrom(link.path) else { continue }
+            // A skip's marker (`SkipMarkers`) is no place to insert after.
+            guard let link = g.link, !g.isSkipMarker, band.contains(Point(g.bounds.midX, g.bounds.midY)), linkedFrom(link.path) else { continue }
             if groups[link.position] == nil { order.append(link.position) }
             groups[link.position, default: []].append(g)
         }

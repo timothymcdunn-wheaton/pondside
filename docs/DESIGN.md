@@ -1392,6 +1392,12 @@ the selected shared measure's definition.
   when drawing, so the layout is the export's (`SessionSettings.hiddenGraphics`).
   The page leaves it out; under the pointer it fades in, grey in a dashed
   box, and stays clickable. A visible note over a hidden one wins the click.
+  Skips (`s4`, `s1*0`) draw nothing in LilyPond, and anything drawn would
+  change spacing, so the canvas places them itself (`SkipMarkers`, once the
+  moment map is built): a marker at each skip's onset on its voice's staff,
+  linked to its `s`, hidden like the rest and selected, outlined, deleted
+  and cut like any element. A rectangle takes skips only when it holds
+  nothing visible, and click-to-insert ignores them.
 - **Source colouring** from the CST's token kinds (commands, strings,
   numbers, comments, Scheme, braces), as TextKit 2 rendering attributes, so
   undo and the text are untouched.

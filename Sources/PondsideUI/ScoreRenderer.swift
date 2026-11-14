@@ -7,7 +7,11 @@ import PondsideEngrave
 /// built once per compile, not once per frame.
 @MainActor
 final class RenderedPage {
-    let page: EngravedPage
+    /// The engraved page, plus the skips' markers once they are placed
+    /// (`SkipMarkers`): appended after the engraved graphics, never drawn
+    /// with the music.
+    private(set) var page: EngravedPage
+    private let engraved: EngravedPage
     private let items: [Item]
 
     private enum Item {
@@ -18,10 +22,25 @@ final class RenderedPage {
     /// Per graphic: something the score hides (`Graphic.isHidden`).
     private let hidden: [Bool]
     /// The page's hidden elements, for the hover box.
-    let hiddenGroups: [(bounds: Rect, graphics: [Graphic])]
+    private(set) var hiddenGroups: [(bounds: Rect, graphics: [Graphic])]
+
+    /// Replaces the skips' markers; the music's drawing is untouched.
+    func setSkipMarkers(_ markers: [Graphic]) {
+        guard markers != Array(page.graphics.dropFirst(engraved.graphics.count)) else { return }
+        if markers.isEmpty {
+            page = engraved
+        } else {
+            var marked = EngravedPage(widthMM: engraved.widthMM, heightMM: engraved.heightMM, viewBox: engraved.viewBox,
+                                      graphics: engraved.graphics + markers, unsupportedElements: engraved.unsupportedElements)
+            marked.markers = engraved.markers
+            page = marked
+        }
+        hiddenGroups = page.hiddenGroups
+    }
 
     init(_ page: EngravedPage) {
         self.page = page
+        engraved = page
         hidden = page.graphics.map(\.isHidden)
         hiddenGroups = page.hiddenGroups
         items = page.graphics.map { graphic in

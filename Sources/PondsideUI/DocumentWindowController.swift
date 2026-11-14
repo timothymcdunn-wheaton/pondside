@@ -1681,11 +1681,21 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
                 return found
             })
             let clock = log.map { ScoreClock(log: $0) }
+            // The skips, which LilyPond leaves off the page, placed on it.
+            let skips = SkipMarkers.markers(pages: pages, trees: trees, map: map, fileIndex: { known[$0] ?? nil })
             await MainActor.run { [weak self] in
                 guard let self, self.momentMapGeneration == generation else { return }
                 self.momentMap = map
                 self.clock = clock
                 self.canvas.momentMap = map
+                if self.canvas.pages.count == skips.count {
+                    self.canvas.setSkipMarkers(skips)
+                    // Selecting a skip outlines its marker, as any engraved
+                    // element: its position joins the file's links.
+                    if self.score.addSkipLinks(skips.joined().compactMap(\.link)) {
+                        self.rebuildEngravingMap(preservingMapping: true)
+                    }
+                }
                 self.updateCollectionAnchor()
                 self.refreshTransportHints()
             }

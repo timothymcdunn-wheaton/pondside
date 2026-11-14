@@ -251,6 +251,13 @@ public struct MomentMap: Sendable {
     /// The line over the system at moment `t`: between two columns in
     /// proportion, after a system's last column towards its staff's end.
     public func position(at t: LensFraction) -> PlayheadPosition? {
+        guard let (i, x) = place(t) else { return nil }
+        let s = systems[i]
+        return PlayheadPosition(page: s.page, x: x, top: s.top, bottom: s.bottom)
+    }
+
+    /// The system (an index into `systems`) and x of moment `t`.
+    public func place(_ t: LensFraction) -> (system: Int, x: Double)? {
         guard !systems.isEmpty, !(t < .zero) else { return nil }
         let i = systems.lastIndex { !(t < $0.columns[0].moment) } ?? 0
         let s = systems[i]
@@ -263,12 +270,12 @@ public struct MomentMap: Sendable {
                 let a = points[points.count - 2]
                 let slope = (last.x - a.x) / (last.moment - a.moment).double
                 let x = last.x + slope * (t - last.moment).double
-                return PlayheadPosition(page: s.page, x: min(x, s.staffEnd ?? x), top: s.top, bottom: s.bottom)
+                return (i, min(x, s.staffEnd ?? x))
             }
         }
         var map: [LensFraction: Double] = [:]
         for p in points { map[p.moment] = p.x }
         guard let x = CollectionFollow.interpolatedX(at: t, in: map) else { return nil }
-        return PlayheadPosition(page: s.page, x: x, top: s.top, bottom: s.bottom)
+        return (i, x)
     }
 }
