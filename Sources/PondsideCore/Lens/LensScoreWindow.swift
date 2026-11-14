@@ -164,6 +164,10 @@ public struct LensScoreWindow: Sendable {
     /// Every selected event in the window, when the selection spans more
     /// than the target (⇧←/→); the target is always one of them.
     public var selected: [Int] = []
+    /// Zero-length skips (`s1*0`) in the window that the strip leaves out.
+    /// A selection across bars covers them; they are not selectable here,
+    /// so they drop out of `selected` instead of rejecting the selection.
+    public var omitted: Set<Int> = []
     /// Bar numbers shown, a pickup counting as 0.
     public var bars: ClosedRange<Int>
     /// Whether the last bar shown is the last of the music, so it may end
@@ -188,9 +192,14 @@ public struct LensScoreWindow: Sendable {
     @discardableResult
     public mutating func select(target: Int, selected: [Int], selection: Range<Int>, tree: SyntaxTree) -> Bool {
         let available = Set(events.map(\.sourceEvent))
-        guard available.contains(target), selected.allSatisfy({ available.contains($0) }) else { return false }
+        guard selected.allSatisfy({ available.contains($0) || omitted.contains($0) }) else { return false }
+        let shown = selected.filter { available.contains($0) }
+        // A skip the strip leaves out can't be the target: the first shown
+        // event of the selection stands in for it.
+        guard let target = available.contains(target) ? target
+                : (omitted.contains(target) ? shown.min() : nil) else { return false }
         targetEvent = target
-        self.selected = selected.isEmpty ? [target] : selected
+        self.selected = shown.isEmpty ? [target] : shown
         for i in events.indices { events[i].isTarget = events[i].sourceEvent == target }
         updateSelectedSlur(selection: selection, tree: tree)
         return true
@@ -317,6 +326,7 @@ public enum LensScoreBuilder {
         }
 
         var events: [LensEvent] = []
+        var omitted: Set<Int> = []
         var tuplets: [LensTupletSpan] = []
         var tremolos: [LensTremoloMark] = []
         var openTuplets: [Int: (tuplet: LensTuplet, measure: Int, span: LensTupletSpan)] = [:]
@@ -324,7 +334,11 @@ public enum LensScoreBuilder {
             if let open = openTuplets.removeValue(forKey: voice) { tuplets.append(open.span) }
         }
         for measure in measures {
-            for event in measure.events where !event.isSpacer || !event.duration.isZero || (measure.events.allSatisfy { $0.isSpacer } && event.sourceEvent == measure.events.first?.sourceEvent) {
+            for event in measure.events {
+                guard !event.isSpacer || !event.duration.isZero || (measure.events.allSatisfy { $0.isSpacer } && event.sourceEvent == measure.events.first?.sourceEvent) else {
+                    omitted.insert(event.sourceEvent)
+                    continue
+                }
                 let index = events.count
                 if !event.isGrace {
                     let innermost = event.tuplets.last
@@ -368,7 +382,13 @@ public enum LensScoreBuilder {
         var window = LensScoreWindow(xml: xml, label: block.label, events: events, unsupported: context.badges,
                                      targetEvent: target, bars: measures[0].number...measures[measures.count - 1].number,
                                      reachesEnd: last == timeline.starts.count - 1)
-        window.selected = selected
+        window.omitted = omitted.subtracting(events.map(\.sourceEvent))
+        let shown = Set(events.map(\.sourceEvent))
+        if !shown.contains(target), let stand = selected.filter(shown.contains).min() {
+            window.targetEvent = stand
+            for i in window.events.indices { window.events[i].isTarget = window.events[i].sourceEvent == stand }
+        }
+        window.selected = selected.filter { $0 == window.targetEvent || shown.contains($0) }
         window.slurs = slurs
         window.updateSelectedSlur(selection: selection, tree: tree)
         window.tuplets = tuplets.sorted { $0.start < $1.start }

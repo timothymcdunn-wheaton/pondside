@@ -44,6 +44,30 @@ final class LensTests: XCTestCase {
         XCTAssertEqual(window.targetEvent, 2)
     }
 
+    /// A selection across bars covers each bar's `s1*0`, which the strip
+    /// leaves out; the cached strip must still take it (⌘L over several
+    /// bars of collections showed "Put the caret in a note").
+    func testSelectionCoveringOmittedSkipsIsAccepted() throws {
+        let text = "{ s1*0 c'4 d' e' f' | s1*0 g'4 a' b' c'' }"
+        let tree = SyntaxTree(text)
+        let selection = try range(of: "c'4 d' e' f' | s1*0 g'4 a'", in: text)
+        let selected = tree.eventIndices(overlapping: selection)
+        let skip = try XCTUnwrap(selected.first { tree.string(tree.events[$0].range) == "s1*0" })
+        var window = try XCTUnwrap(LensScoreBuilder.build(tree: tree, selection: selection, selectedEvents: selected))
+        XCTAssertTrue(window.omitted.contains(skip))
+        XCTAssertFalse(window.selected.contains(skip))
+        XCTAssertTrue(window.select(target: selected[0], selected: selected, selection: selection, tree: tree))
+        XCTAssertEqual(window.selected, selected.filter { $0 != skip })
+
+        // Starting at a bar's skip: the first note stands in as the target.
+        let fromSkip = try range(of: "s1*0 g'4 a'", in: text)
+        let covered = tree.eventIndices(overlapping: fromSkip)
+        let built = try XCTUnwrap(LensScoreBuilder.build(tree: tree, selection: fromSkip, selectedEvents: covered))
+        XCTAssertEqual(built.target.map { tree.string(tree.events[$0.sourceEvent].range) }, "g'4")
+        XCTAssertTrue(window.select(target: covered[0], selected: covered, selection: fromSkip, tree: tree))
+        XCTAssertEqual(window.target.map { tree.string(tree.events[$0.sourceEvent].range) }, "g'4")
+    }
+
     func testPreviewDoesNotAuditManagedContract() throws {
         let root = SyntaxTree(StructuralEditing.marker + "\npondsideBarA = { \\time 3/4 s2. }\npondsideBarB = { \\time 4/4 s1 }")
         XCTAssertThrowsError(try StructuralEditing.validate([.init(id: "root", tree: root)], root: "root"))
