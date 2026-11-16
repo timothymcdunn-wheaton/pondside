@@ -943,6 +943,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func targets() -> (events: [Int], notes: [Int]) {
+        // The grid cursor (⌥←→) stands for a moment, not for notes.
+        if gridMoment != nil { return ([], []) }
         let selected = SourceSelection(ranges: selectionRangesUTF8()).targets(in: tree)
         return (selected.events, selected.notes)
     }
@@ -1113,6 +1115,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         }
         let selected = targets()
         hasSelection = !selected.events.isEmpty || !selected.notes.isEmpty || !selectedCues().isEmpty
+        // The grid cursor is a selection: meters, bars and breaks go to its bar.
+        if gridMoment != nil { hasSelection = true }
         // A selected time signature (in a shared bar's definition, say)
         // holds no event, yet ⌫ deletes it.
         if !hasSelection, selectedTimeSignature() != nil || selectedTempo() != nil { hasSelection = true }
@@ -1125,7 +1129,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         }
         let text = editor.text
         var r = selectionUTF8()
-        if r.isEmpty {
+        if r.isEmpty, gridMoment == nil {
             // A caret inside an event highlights that event.
             if let e = tree.eventIndex(at: r.lowerBound), tree.events[e].range.upperBound > r.lowerBound {
                 r = tree.events[e].range
@@ -2553,11 +2557,9 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         case .editSource:
             window?.makeFirstResponder(editor.textView)
         case .togglePageBreak:
-            if let first = events.min() { toggleStructuralBreak(before: first, kind: .page) }
+            toggleStructuralBreak(before: events.min(), kind: .page)
         case .toggleSystemBreak:
-            if let first = targets().events.min() {
-                toggleStructuralBreak(before: first)
-            }
+            toggleStructuralBreak(before: targets().events.min())
         case .mark(let id):
             if let mark = NotationMarks.mark(id) { applyMark(mark) }
         case .run(let id):
@@ -3545,8 +3547,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         case "add.barline": finishUnmeteredBar()
         case "add.bar": addBars(1, events: selected)
         case "add.bars": showBarCountPicker(events: selected)
-        case "add.systemBreak":
-            if let first = selected.min() { toggleStructuralBreak(before: first) }
+        case "add.systemBreak": toggleStructuralBreak(before: selected.min())
         case "add.slur": perform(.toggleSlur)
         case "add.beam": apply(editor.toggleSpan(open: "[", close: "]", events: pitched, name: "Beam"))
         case "add.fanBeam": apply(editor.fanBeam(.accelerando, events: selected))
@@ -3590,8 +3591,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         case "edit.collectionStaffDown": moveCollectionToStaff(1)
         case "edit.invert": perform(.invert)
 
-        case "add.pageBreak":
-            if let first = selected.min() { toggleStructuralBreak(before: first, kind: .page) }
+        case "add.pageBreak": toggleStructuralBreak(before: selected.min(), kind: .page)
         case "edit.copy": NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: self)
         case "edit.cut": NSApp.sendAction(#selector(NSText.cut(_:)), to: nil, from: self)
         case "edit.paste": NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: self)
@@ -3777,6 +3777,15 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
                 let step = LensFraction(1, gridDenominator)
                 let next = max(.zero, key == .rightArrow ? start + step : start - step)
                 guard let position = momentMap.position(at: next) else { return true }
+                // The cursor leaves the notes: none stays selected, so no
+                // command reaches them instead of the cursor's moment. The
+                // caret stays in the voice, at the selection's start.
+                if gridMoment == nil {
+                    let at = selectionUTF8().lowerBound
+                    setSelection(utf8: at..<at, scroll: false, refresh: false)
+                    gridMoment = next
+                    refreshHighlight(reveal: false)
+                }
                 gridMoment = next
                 selectionMoment = next
                 canvas.setCollectionAnchor(position, reveal: true)
@@ -6391,27 +6400,29 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         canvas.clearBreakFeedback()
     }
 
-    private func toggleStructuralBreak(before event: Int, kind: StructuralEditing.BreakKind = .system) {
+    /// A break before the grid cursor's bar, else before `event`'s.
+    private func toggleStructuralBreak(before event: Int?, kind: StructuralEditing.BreakKind = .system) {
+        guard event != nil || gridBar != nil else { return }
         guard StructuralEditing.isManaged(score.root.tree) else {
             structuralError(StructuralEditing.Failure("Enable shared measures and breaks in File → Make Score Pondside-Ready… before editing system breaks from the score."))
             return
         }
-        guard let measure = StructuralEditing.measure(in: tree, at: tree.events[event].range.lowerBound) else {
+        guard let name = structuralBar(event: event) else {
             structuralError(StructuralEditing.Failure("This event is outside a shared measure. Restore Defaults can check the project's structural source."))
             return
         }
         if breakEditTask != nil {
-            if pendingBreak?.measure == measure.name, pendingBreak?.kind == kind { cancelPendingBreak() }
+            if pendingBreak?.measure == name, pendingBreak?.kind == kind { cancelPendingBreak() }
             return
         }
-        pendingBreak = (measure.name, kind)
-        let removing = StructuralEditing.breakBefore(measure.name, in: score.root.tree) == kind
+        pendingBreak = (name, kind)
+        let removing = StructuralEditing.breakBefore(name, in: score.root.tree) == kind
         let revision = Dictionary(uniqueKeysWithValues: score.files.map { ($0.url, $0.text) })
         // Back to what the page already shows (a second ↩ taking the first
         // back): nothing will change on it, so the progress stops now, not
         // when the source edit and engraving are done.
         if let baseline = breakProgressBaseline,
-           StructuralEditing.breakStateAfterToggle(before: measure.name, kind: kind, in: score.root.tree) == baseline {
+           StructuralEditing.breakStateAfterToggle(before: name, kind: kind, in: score.root.tree) == baseline {
             canvas.clearBreakFeedback()
         } else {
             canvas.showBreakFeedback(kind: kind, removing: removing)
@@ -6427,7 +6438,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
                 return
             }
             do {
-                let changes = try StructuralEditing.toggleBreak(before: measure.name, files: self.structuralFiles,
+                let changes = try StructuralEditing.toggleBreak(before: name, files: self.structuralFiles,
                     root: self.score.root.url.path, kind: kind, validatingContract: !self.score.contractAudited)
                 if !self.applyStructural(changes, name: kind == .page ? "Page Break" : "System Break") {
                     self.canvas.clearBreakFeedback()
@@ -6443,13 +6454,21 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
     /// (`MeterProbe`, about 0.4 s). If what the source shows already fits,
     /// the edit lands at once and the probe confirms it or takes it back;
     /// otherwise it lands when the probe says it fits.
+    /// The shared bar the grid cursor (⌥←→) stands in: it may be past every
+    /// note, in a bar with none. Nil when the cursor isn't out.
+    private var gridBar: String? {
+        gridMoment.flatMap { StructuralEditing.measureName(at: $0, in: score.root.tree) }
+    }
+
+    /// The bar a structural command (meter, bar, break) acts on: the grid
+    /// cursor's, else the bar of `event`.
+    private func structuralBar(event: Int?) -> String? {
+        gridBar ?? event.flatMap { StructuralEditing.measure(in: tree, at: tree.events[$0].range.lowerBound)?.name }
+    }
+
     private func changeStructuralMeter(_ meter: String, events: [Int]) {
-        // The grid cursor (⌥←→) names the bar it stands in, which may be
-        // past the selected notes, in a bar with none.
-        let atCursor = gridMoment.flatMap { StructuralEditing.measureName(at: $0, in: score.root.tree) }
-        guard atCursor != nil || !events.isEmpty else { return }
-        guard StructuralEditing.isManaged(score.root.tree),
-              let name = atCursor ?? events.min().flatMap({ StructuralEditing.measure(in: tree, at: tree.events[$0].range.lowerBound)?.name }) else {
+        guard gridBar != nil || !events.isEmpty else { return }
+        guard StructuralEditing.isManaged(score.root.tree), let name = structuralBar(event: events.min()) else {
             structuralError(StructuralEditing.Failure("Enable shared measures in File → Make Score Pondside-Ready… before changing meters from the score."))
             return
         }
@@ -6669,8 +6688,10 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
             structuralError(StructuralEditing.Failure("Enable shared measures in File → Make Score Pondside-Ready… before adding bars from the score."))
             return
         }
-        let anchor = events.max().flatMap { StructuralEditing.measure(in: tree, at: tree.events[$0].range.lowerBound) }
-        guard let name = anchor?.name ?? StructuralEditing.names(in: score.root.tree).last,
+        // After the grid cursor's bar when it's out; entry then has no note to continue from.
+        let cursorBar = gridBar
+        let anchor = cursorBar != nil ? nil : events.max().flatMap { StructuralEditing.measure(in: tree, at: tree.events[$0].range.lowerBound) }
+        guard let name = cursorBar ?? anchor?.name ?? StructuralEditing.names(in: score.root.tree).last,
               let time = StructuralEditing.time(in: score.root.tree, name: name) else {
             structuralError(StructuralEditing.Failure("Select a note in a shared measure to add bars after it."))
             return
