@@ -187,6 +187,16 @@ public struct LensScoreWindow: Sendable {
 
     public var target: LensEvent? { events.first { $0.isTarget } }
 
+    /// The shown event that stands in for a target the strip leaves out (a
+    /// bar's `s1*0`, a cue's `s4*0` among other skips): the first shown
+    /// event of the selection, else the music the skip sits on (the next
+    /// event in the source), else the one before it.
+    func standIn(for target: Int, selected shown: [Int]) -> Int? {
+        if let first = shown.min() { return first }
+        let sources = events.map(\.sourceEvent)
+        return sources.filter { $0 > target }.min() ?? sources.filter { $0 < target }.max()
+    }
+
     /// Selection-only updates touch the displayed window, never rebuild a
     /// timeline or MusicXML. False asks the caller to prepare a new window.
     @discardableResult
@@ -197,7 +207,7 @@ public struct LensScoreWindow: Sendable {
         // A skip the strip leaves out can't be the target: the first shown
         // event of the selection stands in for it.
         guard let target = available.contains(target) ? target
-                : (omitted.contains(target) ? shown.min() : nil) else { return false }
+                : (omitted.contains(target) ? standIn(for: target, selected: shown) : nil) else { return false }
         targetEvent = target
         self.selected = shown.isEmpty ? [target] : shown
         for i in events.indices { events[i].isTarget = events[i].sourceEvent == target }
@@ -373,7 +383,7 @@ public enum LensScoreBuilder {
                                      reachesEnd: last == timeline.starts.count - 1)
         window.omitted = omitted.subtracting(events.map(\.sourceEvent))
         let shown = Set(events.map(\.sourceEvent))
-        if !shown.contains(target), let stand = selected.filter(shown.contains).min() {
+        if !shown.contains(target), let stand = window.standIn(for: target, selected: selected.filter(shown.contains)) {
             window.targetEvent = stand
             for i in window.events.indices { window.events[i].isTarget = window.events[i].sourceEvent == stand }
         }

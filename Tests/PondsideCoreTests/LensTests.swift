@@ -68,6 +68,22 @@ final class LensTests: XCTestCase {
         XCTAssertEqual(window.target.map { tree.string(tree.events[$0.sourceEvent].range) }, "g'4")
     }
 
+    /// A cue on an `s4*0` that shares its bar with other skips: the strip
+    /// leaves the skip out, and nothing is selected but the cue's command,
+    /// so the music the cue sits on stands in (⌘L on cue 41 did nothing).
+    func testCueOnOmittedSkipHasStandInTarget() throws {
+        let text = "{ c'4 d' e' f' | s4 s4*0\\ecue \"41\" s4*2 s4*0 s4 | g'1 }"
+        let tree = SyntaxTree(text)
+        let selection = try range(of: "\\ecue \"41\"", in: text)
+        let skip = try XCTUnwrap(tree.eventIndex(at: selection.lowerBound))
+        XCTAssertEqual(tree.string(tree.events[skip].range), "s4*0")
+        var window = try XCTUnwrap(LensScoreBuilder.build(tree: tree, selection: selection, selectedEvents: []))
+        XCTAssertTrue(window.omitted.contains(skip))
+        XCTAssertEqual(window.target.map { tree.string(tree.events[$0.sourceEvent].range) }, "s4*2")
+        XCTAssertTrue(window.select(target: skip, selected: [], selection: selection, tree: tree))
+        XCTAssertEqual(window.target.map { tree.string(tree.events[$0.sourceEvent].range) }, "s4*2")
+    }
+
     func testPreviewDoesNotAuditManagedContract() throws {
         let root = SyntaxTree(StructuralEditing.marker + "\npondsideBarA = { \\time 3/4 s2. }\npondsideBarB = { \\time 4/4 s1 }")
         XCTAssertThrowsError(try StructuralEditing.validate([.init(id: "root", tree: root)], root: "root"))
