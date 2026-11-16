@@ -6444,9 +6444,12 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
     /// the edit lands at once and the probe confirms it or takes it back;
     /// otherwise it lands when the probe says it fits.
     private func changeStructuralMeter(_ meter: String, events: [Int]) {
-        guard let event = events.min() else { return }
+        // The grid cursor (⌥←→) names the bar it stands in, which may be
+        // past the selected notes, in a bar with none.
+        let atCursor = gridMoment.flatMap { StructuralEditing.measureName(at: $0, in: score.root.tree) }
+        guard atCursor != nil || !events.isEmpty else { return }
         guard StructuralEditing.isManaged(score.root.tree),
-              let measure = StructuralEditing.measure(in: tree, at: tree.events[event].range.lowerBound) else {
+              let name = atCursor ?? events.min().flatMap({ StructuralEditing.measure(in: tree, at: tree.events[$0].range.lowerBound)?.name }) else {
             structuralError(StructuralEditing.Failure("Enable shared measures in File → Make Score Pondside-Ready… before changing meters from the score."))
             return
         }
@@ -6456,7 +6459,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         let root = score.root.url.path
         let plan: StructuralEditing.MeterPlan
         do {
-            plan = try StructuralEditing.planMeterChange(LensTime(beats: numbers[0], beatType: numbers[1]), measure: measure.name,
+            plan = try StructuralEditing.planMeterChange(LensTime(beats: numbers[0], beatType: numbers[1]), measure: name,
                 files: files, root: root, validatingContract: !score.contractAudited, splittingBars: true)
         } catch let overflow as StructuralEditing.Overflow {
             let file = URL(fileURLWithPath: overflow.file).lastPathComponent

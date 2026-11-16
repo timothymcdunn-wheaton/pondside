@@ -1148,6 +1148,21 @@ public enum StructuralEditing {
         definitions(in: root).map { $0.0 }
     }
 
+    /// The shared bar moment `t` (whole notes from the start) falls in, a
+    /// downbeat belonging to the bar it begins: where the grid cursor stands,
+    /// even in a bar no voice has notes in yet. Nil outside the score.
+    public static func measureName(at t: LensFraction, in root: SyntaxTree) -> String? {
+        guard !(t < .zero) else { return nil }
+        let times = times(in: root)
+        var start = LensFraction.zero
+        for name in names(in: root) {
+            let end = start + (times[name] ?? .common).wholeNotes
+            if t < end { return name }
+            start = end
+        }
+        return nil
+    }
+
     /// `count` empty bars of `time` after `name`, in every voice. New bars
     /// take fresh names; no existing bar is renamed. A break after `name`
     /// moves to the last new bar, so it stays before the bar that followed.
