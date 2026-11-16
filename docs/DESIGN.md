@@ -1405,7 +1405,9 @@ the selected shared measure's definition.
 - **File › LilyPond Version…** lists every installation; choosing one pins
   it in pondside.toml, which the app now honours as the CLI does.
 - **View › Play from Here** (⌘⇧P) plays the mockup from the selected bar,
-  timed by the score's own tempo map; again, or ⎋, to stop.
+  timed by the score's own tempo map; again, or ⎋, to stop. With no notes
+  selected (a cue, a collection, a click on the page) it starts at the bar
+  of the dashed selection line.
 - **Pondside › Install Command-Line Tool…** (Appendix A.11).
 
 ### Playback head (2026-11-01)
