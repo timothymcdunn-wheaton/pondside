@@ -1108,7 +1108,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
             gridSelectionRanges = gridRanges
         }
         defer {
-            updateCollectionAnchor()
+            updateCollectionAnchor(reveal: reveal)
             scheduleEmptyCollectionCheck()
         }
         let selected = targets()
@@ -1197,6 +1197,17 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         guard let map = engraving, let engraved = map.engravedOffset(of: position) else { return nil }
         let current16 = map.currentOffset(forEngraved: engraved)
         return OffsetConversion.utf8(fromUTF16: current16, in: editor.text)
+    }
+
+    /// The current-text UTF-8 offset of a link in `file`, which need not be
+    /// the active file (whose map is the only one kept).
+    private func currentOffset(of link: PointAndClickLocation, in file: SourceFile) -> Int? {
+        if file === activeFile { return currentOffset(of: link) }
+        guard let engraved = file.engravedText else { return nil }
+        let text = file.text
+        let map = EngravingMap(engraved: engraved, current: text)
+        guard let offset = map.engravedOffset(of: link.position) else { return nil }
+        return OffsetConversion.utf8(fromUTF16: map.currentOffset(forEngraved: offset), in: text)
     }
 
     private func editorSelectionChanged(_ range: NSRange) {
@@ -1614,7 +1625,9 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     private var selectionMomentTask: Task<Void, Never>?
     private var selectionMomentRevision = 0
 
-    private func updateCollectionAnchor() {
+    /// `reveal`: scroll the line into view. Only a selection the user just
+    /// made does; a refresh (a file switch, an engraving) never moves the page.
+    private func updateCollectionAnchor(reveal: Bool = false) {
         selectionMomentTask?.cancel()
         selectionMomentRevision += 1
         let revision = selectionMomentRevision
@@ -1623,14 +1636,14 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
             canvas.setCollectionAnchor(nil, reveal: false)
             return
         }
-        if let gridMoment { displaySelectionMoment(gridMoment); return }
+        if let gridMoment { displaySelectionMoment(gridMoment, reveal: reveal); return }
         let collection = selectedCollection()
         let event = targets().events.min()
         if collection == nil, let moment = momentMap?.moment(file: file, positions: highlighted) {
-            displaySelectionMoment(moment)
+            displaySelectionMoment(moment, reveal: reveal)
             return
         }
-        guard collection != nil || event != nil else { displaySelectionMoment(nil); return }
+        guard collection != nil || event != nil else { displaySelectionMoment(nil, reveal: reveal); return }
         let trees = files.map(\.tree)
         let worker = selectionMomentWorker
         selectionMomentTask = Task { @MainActor [weak self] in
@@ -1638,15 +1651,15 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
             guard !Task.isCancelled, let self, self.selectionMomentRevision == revision,
                   self.score.files.map({ ObjectIdentifier($0.tree.root) }) == trees.map({ ObjectIdentifier($0.root) }) else { return }
             self.selectionMomentTask = nil
-            self.displaySelectionMoment(moment)
+            self.displaySelectionMoment(moment, reveal: reveal)
         }
     }
 
-    private func displaySelectionMoment(_ moment: LensFraction?) {
+    private func displaySelectionMoment(_ moment: LensFraction?, reveal: Bool) {
         let moment = gridMoment ?? moment
         selectionMoment = moment
         updateTransportPosition()
-        canvas.setCollectionAnchor(moment.flatMap { momentMap?.position(at: $0) }, reveal: true)
+        canvas.setCollectionAnchor(moment.flatMap { momentMap?.position(at: $0) }, reveal: reveal)
         updateHints()
     }
 
@@ -3002,12 +3015,15 @@ extension DocumentWindowController: ScoreCanvasDelegate {
                 return
             }
             let toggling = toggling && file === activeFile
+            // Resolved before switching files: the new file's map is rebuilt
+            // off the main thread, and without it the click selects nothing.
+            let offset = currentOffset(of: link, in: file)
             if file !== activeFile {
                 showFile(file)
                 statusBar.flash("Editing \(file.displayName)")
             }
             // Nothing to select: undo the outline the canvas drew at the click.
-            guard let offset = currentOffset(of: link) else { refreshHighlight(reveal: false); return }
+            guard let offset else { refreshHighlight(reveal: false); return }
             // LilyPond links a slur to its `(`, a time signature to its
             // `\time`, an articulation, dynamic or hairpin to its own
             // post-event: the click selects that, and ⌫ deletes it.
