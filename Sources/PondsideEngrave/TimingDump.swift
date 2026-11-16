@@ -51,12 +51,12 @@ public enum TimingDump {
        (let ((staff (ly:context-find context 'Staff)))
          (if staff (ly:context-id staff) "")))
 
-    #(define (pondside-timing-rest context event)
+    #(define (pondside-timing-rest context event . kind)
        (let* ((loc (ly:event-property event 'origin #f))
               (where (if (ly:input-location? loc)
                          (let ((o (ly:input-file-line-char-column loc)))
                            (list (car o) (cadr o) (caddr o))) '())))
-         (apply pondside-timing-row context "rest" (pondside-timing-staff context) where)))
+         (apply pondside-timing-row context (if (pair? kind) (car kind) "rest") (pondside-timing-staff context) where)))
 
     #(define (Pondside_timing_engraver context)
        (make-engraver
@@ -110,6 +110,9 @@ public enum TimingDump {
                                (pondside-timing-staff context) (+ 60 (ly:pitch-semitones p)) where)))))))
          ((rest-event engraver event) (pondside-timing-rest context event))
          ((multi-measure-rest-event engraver event) (pondside-timing-rest context event))
+         ; a spacer: no sound, but where it was written has a time (the
+         ; cue, graphics and layout voices are made of them)
+         ((skip-event engraver event) (pondside-timing-rest context event "skip"))
          ((note-grouping-event engraver event)
           (pondside-timing-row context "group" (pondside-timing-staff context)
             (if (= (ly:event-property event 'span-direction) START) "start" "stop"))))))

@@ -210,6 +210,18 @@ public enum ScoreContext {
         return nil
     }
 
+    /// When the point sounds, from the engraving's timing log: the bar and
+    /// moment LilyPond gave the music written there (the nearest earlier
+    /// spot in the same music block). `describe`'s `moment` and `bar` are
+    /// counted from the source and drift from the engraving's (layout
+    /// scaling, skips, parallel music); cue lookups need the engraving's.
+    public static func sounding(in log: TimingLog, text: String, file: String, line: Int, character: Int) -> TimingLog.Row? {
+        guard let offset = utf8Offset(in: text, line: line, character: character) else { return nil }
+        let tree = SyntaxTree(text)
+        let from = LensBlockFinder.block(in: tree, at: offset).map { lineAndCharacter(of: $0.range.lowerBound, in: text) }
+        return log.row(writtenAt: file, line: line, character: character, from: from.map { (line: $0.0, character: $0.1) })
+    }
+
     // MARK: Positions
 
     public static func utf8Offset(in text: String, line: Int, character: Int) -> Int? {

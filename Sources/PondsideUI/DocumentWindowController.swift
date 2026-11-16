@@ -5787,9 +5787,19 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
     func rpcPatchContext(cue: String?) -> JSONValue {
         guard let patch = score.patchURL else { return ["error": "no Pondside patch"] }
         let here = rpcContext
-        // The clicked part of a large drawing has its own time; else the event's.
-        let moment = (here["selection"]?["at"]?["moment"] ?? here["moment"])?.string.flatMap(Rational.init(parsing:))
-        let bar = here["selection"]?["at"]?["bar"]?.int ?? here["bar"]?.int
+        // The clicked part of a large drawing has its own time; else when the
+        // engraving plays what is written there (the source-counted moment
+        // and bar drift from LilyPond's, and point at the wrong cue).
+        let sounding: TimingLog.Row? = {
+            guard let log = score.timingLog, let path = here["file"]?.string, let line = here["line"]?.int,
+                  let file = score.files.first(where: { $0.url.path == path }) else { return nil }
+            let text = file === activeFile ? editor.text : file.text
+            return ScoreContext.sounding(in: log, text: text, file: path, line: line, character: here["character"]?.int ?? 0)
+        }()
+        let at = here["selection"]?["at"]
+        let moment = at?["moment"]?.string.flatMap(Rational.init(parsing:)) ?? sounding?.moment
+            ?? here["moment"]?.string.flatMap(Rational.init(parsing:))
+        let bar = at?["bar"]?.int ?? sounding?.bar ?? here["bar"]?.int
         let seconds = moment.flatMap { m in score.timingLog.map { TempoMap($0).seconds(at: m) } }
         // A selected cue is the point exactly: its own handler, not the one before.
         let r = selectionUTF8()
