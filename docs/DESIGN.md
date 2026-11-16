@@ -2398,7 +2398,11 @@ an eighth note by default, including between engraved events. ⌥↑ halves
 the step and ⌥↓ doubles it, from 1/128 to a whole note. Holding ⌥ shows
 `▦ 1/8` (the current step) and arrow hints in the status bar; a selection
 with a visible line also teaches ⌥←/→ without holding the modifier.
-The transport stamp follows this transient position. Selecting different
+The transport stamp follows this transient position. Moving the line
+deselects the notes entirely (the caret stays in their voice), so no
+command reaches them instead of the line: Add Time Signature, Add Bar(s)
+and the system and page breaks act on the shared bar the line stands in,
+even an empty bar past the last note. Selecting different
 music returns the line to that selection; navigation never edits the score.
 Add Collection and Add Cue use this grid moment rather than the selected
 event’s onset, splitting the destination voice’s skip when needed. A cursor
