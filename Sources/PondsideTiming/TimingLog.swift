@@ -22,6 +22,8 @@ public struct TimingLog: Sendable, Hashable {
             case text(String)
             case note(staff: String, midi: Int)
             case rest(staff: String)
+            /// A spacer (`s4`): silent, but it places what is written there.
+            case skip(staff: String)
             case group(staff: String, start: Bool)
             /// A note of a `\collection`: its place in the collection.
             case collectionNote(staff: String, midi: Int, index: Int)
@@ -107,9 +109,9 @@ public struct TimingLog: Sendable, Hashable {
                 if values.count >= 5, let line = Int(values[3]), let ch = Int(values[4]) {
                     origin = Row.Origin(file: values[2], line: line, character: ch)
                 }
-            case "rest":
+            case "rest", "skip":
                 guard let staff = values.first else { continue }
-                kind = .rest(staff: staff)
+                kind = f[i] == "rest" ? .rest(staff: staff) : .skip(staff: staff)
                 if values.count >= 4, let line = Int(values[2]), let ch = Int(values[3]) {
                     origin = Row.Origin(file: values[1], line: line, character: ch)
                 }
@@ -152,13 +154,42 @@ public struct TimingLog: Sendable, Hashable {
         return out.sorted { $0.moment < $1.moment }
     }
 
+    /// When the music written at `line` (1-based) and `character` (0-based
+    /// scalars, as point-and-click) of `file` sounds, as the interpreter
+    /// placed it: the row written there, else the nearest one written
+    /// before it in that file. Counting durations in the source can't stand
+    /// in for this: layout scaling, skips and parallel music move the bars.
+    /// A spot written more than once (a quoted variable) takes its first
+    /// moment. `from` bounds the search (the start of the music block the
+    /// point is in), so a point past a block's last note doesn't take the
+    /// time of another block written above it. Nil when nothing written
+    /// there has a time.
+    public func row(writtenAt file: String, line: Int, character: Int,
+                    from: (line: Int, character: Int)? = nil) -> Row? {
+        func key(_ o: Row.Origin) -> (Int, Int) { (o.line, o.character) }
+        var inFile = rows.filter { $0.origin?.file == file }
+        if inFile.isEmpty {
+            // LilyPond may name the file another way (relative, a symlink).
+            let name = URL(fileURLWithPath: file).lastPathComponent
+            inFile = rows.filter { $0.origin.map { URL(fileURLWithPath: $0.file).lastPathComponent == name } ?? false }
+        }
+        var best: Row?
+        for r in inFile {
+            guard let o = r.origin, key(o) <= (line, character) else { continue }
+            if let from, key(o) < (from.line, from.character) { continue }
+            guard let b = best?.origin else { best = r; continue }
+            if key(o) > key(b) || (key(o) == key(b) && r.moment < best!.moment) { best = r }
+        }
+        return best
+    }
+
     /// The piece's end: the `end` mark, else the last row.
     public var end: Rational? {
         let ends = rows.compactMap { r -> Rational? in
             if case .text("end") = r.kind { return r.moment }
             return nil
         }
-        return ends.max() ?? rows.map(\.moment).max()
+        return ends.max() ?? rows.filter { if case .skip = $0.kind { return false }; return true }.map(\.moment).max()
     }
 
     /// The meter in force at `moment`, if the dump recorded meters.

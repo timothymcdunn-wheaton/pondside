@@ -1156,19 +1156,23 @@ public actor MCPServer {
         if let app = try? RPCClient.call("document.patchContext", .object(params)) { return app }
         let patch = try patchFile(for: source)
         // The app isn't running: one compile gives the cues and the collections.
-        var sheet: CueSheet?, collections: [Collections.Collection] = [], tempo: TempoMap?
+        var sheet: CueSheet?, collections: [Collections.Collection] = [], tempo: TempoMap?, timing: TimingLog?
         if let lily = try? await lilypond(for: source), let log = try? await TimingDump.run(lily, source: source) {
             sheet = CueSheet(log: log, score: source.lastPathComponent)
             collections = PatchContext.collections(in: log)
             tempo = TempoMap(log)
+            timing = log
         }
         var point = PatchContext.Point(cue: args["cue"]?.string)
         var context: JSONValue?
         if let line = args["line"]?.int {
             let text = try String(contentsOf: source, encoding: .utf8)
             context = ScoreContext.describe(text: text, file: source.path, line: line, character: args["character"]?.int ?? 0)
-            point.bar = context?["bar"]?.int
-            point.moment = context?["moment"]?.string.flatMap(Rational.init(parsing:))
+            // When the engraving plays it: the source-counted bar and moment drift.
+            let character = args["character"]?.int ?? 0
+            let sounding = timing.flatMap { ScoreContext.sounding(in: $0, text: text, file: source.path, line: line, character: character) }
+            point.bar = sounding?.bar ?? context?["bar"]?.int
+            point.moment = sounding?.moment ?? context?["moment"]?.string.flatMap(Rational.init(parsing:))
             point.seconds = point.moment.flatMap { m in tempo?.seconds(at: m) }
         }
         return PatchContext.describe(score: source, patch: patch, sheet: sheet, at: point, collections: collections, scoreContext: context,
