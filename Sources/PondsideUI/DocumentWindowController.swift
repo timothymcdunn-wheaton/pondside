@@ -2776,7 +2776,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         let scFocused = scPane.map { window?.firstResponder === $0.editor } == true
         statusBar.setKeyTarget(scFocused ? "SuperCollider" : window?.firstResponder === canvas ? "score" : "source")
         if scFocused {
-            var hints = [Hint("⌃I", "indent", "sc.reindent")]
+            var hints = [Hint("⌃I", "indent", "sc.reindent"), Hint("⌘/", "comment", "sc.toggleComment")]
             if !isShowing(.lilypond) {
                 hints.append(Hint("click cue in score", "show handler"))
             }
@@ -3656,6 +3656,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         case "sc.help": scPane?.lookUpHelp()
         case "sc.complete": scPane?.editor.complete(nil)
         case "sc.reindent": scPane?.editor.reindent()
+        case "sc.toggleComment": scPane?.editor.toggleComment()
         case "sc.stop":
             SCLangHost.shared.stopSound()
             statusBar.flash("Stopped all sound (CmdPeriod)")

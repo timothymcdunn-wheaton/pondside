@@ -199,6 +199,8 @@ final class SCCodeView: SourceTextView {
         let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
         if flags == .command, event.keyCode == 36 || event.keyCode == 76 { evaluate(line: false); return true }
         if flags == .command, event.charactersIgnoringModifiers == "d" { lookUpHelp(); return true }
+        // ⌘/ comments here, as in the SuperCollider IDE (not "What Can I Do Here?").
+        if flags == .command, event.charactersIgnoringModifiers == "/" { toggleComment(); return true }
         return super.performKeyEquivalent(with: event)
     }
 
@@ -257,6 +259,39 @@ final class SCCodeView: SourceTextView {
         let indent = after.substring(from: start).prefix { $0 == " " || $0 == "\t" }.utf16.count
         let caret = min(start + indent + column, after.length)
         setSelectedRange(sel.length > 0 ? NSRange(location: start, length: 0) : NSRange(location: caret, length: 0))
+    }
+
+    /// ⌘/: the selected lines (the caret's with no selection) commented out
+    /// with `//`, or back in when all already are, as one undoable change;
+    /// the toggled lines stay selected.
+    func toggleComment() {
+        hideCompletion()
+        let ns = string as NSString
+        let sel = selectedRange()
+        func line(_ at: Int) -> Int { ns.substring(to: min(at, ns.length)).reduce(0) { $1 == "\n" ? $0 + 1 : $0 } }
+        let end = sel.location + sel.length
+        // A selection ending at a line's start doesn't take that line.
+        let last = sel.length > 0 && end <= ns.length && ns.character(at: end - 1) == 0x0A ? line(end) - 1 : line(end)
+        let first = line(sel.location)
+        let new = SCComment.toggle(string, lines: first...max(first, last))
+        guard new != string, let r = TextDiff.minimalReplacement(from: string, to: new) else { return }
+        let range = NSRange(location: r.location, length: r.length)
+        guard shouldChangeText(in: range, replacementString: r.replacement) else { return }
+        textStorage?.replaceCharacters(in: range, with: r.replacement)
+        didChangeText()
+        undoManager?.setActionName("Toggle Comment")
+        let after = string as NSString
+        var start = 0
+        for _ in 0..<first { start = NSMaxRange(after.lineRange(for: NSRange(location: start, length: 0))) }
+        var stop = start
+        for _ in first...max(first, last) { stop = NSMaxRange(after.lineRange(for: NSRange(location: stop, length: 0))) }
+        if sel.length > 0 {
+            setSelectedRange(NSRange(location: start, length: stop - start))
+        } else {
+            // Keep the caret on its line, shifted with the text after it.
+            let delta = after.length - ns.length
+            setSelectedRange(NSRange(location: max(start, min(sel.location + delta, stop)), length: 0))
+        }
     }
 
     /// Return keeps the line's indent, and one more after an open bracket.
