@@ -69,6 +69,18 @@ final class StructuralEditingTests: XCTestCase {
         XCTAssertEqual(after[1].tree.text, files[1].tree.text)
     }
 
+    func testGridMomentNamesTheBarItStandsInEvenPastTheNotes() throws {
+        let files = try managed("flute = { \\time 3/4 c'2. | \\time 2/4 d'2 | s2 }\nelectronics = { s2. | s2 | s2 }")
+        let root = files[0].tree
+        XCTAssertEqual(StructuralEditing.measureName(at: .zero, in: root), "pondsideBarA")
+        XCTAssertEqual(StructuralEditing.measureName(at: LensFraction(1, 2), in: root), "pondsideBarA")
+        XCTAssertEqual(StructuralEditing.measureName(at: LensFraction(3, 4), in: root), "pondsideBarB")
+        // The empty last bar, after every note: the meter goes there.
+        XCTAssertEqual(StructuralEditing.measureName(at: LensFraction(5, 4), in: root), "pondsideBarC")
+        XCTAssertNil(StructuralEditing.measureName(at: LensFraction(7, 4), in: root))
+        XCTAssertNil(StructuralEditing.measureName(at: LensFraction(-1, 4), in: root))
+    }
+
     func testNoteEntryContinuesIntoNextMeasureAndChecksThatMeasure() throws {
         for nextMusic in ["s1", "d'1"] {
             let files = try managed("flute = { c'1 | \(nextMusic) }\nelectronics = { s1 | s1 }")
