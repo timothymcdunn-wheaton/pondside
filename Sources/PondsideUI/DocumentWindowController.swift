@@ -4351,12 +4351,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         // An older mix still plays, but say why it isn't current.
         if electronics, let problem = score.mixProblem { statusBar.flash("Playing the last mix that rendered: \(problem)") }
         // Start at the selected bar, timed as the MIDI the mockup came from.
-        var start = time ?? 0.0
-        if time == nil, let log = score.timingLog, let first = targets().events.first,
-           let window = LensScoreBuilder.build(tree: tree, selection: tree.events[first].range, structure: score.root.tree), let target = window.target {
-            let bar = window.bars.lowerBound + target.measureIndex
-            if let row = log.rows.first(where: { $0.bar >= bar }) { start = TempoMap(log).seconds(at: row.moment) }
-        }
+        let start = time ?? selectionStartSeconds() ?? 0
         do {
             let p = try AVAudioPlayer(contentsOf: url)
             p.currentTime = min(start, max(0, p.duration - 0.1))
@@ -4374,6 +4369,24 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         } catch {
             statusBar.flash("Can't play \(url.lastPathComponent): \(error.localizedDescription)")
         }
+    }
+
+    /// Where playback starts with nothing given: the bar of the selected
+    /// notes, else the bar where the selection's dashed line stands (a cue,
+    /// a collection, a click on the page), else nil (the beginning).
+    private func selectionStartSeconds() -> Double? {
+        guard let log = score.timingLog else { return nil }
+        if let first = targets().events.first,
+           let window = LensScoreBuilder.build(tree: tree, selection: tree.events[first].range, structure: score.root.tree),
+           let target = window.target {
+            let bar = window.bars.lowerBound + target.measureIndex
+            if let row = log.rows.first(where: { $0.bar >= bar }) { return TempoMap(log).seconds(at: row.moment) }
+        }
+        guard let m = selectionMoment else { return nil }
+        let moment = Rational(m.numerator, m.denominator)
+        guard let at = log.rows.filter({ $0.moment <= moment }).max(by: { $0.moment < $1.moment }),
+              let barStart = log.rows.filter({ $0.bar == at.bar }).map(\.moment).min() else { return nil }
+        return TempoMap(log).seconds(at: min(barStart, moment))
     }
 
     /// Stops the mockup or the mix if one is playing (either play command
