@@ -20,6 +20,7 @@ final class SCSelectionAsk: NSView, NSTextFieldDelegate {
     private(set) var expanded = false
     private var inputHeight: CGFloat = 24
 
+    private let glass = GlassView(cornerRadius: 16, dimOpacity: 0.8)
     private let icon = NSImageView()
     private let field = NSTextField()
     private let caption = NSTextField(labelWithString: "")
@@ -39,6 +40,14 @@ final class SCSelectionAsk: NSView, NSTextFieldDelegate {
         super.init(frame: frame)
         wantsLayer = true
         layer?.borderWidth = 1
+        appearance = NSAppearance(named: .darkAqua)
+        glass.frame = bounds
+        glass.autoresizingMask = [.width, .height]
+        addSubview(glass)
+        AgentDialogStyle.well(field)
+        field.isBezeled = false
+        field.drawsBackground = false
+        field.textColor = Theme.text
         icon.image = NSImage(systemSymbolName: "sparkle", accessibilityDescription: "Ask the patch agent")
         icon.symbolConfiguration = .init(pointSize: 13, weight: .semibold)
         icon.contentTintColor = Theme.accent
@@ -50,7 +59,6 @@ final class SCSelectionAsk: NSView, NSTextFieldDelegate {
         field.maximumNumberOfLines = 4
         field.delegate = self
         field.focusRingType = .none
-        field.bezelStyle = .roundedBezel
         caption.font = Theme.secondaryFont
         caption.textColor = Theme.glassSecondaryText
         caption.lineBreakMode = .byTruncatingMiddle
@@ -75,6 +83,7 @@ final class SCSelectionAsk: NSView, NSTextFieldDelegate {
 
     func collapse() {
         expanded = false
+        glass.isHidden = true
         inputHeight = 24
         field.stringValue = ""
         field.isHidden = true
@@ -92,12 +101,13 @@ final class SCSelectionAsk: NSView, NSTextFieldDelegate {
     func expand() {
         guard !expanded else { return }
         expanded = true
+        glass.isHidden = false
         icon.isHidden = true
         field.isHidden = false
         caption.isHidden = false
         setFrameSize(Self.cardSize)
-        layer?.cornerRadius = 8
-        layer?.backgroundColor = Theme.chrome.withAlphaComponent(0.96).cgColor
+        layer?.cornerRadius = 16
+        layer?.backgroundColor = NSColor.clear.cgColor
         layer?.borderColor = Theme.accent.withAlphaComponent(0.35).cgColor
         alphaValue = 1
         toolTip = nil

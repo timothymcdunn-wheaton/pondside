@@ -10,6 +10,7 @@ final class AgentRequestPopover: NSObject, NSPopoverDelegate, NSTextViewDelegate
     private var popover: NSPopover?
     private let field = NSTextView()
     private let inputScroll = NSScrollView()
+    private let inputWell = NSView()
     private let prompt = NSTextField(labelWithString: "")
     private let caption = NSTextField(labelWithString: "")
     private weak var returnFocus: NSResponder?
@@ -40,13 +41,11 @@ final class AgentRequestPopover: NSObject, NSPopoverDelegate, NSTextViewDelegate
     func present(title: String, agent: String?, anchor: NSRect, in view: NSView) {
         popover?.close()
         let size = LensMode.size(for: LensAnchor(rect: anchor, view: view))
-        let card = NSView()
+        let card = GlassView(cornerRadius: 16, dimOpacity: 0.8)
         card.translatesAutoresizingMaskIntoConstraints = false
         card.setAccessibilityElement(true)
         card.setAccessibilityRole(.group)
         card.setAccessibilityLabel("Describe a change to \(title)")
-        card.wantsLayer = true
-        card.layer?.backgroundColor = Theme.chrome.withAlphaComponent(0.72).cgColor
 
         prompt.stringValue = placeholder ?? "Describe what you want… e.g. grainy swell"
         prompt.font = Theme.bodyFont
@@ -58,11 +57,12 @@ final class AgentRequestPopover: NSObject, NSPopoverDelegate, NSTextViewDelegate
         field.delegate = self
         field.isEditable = agent != nil
         field.isSelectable = agent != nil
-        field.focusRingType = .default
+        field.focusRingType = .none
         field.setAccessibilityLabel("Describe a change to \(title)")
         // This input sits on dark chrome regardless of the host appearance.
         // Set both the view and typing attributes: NSTextView otherwise
         // falls back to black when the field is emptied or reopened.
+        field.drawsBackground = false
         field.backgroundColor = Theme.editorBackground
         field.textColor = Theme.text
         field.insertionPointColor = Theme.accent
@@ -82,12 +82,23 @@ final class AgentRequestPopover: NSObject, NSPopoverDelegate, NSTextViewDelegate
         field.defaultParagraphStyle = paragraph
         field.typingAttributes = [.font: Theme.bodyFont, .foregroundColor: Theme.text, .paragraphStyle: paragraph]
         field.frame = NSRect(x: 0, y: 0, width: size.width - 20, height: 0)
-        inputScroll.backgroundColor = Theme.editorBackground
+        inputScroll.drawsBackground = false
+        AgentDialogStyle.well(inputWell)
+        inputWell.translatesAutoresizingMaskIntoConstraints = false
+        if inputScroll.superview !== inputWell {
+            inputWell.addSubview(inputScroll)
+            NSLayoutConstraint.activate([
+                inputScroll.topAnchor.constraint(equalTo: inputWell.topAnchor, constant: 1),
+                inputScroll.bottomAnchor.constraint(equalTo: inputWell.bottomAnchor, constant: -1),
+                inputScroll.leadingAnchor.constraint(equalTo: inputWell.leadingAnchor, constant: 1),
+                inputScroll.trailingAnchor.constraint(equalTo: inputWell.trailingAnchor, constant: -1),
+            ])
+        }
         inputScroll.documentView = field
         inputScroll.hasVerticalScroller = true
         inputScroll.hasHorizontalScroller = false
         inputScroll.autohidesScrollers = true
-        inputScroll.borderType = .bezelBorder
+        inputScroll.borderType = .noBorder
         inputScroll.translatesAutoresizingMaskIntoConstraints = false
         caption.font = Theme.secondaryFont
         caption.textColor = Theme.glassSecondaryText
@@ -108,26 +119,26 @@ final class AgentRequestPopover: NSObject, NSPopoverDelegate, NSTextViewDelegate
             self.onSwitch?(m)
         }
         modes.translatesAutoresizingMaskIntoConstraints = false
-        for v in [modes, inputScroll, prompt, caption, detailLabel] as [NSView] { card.addSubview(v) }
+        for v in [modes, inputWell, prompt, caption, detailLabel] as [NSView] { card.addSubview(v) }
         NSLayoutConstraint.activate([
             card.widthAnchor.constraint(equalToConstant: size.width),
             card.heightAnchor.constraint(equalToConstant: size.height),
             modes.topAnchor.constraint(equalTo: card.topAnchor, constant: 6),
             modes.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 8),
-            inputScroll.topAnchor.constraint(equalTo: card.topAnchor, constant: LensMode.barHeight + 8),
-            inputScroll.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 10),
-            inputScroll.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -10),
-            inputScroll.heightAnchor.constraint(equalToConstant:
+            inputWell.topAnchor.constraint(equalTo: card.topAnchor, constant: LensMode.barHeight + 8),
+            inputWell.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 10),
+            inputWell.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -10),
+            inputWell.heightAnchor.constraint(equalToConstant:
                 ceil(field.layoutManager!.defaultLineHeight(for: Theme.bodyFont)) * 4 + 16),
-            prompt.topAnchor.constraint(equalTo: inputScroll.topAnchor, constant: 8),
-            prompt.leadingAnchor.constraint(equalTo: inputScroll.leadingAnchor, constant: 13),
-            prompt.trailingAnchor.constraint(lessThanOrEqualTo: inputScroll.trailingAnchor, constant: -8),
-            detailLabel.topAnchor.constraint(equalTo: inputScroll.bottomAnchor, constant: 10),
-            detailLabel.leadingAnchor.constraint(equalTo: inputScroll.leadingAnchor, constant: 2),
-            detailLabel.trailingAnchor.constraint(equalTo: inputScroll.trailingAnchor),
+            prompt.topAnchor.constraint(equalTo: inputWell.topAnchor, constant: 8),
+            prompt.leadingAnchor.constraint(equalTo: inputWell.leadingAnchor, constant: 13),
+            prompt.trailingAnchor.constraint(lessThanOrEqualTo: inputWell.trailingAnchor, constant: -8),
+            detailLabel.topAnchor.constraint(equalTo: inputWell.bottomAnchor, constant: 10),
+            detailLabel.leadingAnchor.constraint(equalTo: inputWell.leadingAnchor, constant: 2),
+            detailLabel.trailingAnchor.constraint(equalTo: inputWell.trailingAnchor),
             detailLabel.bottomAnchor.constraint(lessThanOrEqualTo: caption.topAnchor, constant: -6),
-            caption.leadingAnchor.constraint(equalTo: inputScroll.leadingAnchor, constant: 2),
-            caption.trailingAnchor.constraint(equalTo: inputScroll.trailingAnchor),
+            caption.leadingAnchor.constraint(equalTo: inputWell.leadingAnchor, constant: 2),
+            caption.trailingAnchor.constraint(equalTo: inputWell.trailingAnchor),
             caption.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -8),
         ])
         let controller = NSViewController()
@@ -138,7 +149,7 @@ final class AgentRequestPopover: NSObject, NSPopoverDelegate, NSTextViewDelegate
         p.contentSize = size
         p.behavior = .transient
         p.animates = false
-        p.appearance = view.window?.appearance
+        p.appearance = NSAppearance(named: .darkAqua)
         p.delegate = self
         returnFocus = view.window?.firstResponder
         p.show(relativeTo: anchor, of: view, preferredEdge: view.isFlipped ? .minY : .maxY)

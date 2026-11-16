@@ -2445,3 +2445,13 @@ uses the source editor's conflict choices, and prevents navigation or quit
 from discarding unresolved drafts. Uncoordinated external writers are still
 outside the lock protocol; atomic writes, recovery and checkpoints remain
 necessary.
+
+### Agent dialog appearance
+
+Agent answers, clarifying questions, project requests, refactor decisions and
+results, stop confirmation and provider errors share the answer panel’s dark
+glass, Pondside header and readable prose. Explicit decisions remain document
+sheets (HIG Sheets); selection requests remain transient popovers or inline
+cards (HIG Popovers). Native buttons, choice results, agent selection and input
+shortcuts retain their existing behavior. Shared GlassView chrome responds to
+Reduce Transparency and Increase Contrast without adding presentation motion.
