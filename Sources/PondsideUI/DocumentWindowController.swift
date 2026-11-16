@@ -6747,9 +6747,8 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
             return
         }
         let offset = targets().events.min().map { tree.events[$0].range.lowerBound } ?? selectionUTF8().lowerBound
-        let label = CueStaves.nextLabel(trees: trees)
-        guard let placed = CueStaves.insert(label: label, at: offset, file: file, into: target,
-                                            trees: trees, moment: gridMoment, parse: { parsers[$0].parse($1) }) else {
+        guard let placed = CueStaves.insertNext(at: offset, file: file, into: target,
+                                                trees: trees, moment: gridMoment, parse: { parsers[$0].parse($1) }) else {
             statusBar.flash("No place for a cue at this moment in \\\(target.name)")
             NSSound.beep()
             return
@@ -6764,16 +6763,58 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         // The ghost: the new cue's number over the music it starts at, until the engraving shows the box.
         let ghostPath = activeFile.url.path, ghostAt = gridMoment == nil ? firstHighlighted() : nil
         if destination !== activeFile { showFile(destination) }
-        guard applyStructural(changes, name: "Add Cue \(label)") else { return }
+        let label = placed.label
+        let name = placed.renames.isEmpty ? "Add Cue \(label)" : "Insert Cue \(label)"
+        // The score's relabeling and the patch's renumbering are one undo.
+        let manager = activeFile.undoManager
+        let ownsGroup = manager.groupingLevel == 0
+        if ownsGroup { manager.beginUndoGrouping() }
+        let applied = applyStructural(changes, name: name)
+        if applied, !placed.renames.isEmpty, let next = Int(label).map({ String($0 + 1) }) {
+            renumberPatch(placed.renames, inserted: label, before: next, forward: true, manager: manager)
+        }
+        if ownsGroup {
+            manager.setActionName(name)
+            manager.endUndoGrouping()
+        }
+        guard applied else { return }
         if let ghostAt {
             canvas.provisionalCues(tree.cues.filter { $0.label == label }, appearances: CueStaves.appearances(in: tree, root: score.root.tree),
                                    at: [ghostAt], path: ghostPath)
         }
         enteringNotes = false
+        let renumbered = placed.renames.isEmpty ? "" : " · the cues after it renumbered, in the score and the patch"
         if let made = tree.cues.first(where: { $0.label == label }) {
-            selectCue(made, name: "Cue \(label) on \\\(placed.voiceName)\(placed.snapped ? " where the note there ends" : "")")
+            selectCue(made, name: "Cue \(label) on \\\(placed.voiceName)\(placed.snapped ? " where the note there ends" : "")\(renumbered)")
         } else {
             statusBar.flash("Cue \(label)")
+        }
+    }
+
+    /// Cues renumbered in the score (`renames`, old → new): the patch's
+    /// blocks and `\cueN` handlers follow them, and `inserted`'s stub goes
+    /// before the block of `next` (HandlerSync.renumber); `forward: false`
+    /// takes that back. Each registers the other on `manager`, so undo and
+    /// redo of the score edit carry the patch with them.
+    private func renumberPatch(_ renames: [String: String], inserted: String, before next: String,
+                               forward: Bool, manager: UndoManager) {
+        if let patch = score.patchURL {
+            if let scPane, scPane.fileURL.standardizedFileURL == patch.standardizedFileURL { scPane.flushSave() }
+            if let text = try? String(contentsOf: patch, encoding: .utf8) {
+                let new = forward ? HandlerSync.renumber(text, renames: renames, inserted: inserted, before: next)
+                    : HandlerSync.unrenumber(text, renames: renames, inserted: inserted)
+                if new != text {
+                    do { try FileRevisionGuard.write(new, to: patch, expected: ContentHash(text)) }
+                    catch { statusBar.flash("Could not renumber the cues in \(patch.lastPathComponent): \(error)") }
+                }
+            }
+        }
+        let owner = score.files.first(where: { $0.undoManager === manager })?.url ?? activeFile.url
+        manager.registerUndo(withTarget: self) { controller in
+            MainActor.assumeIsolated {
+                guard let undoManager = controller.score.files.first(where: { $0.url == owner })?.undoManager else { return }
+                controller.renumberPatch(renames, inserted: inserted, before: next, forward: !forward, manager: undoManager)
+            }
         }
     }
 

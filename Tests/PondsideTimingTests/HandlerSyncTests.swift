@@ -154,4 +154,26 @@ final class HandlerSyncTests: XCTestCase {
         // Nothing doubles on a second sync.
         XCTAssertEqual(HandlerSync.sync(new, with: sheet([("3", Rational(1, 2)), ("2", Rational(3, 2))])).text, new)
     }
+
+    /// A cue inserted before cue 2: the old 2 and 3 become 3 and 4, their
+    /// code with them, the new cue 2 gets a stub where it plays, and the
+    /// next sync only rewrites headers. Undo takes it all back.
+    func testRenumberingKeepsEachHandlerWithItsCue() {
+        let v1 = sheet([("1", Rational(0)), ("2", Rational(2)), ("3", Rational(3))])
+        var file = HandlerSync.patchStarter(v1, name: "piece")
+        file = file.replacingOccurrences(of: "~cue[\\cue2] = { |cue|\n", with: "~cue[\\cue2] = { |cue|\n\t~two.play;\n")
+        file = file.replacingOccurrences(of: "~cue[\\cue3] = { |cue|\n", with: "~cue[\\cue3] = { |cue|\n\t~three.play; ~cue[\\cue2].value;\n")
+        let renames = ["2": "3", "3": "4"]
+        let renumbered = HandlerSync.renumber(file, renames: renames, inserted: "2", before: "3")
+        XCTAssertTrue(renumbered.contains("// @pondside cue cue-3 · bar 3 beat 1 · 8.000 s\n~cue[\\cue3] = { |cue|\n\t~two.play;"), renumbered)
+        XCTAssertTrue(renumbered.contains("~cue[\\cue4] = { |cue|\n\t~three.play; ~cue[\\cue3].value;\n\n};\n// @pondside end cue-4"), renumbered)
+        let ids = HandlerSync.blocks(renumbered.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)).map(\.id)
+        XCTAssertEqual(ids, ["cue-1", "cue-2", "cue-3", "cue-4"])
+        let v2 = sheet([("1", Rational(0)), ("2", Rational(1)), ("3", Rational(2)), ("4", Rational(3))])
+        let (synced, report) = HandlerSync.sync(renumbered, with: v2)
+        XCTAssertTrue(report.added.isEmpty)
+        XCTAssertTrue(report.orphaned.isEmpty)
+        XCTAssertTrue(synced.contains("// @pondside cue cue-2 · bar 2 beat 1 · 4.000 s\n~cue[\\cue2] = { |cue|\n\n};"), synced)
+        XCTAssertEqual(HandlerSync.unrenumber(renumbered, renames: renames, inserted: "2"), file)
+    }
 }

@@ -189,4 +189,34 @@ final class CueTests: XCTestCase {
         XCTAssertEqual(CueStaves.nextLabel(trees: [SyntaxTree("c = { s4*0\\ecue \"7\" s4*0\\ecue \"FxSwell\" s4*0\\ecue \"3\" }")]), "8")
         XCTAssertEqual(CueStaves.nextLabel(trees: [SyntaxTree("c = { s1 }")]), "1")
     }
+
+    /// A cue added between numbered cues takes the number of the one after
+    /// it, and the cues from there move up by one, in the same edit.
+    func testACueBetweenCuesTakesItsPlaceInTheNumbering() throws {
+        let text = "fl = { c'1 c'1 c'1 }\ncues = { s4*0\\ecue \"1\" s1 s1 s4*0\\ecue \"2\" s1 }\n\\score { << \\new Staff \\fl \\new Staff \\cues >> }"
+        let tree = SyntaxTree(text)
+        let target = try XCTUnwrap(CueStaves.cueVoice(trees: [tree]))
+        let placed = try XCTUnwrap(CueStaves.insertNext(at: tree.events[1].range.lowerBound, file: 0, into: target,
+                                                        trees: [tree], parse: { SyntaxTree($1) }))
+        XCTAssertEqual(placed.label, "2")
+        XCTAssertEqual(placed.renames, ["2": "3"])
+        let result = try XCTUnwrap(placed.edits[0]).apply(to: text)
+        XCTAssertEqual(SyntaxTree(result).cues.map(\.label), ["1", "2", "3"], result)
+        XCTAssertTrue(result.contains("s4*0\\ecue \"1\" s1 s4*0\\ecue \"2\" s1 s4*0\\ecue \"3\" s1"), result)
+    }
+
+    func testACueAfterTheLastOrBeforeOutOfOrderNumbersIsNumberedLast() throws {
+        let text = "fl = { c'1 c'1 c'1 }\ncues = { s4*0\\ecue \"1\" s1 s4*0\\ecue \"2\" s1 s1 }\n\\score { << \\new Staff \\fl \\new Staff \\cues >> }"
+        let tree = SyntaxTree(text)
+        let target = try XCTUnwrap(CueStaves.cueVoice(trees: [tree]))
+        let last = try XCTUnwrap(CueStaves.insertNext(at: tree.events[2].range.lowerBound, file: 0, into: target,
+                                                      trees: [tree], parse: { SyntaxTree($1) }))
+        XCTAssertEqual(last.label, "3")
+        XCTAssertTrue(last.renames.isEmpty)
+        XCTAssertEqual(CueStaves.label(at: LensFraction(1, 2), trees: [SyntaxTree("c = { s4*0\\ecue \"5\" s1 s4*0\\ecue \"2\" s1 }")]).label, "6")
+        // The first cue of the score, before cue 1.
+        let first = CueStaves.label(at: LensFraction(0), trees: [SyntaxTree("c = { s1 s4*0\\ecue \"1\" s1 s4*0\\ecue \"Fx\" s1 s4*0\\ecue \"2\" s1 }")])
+        XCTAssertEqual(first.label, "1")
+        XCTAssertEqual(first.renames, ["1": "2", "2": "3"])
+    }
 }

@@ -80,7 +80,11 @@ After each mockup Pondside adds a stub for every new cue, unless the
 composer has already written that cue's handler outside the markers. It
 also updates each header line, and comments out (`//~ `) the handlers whose
 cue has left the score; if the cue comes back, the handler is restored
-exactly. Pondside never changes code between the markers.
+exactly. Pondside never changes code between the markers, except that a
+cue added with `q` before numbered cues renumbers the cues after it: their
+blocks and every `\cueN` symbol in the patch are renamed with them (code
+and all), and the new cue's stub goes in its place in score order, at
+once rather than at the next mockup.
 
 ## Which SuperCollider runs
 
