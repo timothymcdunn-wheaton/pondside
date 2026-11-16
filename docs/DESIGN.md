@@ -1874,10 +1874,18 @@ LilyPond source byte for byte through the existing undo system.
 LilyPond links a cue's box to its `\ecue`, so a click selects
 `\ecue "N"` (`SyntaxTree.cue(at:)`); ⌫ deletes it, and the `s4*0` that
 carried it when nothing else (`\edesc`, a dynamic) rides on that skip
-(`ScoreEditor.deleteCue`). Labels are not renumbered: the patch's handlers
-are named by them (`~cue[\cue12]`). The patch gains the new cue's stub,
-and comments out a deleted cue's handler, at the next mockup
-(`HandlerSync`, docs/SUPERCOLLIDER.md). With the patch pane open and the
+(`ScoreEditor.deleteCue`); deleting renumbers nothing. `q` numbers a new
+cue in score order (`CueStaves.label(at:trees:)`, `insertNext`): after
+the last numbered cue it is the next number; before numbered cues it
+takes the number of the first one after it, and every cue numbered from
+there moves up by one in the same edit. The patch follows at once
+(`HandlerSync.renumber`): each block's id and every `\cueN` symbol take
+the new number, so the composer's code stays with its cue, and the new
+cue's stub goes before the block of the cue after it; one undo takes back
+the score and the patch (`HandlerSync.unrenumber`). Numbers already out of
+score order around the new cue: it is numbered last. Otherwise the patch
+gains a new cue's stub, and comments out a deleted cue's handler, at the
+next mockup (`HandlerSync`, docs/SUPERCOLLIDER.md). With the patch pane open and the
 LilyPond source pane not, the click also puts the patch's caret on the
 first line of the cue's handler: its `// @pondside cue` header, else a
 handler written outside the markers (`HandlerSync.handlerLine`), opening

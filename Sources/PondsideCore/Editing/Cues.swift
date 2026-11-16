@@ -143,6 +143,75 @@ public enum CueStaves {
         public var voiceName: String
         /// A cue already stands at this moment in the voice: no edits, this is it.
         public var existing: ScoreCue?
+        /// Cues renumbered to make room (old label → new), their labels
+        /// rewritten in `edits`: a cue added before numbered cues takes the
+        /// number of the first one after it, and they move up by one.
+        public var renames: [String: String] = [:]
+    }
+
+    /// The label for a new cue at `here` and the renumbering that makes
+    /// room for it. After every numbered cue (or none): the next number,
+    /// nothing renamed. Before some: the number of the first cue after it,
+    /// and every cue numbered from there moves up by one, so the numbers
+    /// stay in score order. Numbers already out of score order around
+    /// `here`, or a cue whose moment can't be found: the next number.
+    public static func label(at here: LensFraction, trees: [SyntaxTree]) -> (label: String, renames: [String: String]) {
+        let fallback = (nextLabel(trees: trees), [String: String]())
+        var numbered: [(number: Int, moment: LensFraction)] = []
+        for tree in trees {
+            var timelines: [Range<Int>: CollectionTimeline] = [:]
+            for cue in tree.cues {
+                guard let number = Int(cue.label), String(number) == cue.label, number > 0 else { continue }
+                guard let value = CollectionTimeline.topLevelValue(containing: cue.command.lowerBound, in: tree) else { return fallback }
+                if timelines[value] == nil {
+                    timelines[value] = CollectionTimeline(tree: tree, root: trees.first, at: cue.command.lowerBound)
+                }
+                guard let moment = timelines[value]?.moment(at: cue.command.lowerBound) else { return fallback }
+                numbered.append((number, moment))
+            }
+        }
+        guard let first = numbered.filter({ $0.moment > here }).map(\.number).min(),
+              !numbered.contains(where: { $0.moment <= here && $0.number >= first }) else { return fallback }
+        var renames: [String: String] = [:]
+        for n in Set(numbered.map(\.number)) where n >= first { renames[String(n)] = String(n + 1) }
+        return (String(first), renames)
+    }
+
+    /// The edits that relabel `renames`' cues in each file.
+    static func relabeling(_ renames: [String: String], trees: [SyntaxTree]) -> [Int: [TextEdit]] {
+        var edits: [Int: [TextEdit]] = [:]
+        guard !renames.isEmpty else { return edits }
+        for (f, tree) in trees.enumerated() {
+            for cue in tree.cues {
+                guard let new = renames[cue.label] else { continue }
+                let quoted = cue.label.utf8.count + 2
+                edits[f, default: []].append(TextEdit((cue.command.upperBound - quoted)..<cue.command.upperBound, "\"\(new)\""))
+            }
+        }
+        return edits
+    }
+
+    /// `q`: a cue at the moment `offset` has in `trees[file]`, numbered in
+    /// score order (`label(at:trees:)`): the cues after it are renumbered
+    /// in the same edits.
+    public static func insertNext(at offset: Int, file: Int, into target: CollectionStaves.Voice, trees: [SyntaxTree],
+                                  moment: LensFraction? = nil, parse: @escaping (Int, String) -> SyntaxTree) -> Placement? {
+        guard trees.indices.contains(file), trees.indices.contains(target.file) else { return nil }
+        guard let here = moment ?? CollectionTimeline(tree: trees[file], root: trees.first, at: offset)?.moment(at: offset) else { return nil }
+        let (label, renames) = label(at: here, trees: trees)
+        guard var placed = insert(command: "\\ecue \"\(label)\"", label: label, moment: here, into: target, trees: trees, parse: parse)
+        else { return nil }
+        guard placed.existing == nil, !renames.isEmpty else { return placed }
+        var edits = placed.edits
+        for (f, relabel) in relabeling(renames, trees: trees) { edits[f, default: []] += relabel }
+        // An insertion that touches a label it renames: number it last instead.
+        guard edits.values.allSatisfy(\.isNonOverlapping) else {
+            let next = nextLabel(trees: trees)
+            return insert(command: "\\ecue \"\(next)\"", label: next, moment: here, into: target, trees: trees, parse: parse)
+        }
+        placed.edits = edits
+        placed.renames = renames
+        return placed
     }
 
     /// Cue `label` at the moment `offset` (the selection's start) has in

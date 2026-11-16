@@ -399,6 +399,103 @@ public enum HandlerSync {
         return (lines.joined(separator: "\n"), report)
     }
 
+    /// Follows cues renumbered in the score (`renames`: old label → new,
+    /// all at once, as when a cue is added before numbered ones): each
+    /// block's id in its header and end marker (`cue-12`, a repeat's
+    /// `cue-12-2`, orphaned blocks too) and every `\cue12` handler symbol in
+    /// the file take the new number, so each handler stays with its cue.
+    /// Then, when `inserted` names a new cue, its stub goes right before
+    /// the block of `next` (the cue after it, by its new label), the
+    /// blocks being in score order; without that block, `sync` adds the
+    /// stub after the engraving. Bar and time in the new header are
+    /// written by the next `sync`.
+    public static func renumber(_ text: String, renames: [String: String],
+                                inserted: String? = nil, before next: String? = nil) -> String {
+        var lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        func renamedID(_ id: String) -> String {
+            guard id.hasPrefix("cue-") else { return id }
+            let rest = id.dropFirst(4)
+            if let new = renames[String(rest)] { return "cue-" + new }
+            if let dash = rest.lastIndex(of: "-"), !rest[rest.index(after: dash)...].isEmpty,
+               rest[rest.index(after: dash)...].allSatisfy(\.isNumber), let new = renames[String(rest[..<dash])] {
+                return "cue-" + new + rest[dash...]
+            }
+            return id
+        }
+        let symbols = Dictionary(renames.map { (CueSheet.handlerName($0.key), CueSheet.handlerName($0.value)) },
+                                 uniquingKeysWith: { a, _ in a })
+        func renamedSymbols(_ line: String) -> String {
+            guard line.contains("\\") else { return line }
+            var out = ""
+            var rest = Substring(line)
+            while let r = rest.firstIndex(of: "\\") {
+                out += rest[...r]
+                rest = rest[rest.index(after: r)...]
+                let name = rest.prefix { $0.isLetter || $0.isNumber || $0 == "_" }
+                out += symbols[String(name)] ?? String(name)
+                rest = rest.dropFirst(name.count)
+            }
+            return out + rest
+        }
+        for (i, line) in lines.enumerated() {
+            let (indent, rest) = split(indent: line)
+            var renamed = line
+            for prefix in [headerPrefix, orphanPrefix, endPrefix] where rest.hasPrefix(prefix) {
+                let id = self.id(after: prefix, in: String(rest))
+                renamed = indent + prefix + renamedID(id) + rest.dropFirst(prefix.count + id.count)
+                break
+            }
+            lines[i] = renamedSymbols(renamed)
+        }
+        if let inserted {
+            let isPatch = text.contains(patchMarker)
+            let current = blocks(lines)
+            let id = "cue-" + inserted
+            guard !current.contains(where: { $0.id == id }), !handwritten(lines).contains(CueSheet.handlerName(inserted)) else {
+                return lines.joined(separator: "\n")
+            }
+            let cue = CueSheet.Cue(id: id, name: inserted, index: 0, position: .init(measure: 0, beat: nil, moment: "0"),
+                                   seconds: 0, samples: 0, handler: CueSheet.handlerName(inserted), source: nil)
+            guard let next, let block = current.first(where: { $0.id == "cue-" + next && !$0.orphan }) else {
+                return lines.joined(separator: "\n")
+            }
+            let at = block.header
+            var stubLines = (isPatch ? patchStub(cue) : stub(cue)).split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            if stubLines.last == "" { stubLines.removeLast() }
+            stubLines[0] = headerPrefix + id + " · timed at the next engraving"
+            if !block.indent.isEmpty { stubLines = stubLines.map { $0.isEmpty ? $0 : block.indent + $0 } }
+            if at > 0, at <= lines.count, isMarker(lines[at - 1], endPrefix) { stubLines.insert("", at: 0) }
+            if at < lines.count, !lines[at].isEmpty { stubLines.append("") }
+            lines.insert(contentsOf: stubLines, at: at)
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// Takes back `renumber`: the stub of `inserted` goes (its lines, when
+    /// still empty; else they are commented out as an orphan, so nothing
+    /// written in it is lost), and `renames` is undone.
+    public static func unrenumber(_ text: String, renames: [String: String], inserted: String? = nil) -> String {
+        var lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        if let inserted, let b = blocks(lines).first(where: { $0.id == "cue-" + inserted && !$0.orphan }) {
+            let handler = CueSheet.handlerName(inserted)
+            let stubBody: Set<String> = ["~cue[\\\(handler)] = { |cue|", "};", "p.on(\\\(handler), { |cue|", "});"]
+            let body = lines[(b.header + 1)..<b.end].map { split(indent: $0).rest }
+            if body.allSatisfy({ $0.isEmpty || stubBody.contains(String($0)) || $0.hasPrefix("// cue ") }) {
+                var range = b.header...b.end
+                if range.upperBound + 1 < lines.count, lines[range.upperBound + 1].isEmpty { range = range.lowerBound...(range.upperBound + 1) }
+                else if range.lowerBound > 0, lines[range.lowerBound - 1].isEmpty { range = (range.lowerBound - 1)...range.upperBound }
+                lines.removeSubrange(range)
+            } else {
+                let id = "cue-\(inserted)-withdrawn"
+                lines[b.header] = b.indent + orphanPrefix + id + " · its cue was taken back"
+                for i in (b.header + 1)..<b.end { lines[i] = commented + lines[i] }
+                lines[b.end] = b.indent + endPrefix + id
+            }
+        }
+        let inverse = Dictionary(renames.map { ($0.value, $0.key) }, uniquingKeysWith: { a, _ in a })
+        return renumber(lines.joined(separator: "\n"), renames: inverse)
+    }
+
     private static func seconds(_ s: Double) -> String {
         let ms = Int((s * 1000).rounded())
         let frac = ms % 1000
