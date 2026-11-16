@@ -139,6 +139,14 @@ final class NotationLensController: NSObject, NotationLensSession, NSPopoverDele
         return true
     }
 
+    var shown: LensScoreWindow? { popover?.isShown == true ? host?.requested : nil }
+
+    func preview(_ lens: LensScoreWindow) {
+        guard let popover, let host, popover.isShown else { return }
+        do { try host.load(lens) }
+        catch { lensLog.error("preview failed: \(String(describing: error), privacy: .public)") }
+    }
+
     private static func sameLine(_ a: NSRect, _ b: NSRect) -> Bool {
         a.minY < b.maxY && b.minY < a.maxY
     }

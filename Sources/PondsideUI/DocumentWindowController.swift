@@ -6504,8 +6504,10 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         meterRequest += 1
         let request = meterRequest
         showMeterGhosts(plan)
+        showMeterInLens(plan)
         guard !plan.unverified.isEmpty else {
             if !applyStructural(plan.changes, name: name) { canvas.clearProvisionalTimeSignatures() }
+            refreshLensAfterMeter()
             return
         }
         let snapshot = projectTexts
@@ -6513,6 +6515,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         // An optimistic edit enters the history only once the probe accepts
         // it, so one it refuses leaves neither an Undo nor a Redo behind.
         let applied = plan.knownFits && applyStructural(plan.changes, name: name, registeringUndo: false)
+        if plan.knownFits { refreshLensAfterMeter() }
         if plan.knownFits && !applied { canvas.clearProvisionalTimeSignatures(); return }
         let commit = applied ? lastStructuralCommit : nil
         meterProbes += 1
@@ -6529,13 +6532,18 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
                 if let commit { self.registerMeterUndo(commit, manager: manager, name: name); return }
                 // Superseded by a newer request (its ghosts stand) or edit.
                 guard !applied, latest else { return }
-                guard self.projectTexts == snapshot, self.applyStructural(plan.changes, name: name) else {
+                let landed = self.projectTexts == snapshot && self.applyStructural(plan.changes, name: name)
+                self.refreshLensAfterMeter()
+                guard landed else {
                     self.canvas.clearProvisionalTimeSignatures()
                     return
                 }
             case .overflow:
                 if let commit { self.revertMeter(plan, commit: commit, manager: manager, name: name) }
-                if latest { self.canvas.clearProvisionalTimeSignatures() }
+                if latest {
+                    self.canvas.clearProvisionalTimeSignatures()
+                    self.refreshLensAfterMeter()
+                }
                 if applied || latest { self.rejectMeter() }
             case .unknown:
                 // An applied edit stays (the engraving reports a real
@@ -6543,6 +6551,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
                 if let commit { self.registerMeterUndo(commit, manager: manager, name: name); return }
                 guard latest else { return }
                 self.canvas.clearProvisionalTimeSignatures()
+                self.refreshLensAfterMeter()
                 self.rejectEdit("Couldn't measure this bar's music. Check the score in Source.")
             }
         }
@@ -6596,6 +6605,37 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
             }.map { engravedPositions($0.range) } ?? []
             canvas.provisionalTimeSignature(replacing: old, rootPath: rootPath, before: first, path: path, meter: will)
         }
+    }
+
+    /// Draws a meter plan in the open lens at once: its strip with the new
+    /// time signatures (`LensScoreWindow.previewingMeters`), until the
+    /// edited source builds the real strip or a refusal restores the old.
+    /// The lens's bars are numbered from the strip's events: a shown
+    /// event's shared bar fixes where the plan's bars fall.
+    private func showMeterInLens(_ plan: StructuralEditing.MeterPlan) {
+        guard let lens, lens.isOpen, !hasPendingNoteInput, let shown = lens.shown else { return }
+        let order = StructuralEditing.names(in: score.root.tree)
+        let invocations = StructuralEditing.measures(in: tree)
+        let source = tree
+        guard let anchor = shown.events.lazy.compactMap({ event -> (index: Int, number: Int)? in
+            guard source.events.indices.contains(event.sourceEvent) else { return nil }
+            let offset = source.events[event.sourceEvent].range.lowerBound
+            guard let bar = invocations.first(where: { $0.body.contains(offset) }),
+                  let index = order.firstIndex(of: bar.name) else { return nil }
+            return (index, shown.bars.lowerBound + event.measureIndex)
+        }).first else { return }
+        var meters: [Int: LensTime] = [:]
+        for bar in plan.measures {
+            guard let index = order.firstIndex(of: bar) else { continue }
+            meters[anchor.number + index - anchor.index] = plan.meter
+        }
+        if let preview = shown.previewingMeters(meters) { lens.preview(preview) }
+    }
+
+    /// The open lens shows the source again after a meter plan lands or is
+    /// refused, replacing `showMeterInLens`'s preview.
+    private func refreshLensAfterMeter() {
+        if lens?.isOpen == true { showLens(closesOnRender: false, navigating: true) }
     }
 
     private var projectTexts: [String: String] {

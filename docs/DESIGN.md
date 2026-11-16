@@ -1299,6 +1299,11 @@ visible music alone is too long, the edit waits for the probe, shown as
 the "Measuring bar" status activity. A probe that fails proves nothing:
 an applied edit stays (the engraving reports a real overflow) and a
 waiting one is refused.
+Either way the new meter shows at once: on the page as ghost time
+signatures, and in an open Notation Lens as its strip with the new
+signatures (`LensScoreWindow.previewingMeters`; notes stay where they are,
+an empty bar's rest takes the new length) until the edited source builds
+the real strip or a refusal restores the old one.
 Instant UI (§0) in this panel and its commands, measured on a 4,000-line
 score: a settings toggle shows its new value in the same frame and edits
 the root on the next run-loop turn, in the root's own text view rather

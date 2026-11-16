@@ -24,6 +24,8 @@ final class LensScoreHostView: NSView {
     private var target: VoiceElementID?
     private var targetMeasure = 0
     private var lensWindow: LensScoreWindow?
+    /// The strip last asked for, laid out or still being laid out.
+    private(set) var requested: LensScoreWindow?
     private var renderedScore: Score?
     private var selectionGeometry: LensSelectionGeometry?
     private var targetPoint: CGPoint?
@@ -77,6 +79,7 @@ final class LensScoreHostView: NSView {
         options.includeTitleFrame = false
         options.lyricsVisible = false
         loadRevision += 1
+        requested = lens
         let revision = loadRevision
         let selectionHandler = onSelectEvent
         loadTask?.cancel()
