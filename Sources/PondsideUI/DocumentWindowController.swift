@@ -40,6 +40,9 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     private var playheadTrack: PlayheadTrack?
     private var playheadStart: Double = 0
     private var playheadSystem: (page: Int, top: Double, bottom: Double)?
+    /// The cue whose handler the patch pane last scrolled to while
+    /// following the mix (`followPatchCue`).
+    private var playheadPatchCue: String?
     private let editorPane = NSView()
     private let compilerOutput = CompilerOutputView(frame: .zero)
     private let cueInspector = CueInspectorView(frame: .zero)
@@ -4537,6 +4540,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
             return
         }
         updateTransportPosition()
+        followPatchCue(at: player.currentTime)
         guard let track = playheadTrack, !track.stops.isEmpty else { return }
         guard let position = track.position(at: player.currentTime, from: playheadStart) else {
             canvas.setPlayhead(nil)
@@ -4561,7 +4565,45 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         playheadTimer = nil
         playheadTrack = nil
         playheadSystem = nil
+        playheadPatchCue = nil
         canvas.setPlayhead(nil)
+    }
+
+    /// Following the mix with the patch open: as the head passes each cue,
+    /// the patch pane scrolls its handler to the top and flashes it. The
+    /// caret stays where the user left it, and the pane keeps its file.
+    private func followPatchCue(at seconds: Double) {
+        guard followsPlayback, playbackSource == .mix, let scPane, isShowing(.supercollider),
+              let cues = score.cueSheet?.cues else { return }
+        // The last cue at or before the head (a cue sounds on its moment).
+        guard let cue = cues.filter({ $0.seconds <= seconds + 0.02 }).max(by: { $0.seconds < $1.seconds }),
+              cue.id != playheadPatchCue else { return }
+        playheadPatchCue = cue.id
+        let editor = scPane.editor
+        guard let line = HandlerSync.handlerLine(id: cue.id, handler: cue.handler, in: editor.string) else { return }
+        let source = SourceText(editor.string)
+        guard let r = source.lineRange(line + 1) else { return }
+        let start = source.utf16Offset(of: r.lowerBound)
+        let range = NSRange(location: start, length: r.isEmpty ? 0 : source.utf16Offset(of: r.upperBound) - start)
+        scrollToTop(range, in: editor)
+        editor.showFindIndicator(for: range)
+    }
+
+    /// Scrolls `editor` so `range` is its first visible line (or as near
+    /// as the end of the text allows).
+    private func scrollToTop(_ range: NSRange, in editor: NSTextView) {
+        guard let layout = editor.layoutManager, let container = editor.textContainer,
+              let clip = editor.enclosingScrollView?.contentView else {
+            editor.scrollRangeToVisible(range)
+            return
+        }
+        let glyphs = layout.glyphRange(forCharacterRange: NSRange(location: range.location, length: 0), actualCharacterRange: nil)
+        var rect = layout.boundingRect(forGlyphRange: glyphs, in: container)
+        if glyphs.length == 0 { rect = layout.extraLineFragmentRect }
+        let y = rect.minY + editor.textContainerOrigin.y - 4
+        let maxY = max(0, editor.frame.height - clip.bounds.height)
+        clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: min(max(0, y), maxY)))
+        editor.enclosingScrollView?.reflectScrolledClipView(clip)
     }
 
     // MARK: Engraving settings
