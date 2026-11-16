@@ -483,6 +483,47 @@ final class LensTests: XCTestCase {
         XCTAssertTrue(window.graceHosts.isEmpty)
     }
 
+    func testMeterPreviewRedrawsOnlyTheTimeSignatures() throws {
+        let window = try lens("""
+        flute = \\relative c' {
+          \\time 4/4
+          c1 | d1 | e1 | f1 |
+        }
+        """, at: "d1")
+        XCTAssertEqual(window.bars, 1...4)
+        let preview = try XCTUnwrap(window.previewingMeters([2: LensTime(beats: 3, beatType: 4)]))
+        let measures = Array(preview.xml.components(separatedBy: "<measure ").dropFirst())
+        XCTAssertTrue(measures[0].contains("<time><beats>4</beats><beat-type>4</beat-type></time>"))
+        XCTAssertTrue(measures[1].contains("<attributes><time><beats>3</beats><beat-type>4</beat-type></time></attributes>"))
+        // The bar after it returns to the meter it had.
+        XCTAssertTrue(measures[2].contains("<attributes><time><beats>4</beats><beat-type>4</beat-type></time></attributes>"))
+        XCTAssertFalse(measures[3].contains("<time>"))
+        XCTAssertEqual(count("<note>", in: preview.xml), count("<note>", in: window.xml))
+        XCTAssertEqual(preview.events, window.events)
+        // The opening bar's signature keeps its place, between key and clef.
+        let opening = try XCTUnwrap(window.previewingMeters([1: LensTime(beats: 6, beatType: 8), 2: LensTime(beats: 6, beatType: 8)]))
+        let first = Array(opening.xml.components(separatedBy: "<measure ").dropFirst())
+        XCTAssertTrue(first[0].contains("</key><time><beats>6</beats><beat-type>8</beat-type></time><clef>"))
+        XCTAssertFalse(first[1].contains("<time>"))
+        XCTAssertTrue(first[2].contains("<beats>4</beats>"))
+        // Nothing shown changes: no preview.
+        XCTAssertNil(window.previewingMeters([9: LensTime(beats: 3, beatType: 4)]))
+        XCTAssertNil(window.previewingMeters([2: .common]))
+    }
+
+    func testMeterPreviewResizesAnEmptyBarsRest() throws {
+        let xml = """
+            <measure number="1">
+              <attributes><divisions>10080</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+              <note><rest measure="yes"/><duration>40320</duration><voice>1</voice></note>
+            </measure>
+        """
+        let window = LensScoreWindow(xml: xml, label: nil, events: [], unsupported: [], targetEvent: 0, bars: 1...1, reachesEnd: true)
+        let preview = try XCTUnwrap(window.previewingMeters([1: LensTime(beats: 3, beatType: 8)]))
+        XCTAssertTrue(preview.xml.contains("<time><beats>3</beats><beat-type>8</beat-type></time>"))
+        XCTAssertTrue(preview.xml.contains("<note><rest measure=\"yes\"/><duration>15120</duration>"))
+    }
+
     func testCollectionNotesAreSteppedThrough() throws {
         let text = """
         electronics = {

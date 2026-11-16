@@ -65,6 +65,11 @@ protocol NotationLensSession: AnyObject {
     /// another staff line of the page. `explicit`: it stays until ⎋, which
     /// the footer says. False if it could not.
     func present(lens: LensScoreWindow, fileLabel: String, anchor: LensAnchor?, explicit: Bool) -> Bool
+    /// The strip the open lens last loaded, presented or previewed.
+    var shown: LensScoreWindow? { get }
+    /// Redraws the open lens's strip as `lens`, an edit's expected result
+    /// (a new meter), until the next `present` replaces it.
+    func preview(_ lens: LensScoreWindow)
     /// Closes the lens; `animated` fades it out as the new engraving fades in.
     func dismiss(animated: Bool)
 }
