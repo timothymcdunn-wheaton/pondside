@@ -371,13 +371,13 @@ final class SCCodeView: SourceTextView {
 
     // MARK: The selection's chip
 
-    /// Whole lines, or a span across lines, with code in it: a word or a
-    /// caret never shows the chip.
+    /// Any selection containing code, including part of a single line.
+    /// A caret or whitespace-only selection never shows the chip.
     static func asksAbout(_ text: String, _ range: NSRange) -> Bool {
         let ns = text as NSString
         guard range.length > 0, NSMaxRange(range) <= ns.length else { return false }
         let s = ns.substring(with: range)
-        return s.contains("\n") && s.contains { !$0.isWhitespace }
+        return s.contains { !$0.isWhitespace }
     }
 
     /// The chip appears once the selection settles (the mouse is up), so a

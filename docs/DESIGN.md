@@ -943,7 +943,8 @@ conversation, request queue, progress and cross-file undo with the lens.
 electronics ("more reverb here", "a grain cloud on this chord") goes to a
 second agent with its own conversation (⇥ from the lens's request line, or
 Edit › Ask the Patch Agent…, ␣ e p). In the SuperCollider pane, selecting
-lines puts a faint chip beside the last one; clicked, it opens into a
+code, even within a single line, puts a faint chip beside the last selected
+line; clicked, it opens into a
 request line about those lines (context `scope: "selection"`: the
 selected code and 20 lines around it, numbered; ⌘Z covers that file too).
 Four decisions shape it:
