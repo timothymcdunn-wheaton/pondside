@@ -222,7 +222,10 @@ its MCP server in the patch role (`pondside mcp --role patch`): it sees the
 patch tools only and can edit only the patch's `.scd` files.
 
 What it is given, in the first message (`patch_context`):
-- the cue at or before the point (the cue itself when a cue is selected),
+- the cue at or before the point (the cue itself when a cue is selected;
+  the point's bar, moment and seconds are the engraving's, from the timing
+  dump's rows for what is written there, spacers included, never counted
+  from the source),
   its handler (`~cue[\cueN]`) numbered as in the file with its `file` and
   lines (between the markers, indented or not, or written outside them),
   and the cue's window until the next cue;

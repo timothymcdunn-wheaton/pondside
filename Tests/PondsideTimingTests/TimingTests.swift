@@ -1,6 +1,43 @@
 import XCTest
 @testable import PondsideTiming
 
+final class TimingLogPositionTests: XCTestCase {
+    // Two blocks in one file: the music (notes) and, below it, a spacer
+    // voice whose rows come after it in the source but not in time.
+    let log = TimingLog(parsing: """
+    0\t1\tnote\tflute\t60\t/s/flute.ly\t3\t2
+    1/4\t1\tnote\tflute\t62\t/s/flute.ly\t3\t6
+    0\t1\tnote\tflute\t62\t/s/flute.ly\t3\t6
+    1\t2\tnote\tflute\t64\t/s/flute.ly\t4\t2
+    0\t1\tskip\tcues\t/s/flute.ly\t10\t2
+    5\t6\tskip\tcues\t/s/flute.ly\t10\t8
+    5\t6\ttext\tcue 2\t/s/flute.ly\t10\t8
+    9\t10\tnote\tflute\t65
+    """)
+
+    func testSkipRowsParse() {
+        XCTAssertEqual(log.rows.filter { if case .skip = $0.kind { return true }; return false }.count, 2)
+        XCTAssertEqual(log.end, Rational(9))
+    }
+
+    func testRowWrittenAtExactAndNearestEarlier() {
+        XCTAssertEqual(log.row(writtenAt: "/s/flute.ly", line: 3, character: 6)?.moment, .zero, "first moment of a spot written twice")
+        XCTAssertEqual(log.row(writtenAt: "/s/flute.ly", line: 3, character: 9)?.moment, .zero)
+        XCTAssertEqual(log.row(writtenAt: "/s/flute.ly", line: 4, character: 5)?.bar, 2)
+        XCTAssertEqual(log.row(writtenAt: "/s/flute.ly", line: 10, character: 12)?.bar, 6)
+        XCTAssertNil(log.row(writtenAt: "/s/flute.ly", line: 1, character: 0))
+    }
+
+    func testRowWrittenAtStaysInItsBlock() {
+        XCTAssertEqual(log.row(writtenAt: "/s/flute.ly", line: 9, character: 0)?.bar, 2, "unbounded: the block above")
+        XCTAssertNil(log.row(writtenAt: "/s/flute.ly", line: 9, character: 0, from: (line: 8, character: 0)))
+    }
+
+    func testRowWrittenAtMatchesTheFileByName() {
+        XCTAssertEqual(log.row(writtenAt: "/elsewhere/flute.ly", line: 4, character: 2)?.moment, Rational(1))
+    }
+}
+
 final class RationalTests: XCTestCase {
     func testParsingAndArithmetic() {
         XCTAssertEqual(Rational(parsing: "217/4"), Rational(217, 4))
