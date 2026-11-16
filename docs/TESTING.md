@@ -352,3 +352,10 @@ TextKit mutation, autosave, and final window-server display. Audit-freshness
 checks now use retained CST identities, avoiding project-wide hashing on each
 accepted note edit. A full contract audit is still required after external edits
 and runs on its existing background worker.
+
+`SourceReadTests` covers current include-graph discovery, paginated exact source
+(including Unicode, CRLF and trailing blank lines), unrelated/symlink target
+refusal, range bounds, role scope and MCP routing for `read_source`. These
+reads must reconstruct the original file without writing it. Use the bundled
+CLI tool list to verify both `read_source` and `edit_files` after rebuilding
+the app; bridge compilation alone does not refresh an older app bundle.

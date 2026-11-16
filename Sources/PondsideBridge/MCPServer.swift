@@ -366,7 +366,7 @@ public actor MCPServer {
         guard let role else { return tools }
         let patchOnly: Set<String> = ["patch_context", "patch_doc", "patch_note", "patch_check", "sc_lexicon_search",
                                       "sc_lexicon_entry", "sc_lexicon_add"]
-        let graphicsOnly: Set<String> = ["edit_files", "graphic_preview", "graphic_insert", "lexicon_propose", "lexicon_check", "lexicon_search",
+        let graphicsOnly: Set<String> = ["read_source", "edit_files", "graphic_preview", "graphic_insert", "lexicon_propose", "lexicon_check", "lexicon_search",
                                          "lexicon_entry", "render", "query", "check"]
         // The app renders the mix when a request ends: agents don't (MCPServer+AudioChecks.swift).
         let migration: Set<String> = audioChecks ? ["patch_migrate"] : ["patch_migrate", "mix"]
@@ -412,6 +412,11 @@ public actor MCPServer {
                           "path": ["type": "string", "description": "One file relative to the score's folder; omit for all checkpointed files"]], required: ["file", "from"]),
         Tool(name: "check", description: "Diagnostics (file, line, column, message) from LilyPond itself. When the app has the score open, waits for its engraving of the files as they are now (about a second, warm); otherwise compiles.",
              properties: ["file": file], required: ["file"]),
+        Tool(name: "read_source", description: "Read current score source from disk, including shared definitions, every voice wrapper and layout/timeline anchors. Pass root only to list .ly/.ily files in its include graph; add file to read exact text and numbered lines. Reads at most 500 lines (200 by default); follow next_line until null. Use missing source to prepare one coordinated edit_files call; use text as an old guard. Does not engrave or write files.",
+             properties: ["root": ["type": "string", "description": "Root .ly score"],
+                          "file": ["type": "string", "description": "Existing .ly/.ily in root's include graph; relative paths resolve from the server's project directory"],
+                          "from_line": ["type": "integer", "minimum": 1],
+                          "to_line": ["type": "integer", "minimum": 1]], required: ["root"]),
         Tool(name: "query", description: "List a score's musical events in order: kind, absolute pitches (Dutch names, c' = middle C), duration, and source line:character, for precise edits.",
              properties: ["file": file,
                           "from_line": ["type": "integer", "description": "First source line to include"],
@@ -597,6 +602,8 @@ public actor MCPServer {
             let overflows = SystemOverflow.json(svgs: result.outputFiles, sources: sources)
             if !overflows.isEmpty { report["overflows"] = .array(overflows) }
             return JSONValue.object(report).jsonString(pretty: true)
+        case "read_source":
+            return try readSource(args).jsonString(pretty: true)
         case "query":
             let source = try path(args)
             let text = try String(contentsOf: source, encoding: .utf8)

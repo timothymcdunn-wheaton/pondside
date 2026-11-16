@@ -29,6 +29,7 @@ final class CodexAgentTests: XCTestCase {
             XCTAssertFalse(server?.contains("enabled_tools") == true)
             XCTAssertFalse(server?.contains("disabled_tools") == true)
             XCTAssertTrue(MCPServer.tools(for: .graphics).contains { $0.name == "edit_files" })
+            XCTAssertTrue(MCPServer.tools(for: .graphics).contains { $0.name == "read_source" })
         }
         let tool = #"{"type":"item.started","item":{"type":"mcp_tool_call","server":"pondside","tool":"edit_files","status":"in_progress"}}"#
         XCTAssertEqual(agent.activity(tool[...]), "editing")
