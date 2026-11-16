@@ -1432,7 +1432,11 @@ score.
   to the middle of the view (0.45 s ease; Reduce Motion jumps); between
   systems nothing scrolls, so the user can scroll freely and the next
   system brings the view back. Off, the view never moves by itself. The
-  same for the mockup and the mix.
+  same for the mockup and the mix. Playing the mix with the SuperCollider
+  pane open, following also scrolls the patch: as the head passes each
+  cue (the latest at or before it, so starting mid-piece shows the cue in
+  force), that cue's handler moves to the top of the pane and flashes.
+  The caret stays put and the pane keeps the file it shows.
 - **Stopping.** Either play command again, or ⎋, which stops playback
   before it does anything else (close the lens, clear a selection).
 - **Appearance.** Solid `Theme.accent`, with a filled round cap: colour and

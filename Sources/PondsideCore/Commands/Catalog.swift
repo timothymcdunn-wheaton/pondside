@@ -207,7 +207,7 @@ public enum CommandCatalog {
                     category: "Play", shortcut: KeyStroke("p", [.command, .shift])),
         CommandSpec("view.playMix", "Play with Electronics", "Play the score with its patch's electronics (pondside mix) from the selection's bar; again to stop",
                     category: "Play", shortcut: KeyStroke("p", [.command, .option])),
-        CommandSpec("view.followPlayback", "Follow Playback", "While playing, glide each new system to the middle of the view; scroll freely otherwise",
+        CommandSpec("view.followPlayback", "Follow Playback", "While playing, glide each new system to the middle of the view (and, playing the mix, each cue's handler to the top of the patch); scroll freely otherwise",
                     category: "Play", shortcut: KeyStroke("f", [.command, .option])),
         CommandSpec("view.hearNotes", "Hear Selected Notes", "Play each newly selected note's pitch at once (fluidsynth)",
                     category: "Play", shortcut: KeyStroke("n", .option)),
