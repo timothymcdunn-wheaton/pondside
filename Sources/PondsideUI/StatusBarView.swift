@@ -367,7 +367,7 @@ final class StatusBarView: NSView {
         for (i, h) in list.enumerated() {
             if i > 0 { s.append(NSAttributedString(string: keyLayer == nil ? "   ·   " : "    ", attributes: labelAttrs)) }
             s.append(NSAttributedString(string: h.keys, attributes: Self.keyAttrs))
-            s.append(NSAttributedString(string: " " + h.label, attributes: labelAttrs))
+            if !h.label.isEmpty { s.append(NSAttributedString(string: " " + h.label, attributes: labelAttrs)) }
         }
         hintsLabel.attributedStringValue = s
     }

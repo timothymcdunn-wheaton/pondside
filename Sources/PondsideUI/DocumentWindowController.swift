@@ -2803,7 +2803,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         }
         if optionGridHeld, window?.firstResponder === canvas, !canvas.legendArranging, !noteInput.isBuffering {
             var gridHints = [Hint("⌥↑ ↓", "▦ 1/\(gridDenominator)")]
-            if canvas.collectionAnchor != nil { gridHints.append(Hint("⌥← →", "┆")) }
+            if canvas.collectionAnchor != nil { gridHints.append(Hint("⌥←┆→", "")) }
             statusBar.setHints(gridHints)
             return
         }
@@ -2825,7 +2825,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
             if hasSelection, !learning.isLearned(Self.shiftLayerID) { hints.append(Hint("hold ⇧", "more")) }
         }
         if hasSelection, canvas.collectionAnchor != nil, window?.firstResponder === canvas {
-            hints.insert(Hint("⌥← →", "┆"), at: 0)
+            hints.insert(Hint("⌥←┆→", ""), at: 0)
         }
         if case .errors = score.status { hints.insert(Hint("Next Error", "in the status bar jumps to the source"), at: 0) }
         if canvas.legendInView || activeFile.url.lastPathComponent == FrontMatter.fileName {
