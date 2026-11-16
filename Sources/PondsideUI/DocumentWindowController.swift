@@ -4616,25 +4616,51 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         guard let r = source.lineRange(line + 1) else { return }
         let start = source.utf16Offset(of: r.lowerBound)
         let range = NSRange(location: start, length: r.isEmpty ? 0 : source.utf16Offset(of: r.upperBound) - start)
-        scrollToTop(range, in: editor)
-        editor.showFindIndicator(for: range)
+        // Flash once the glide lands: the indicator scrolls on its own.
+        glideToTop(range, in: editor) { [weak editor] in editor?.showFindIndicator(for: range) }
     }
 
-    /// Scrolls `editor` so `range` is its first visible line (or as near
-    /// as the end of the text allows).
-    private func scrollToTop(_ range: NSRange, in editor: NSTextView) {
+    /// Glides `editor` so `range` is its first visible line (or as near as
+    /// the end of the text allows), as the score glides to each system;
+    /// `done` runs when it lands.
+    private func glideToTop(_ range: NSRange, in editor: NSTextView, done: @escaping () -> Void) {
         guard let layout = editor.layoutManager, let container = editor.textContainer,
-              let clip = editor.enclosingScrollView?.contentView else {
+              let scrollView = editor.enclosingScrollView else {
             editor.scrollRangeToVisible(range)
+            done()
             return
         }
-        let glyphs = layout.glyphRange(forCharacterRange: NSRange(location: range.location, length: 0), actualCharacterRange: nil)
-        var rect = layout.boundingRect(forGlyphRange: glyphs, in: container)
-        if glyphs.length == 0 { rect = layout.extraLineFragmentRect }
+        let clip = scrollView.contentView
+        // The line fragment of the range's first character; past the last
+        // character, the empty line after a final newline.
+        let length = (editor.string as NSString).length
+        let rect: NSRect
+        if range.location < length {
+            layout.ensureLayout(forCharacterRange: NSRange(location: 0, length: range.location + 1))
+            let glyph = layout.glyphIndexForCharacter(at: range.location)
+            rect = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        } else {
+            layout.ensureLayout(for: container)
+            rect = layout.extraLineFragmentRect
+        }
         let y = rect.minY + editor.textContainerOrigin.y - 4
         let maxY = max(0, editor.frame.height - clip.bounds.height)
-        clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: min(max(0, y), maxY)))
-        editor.enclosingScrollView?.reflectScrolledClipView(clip)
+        let origin = NSPoint(x: clip.bounds.origin.x, y: min(max(0, y), maxY))
+        guard abs(origin.y - clip.bounds.minY) > 1, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            clip.scroll(to: origin)
+            scrollView.reflectScrolledClipView(clip)
+            done()
+            return
+        }
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = 0.45
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            context.allowsImplicitAnimation = true
+            clip.animator().setBoundsOrigin(origin)
+        }, completionHandler: {
+            scrollView.reflectScrolledClipView(clip)
+            done()
+        })
     }
 
     // MARK: Engraving settings
