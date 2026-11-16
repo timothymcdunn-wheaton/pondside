@@ -16,18 +16,8 @@ final class AnswerPanel: NSPanel, NSTextFieldDelegate {
         self.onFollowUp = onFollowUp
         super.init(contentRect: NSRect(x: 0, y: 0, width: Self.width, height: 300),
                    styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
-        titleVisibility = .hidden
-        titlebarAppearsTransparent = true
+        AgentDialogStyle.configure(self)
         isMovableByWindowBackground = true
-        standardWindowButton(.closeButton)?.isHidden = true
-        standardWindowButton(.miniaturizeButton)?.isHidden = true
-        standardWindowButton(.zoomButton)?.isHidden = true
-        appearance = NSAppearance(named: .darkAqua)
-        isOpaque = false
-        backgroundColor = .clear
-        hasShadow = true
-        animationBehavior = .none
-        isReleasedWhenClosed = false
         build(title: title, markdown: markdown)
     }
 
@@ -38,24 +28,7 @@ final class AnswerPanel: NSPanel, NSTextFieldDelegate {
         let glass = GlassView(cornerRadius: 16, dimOpacity: 0.8)
         contentView = glass
 
-        // Header: the icon, the title, and who is speaking.
-        let icon = NSImageView(image: NSApp.applicationIconImage ?? NSImage())
-        icon.imageScaling = .scaleProportionallyUpOrDown
-        let heading = NSTextField(labelWithString: title.isEmpty ? "Answer" : title)
-        heading.font = .systemFont(ofSize: 19, weight: .semibold)
-        heading.textColor = NSColor(white: 0.96, alpha: 1)
-        heading.lineBreakMode = .byTruncatingTail
-        let byline = NSTextField(labelWithString: "Pondside")
-        byline.font = .systemFont(ofSize: 12, weight: .medium)
-        byline.textColor = Theme.accent
-        let titles = NSStackView(views: [heading, byline])
-        titles.orientation = .vertical
-        titles.alignment = .leading
-        titles.spacing = 1
-        let header = NSStackView(views: [icon, titles])
-        header.orientation = .horizontal
-        header.alignment = .centerY
-        header.spacing = 12
+        let header = AgentDialogStyle.header(title.isEmpty ? "Answer" : title)
 
         let rule = NSBox()
         rule.boxType = .custom
@@ -102,11 +75,7 @@ final class AnswerPanel: NSPanel, NSTextFieldDelegate {
         followUp.delegate = self
         // A quiet rounded well around the field.
         let well = NSView()
-        well.wantsLayer = true
-        well.layer?.cornerRadius = 9
-        well.layer?.backgroundColor = NSColor(white: 1, alpha: 0.07).cgColor
-        well.layer?.borderWidth = 1
-        well.layer?.borderColor = NSColor(white: 1, alpha: 0.10).cgColor
+        AgentDialogStyle.well(well)
         followUp.translatesAutoresizingMaskIntoConstraints = false
         well.addSubview(followUp)
         NSLayoutConstraint.activate([
@@ -131,8 +100,6 @@ final class AnswerPanel: NSPanel, NSTextFieldDelegate {
         }
         let i = Self.inset
         NSLayoutConstraint.activate([
-            icon.widthAnchor.constraint(equalToConstant: 40),
-            icon.heightAnchor.constraint(equalToConstant: 40),
             header.topAnchor.constraint(equalTo: glass.topAnchor, constant: 24),
             header.leadingAnchor.constraint(equalTo: glass.leadingAnchor, constant: i),
             header.trailingAnchor.constraint(lessThanOrEqualTo: glass.trailingAnchor, constant: -i),
@@ -150,7 +117,7 @@ final class AnswerPanel: NSPanel, NSTextFieldDelegate {
             footer.bottomAnchor.constraint(equalTo: glass.bottomAnchor, constant: -22),
             okButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 72),
         ])
-        setContentSize(NSSize(width: Self.width, height: 24 + 40 + 16 + 1 + 18 + shown + 22 + 34 + 22))
+        setContentSize(NSSize(width: Self.width, height: 24 + max(40, header.fittingSize.height) + 16 + 1 + 18 + shown + 22 + 34 + 22))
         initialFirstResponder = followUp
     }
 
@@ -158,13 +125,14 @@ final class AnswerPanel: NSPanel, NSTextFieldDelegate {
     func present(over window: NSWindow) {
         let f = window.frame
         let origin = NSPoint(x: f.midX - frame.width / 2, y: f.maxY - frame.height - min(140, f.height * 0.16))
-        setFrameOrigin(NSPoint(x: origin.x, y: origin.y - 8))
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        setFrameOrigin(reduceMotion ? origin : NSPoint(x: origin.x, y: origin.y - 8))
         alphaValue = 0
         window.addChildWindow(self, ordered: .above)
         makeKeyAndOrderFront(nil)
         makeFirstResponder(followUp)
         NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.22
+            ctx.duration = reduceMotion ? 0 : 0.22
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             animator().alphaValue = 1
             animator().setFrameOrigin(origin)
@@ -173,7 +141,7 @@ final class AnswerPanel: NSPanel, NSTextFieldDelegate {
 
     func dismiss() {
         NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = 0.15
+            ctx.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.15
             animator().alphaValue = 0
         }, completionHandler: { [weak self] in
             guard let self else { return }

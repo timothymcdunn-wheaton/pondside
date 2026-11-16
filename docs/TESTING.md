@@ -366,3 +366,10 @@ fallback after app rejection. `FileRevisionGuardTests` covers stale saves,
 competing writers, no-overwrite creation and changes during a prewrite
 callback. Existing transaction rollback tests remain applicable. SC conflict
 sheets and close/quit behavior require interactive macOS validation.
+
+Agent dialog styling is compile-checked with `PondsideUI`. Manually review
+clarifying choices and custom answers, Ask Agent scope/file selection,
+refactor agent selection and Undo Refactor, provider settings, and stop/keep
+going. Escape dismisses decisions without triggering an action. Check long
+text scrolling, keyboard focus and the accessibility display settings. The
+shared header, prose and input wells can also be rendered offscreen.

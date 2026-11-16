@@ -14,7 +14,7 @@ import PondsideBridge
         label.font = Theme.bodyFont
         let hint = NSTextField(wrappingLabelWithString: "Applies to this refactor. Your Settings preference stays unchanged.")
         hint.font = Theme.secondaryFont
-        hint.textColor = Theme.secondaryText
+        hint.textColor = Theme.glassSecondaryText
         func run(_ item: (AgentHarness, String?)) -> AgentRun? {
             item.1.map { AgentRun(harness: item.0, executable: $0, model: item.0 == .opencode ? model : nil) }
         }

@@ -5,7 +5,7 @@ import AppKit
 @MainActor
 final class GeneralAgentSheet: NSObject {
     enum Target: Int { case score, patch }
-    private let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 620, height: 340), styleMask: [.titled], backing: .buffered, defer: false)
+    private let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 620, height: 430), styleMask: [.titled], backing: .buffered, defer: false)
     private let target = NSSegmentedControl(labels: ["LilyPond", "SuperCollider"], trackingMode: .selectOne, target: nil, action: nil)
     private let files = NSPopUpButton()
     private let request = NSTextView()
@@ -17,11 +17,31 @@ final class GeneralAgentSheet: NSObject {
     override init() {
         super.init()
         panel.title = "Ask Agent"
-        panel.appearance = NSAppearance(named: .darkAqua)
-        let content = panel.contentView!
+        AgentDialogStyle.configure(panel)
+        let content = GlassView(cornerRadius: 16, dimOpacity: 0.8)
+        panel.contentView = content
+        let header = AgentDialogStyle.header("Ask Agent")
+        let rule = NSBox()
+        rule.boxType = .custom
+        rule.borderWidth = 0
+        rule.fillColor = Theme.separator
         let scroll = NSScrollView()
         scroll.documentView = request
         scroll.hasVerticalScroller = true
+        scroll.drawsBackground = false
+        scroll.scrollerStyle = .overlay
+        let well = NSView()
+        AgentDialogStyle.well(well)
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        well.addSubview(scroll)
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: well.topAnchor, constant: 1),
+            scroll.bottomAnchor.constraint(equalTo: well.bottomAnchor, constant: -1),
+            scroll.leadingAnchor.constraint(equalTo: well.leadingAnchor, constant: 1),
+            scroll.trailingAnchor.constraint(equalTo: well.trailingAnchor, constant: -1),
+        ])
+        request.drawsBackground = false
+        request.insertionPointColor = Theme.accent
         request.font = Theme.bodyFont
         request.backgroundColor = Theme.editorBackground
         request.textColor = Theme.text
@@ -30,7 +50,7 @@ final class GeneralAgentSheet: NSObject {
         request.setAccessibilityLabel("Describe the requested project or file changes")
         let note = NSTextField(wrappingLabelWithString: "Describe any change to the selected file or the project. The agent preserves its .ly or SuperCollider performance contract.")
         note.font = Theme.secondaryFont
-        note.textColor = Theme.secondaryText
+        note.textColor = Theme.glassSecondaryText
         let send = NSButton(title: "Send Request", target: self, action: #selector(submit))
         send.bezelStyle = .rounded
         send.keyEquivalent = "\r"
@@ -41,23 +61,30 @@ final class GeneralAgentSheet: NSObject {
         target.selectedSegment = 0
         target.target = self
         target.action = #selector(targetChanged)
-        for view in [target, files, scroll, note, send, cancel] {
+        for view in [header, rule, target, files, well, note, send, cancel] {
             view.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(view)
         }
         NSLayoutConstraint.activate([
-            target.topAnchor.constraint(equalTo: content.topAnchor, constant: 20),
+            header.topAnchor.constraint(equalTo: content.topAnchor, constant: 24),
+            header.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 28),
+            header.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -28),
+            rule.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 16),
+            rule.leadingAnchor.constraint(equalTo: header.leadingAnchor),
+            rule.trailingAnchor.constraint(equalTo: header.trailingAnchor),
+            rule.heightAnchor.constraint(equalToConstant: 1),
+            target.topAnchor.constraint(equalTo: rule.bottomAnchor, constant: 18),
             target.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
             files.centerYAnchor.constraint(equalTo: target.centerYAnchor),
             files.leadingAnchor.constraint(equalTo: target.trailingAnchor, constant: 16),
             files.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
-            scroll.topAnchor.constraint(equalTo: target.bottomAnchor, constant: 16),
-            scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
-            scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
-            scroll.heightAnchor.constraint(equalToConstant: 180),
-            note.topAnchor.constraint(equalTo: scroll.bottomAnchor, constant: 10),
-            note.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
-            note.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
+            well.topAnchor.constraint(equalTo: target.bottomAnchor, constant: 16),
+            well.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
+            well.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
+            well.heightAnchor.constraint(equalToConstant: 180),
+            note.topAnchor.constraint(equalTo: well.bottomAnchor, constant: 10),
+            note.leadingAnchor.constraint(equalTo: well.leadingAnchor),
+            note.trailingAnchor.constraint(equalTo: well.trailingAnchor),
             send.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
             send.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -16),
             cancel.trailingAnchor.constraint(equalTo: send.leadingAnchor, constant: -10),

@@ -5259,7 +5259,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
 
             let syntax = c.findings.filter { $0.kind == .syntax }
             if let first = syntax.first {
-                let alert = NSAlert()
+                let alert = AgentDialog()
                 alert.messageText = "Fix SuperCollider syntax first"
                 alert.informativeText = syntax.prefix(6).map {
                     ($0.file ?? c.source.lastPathComponent) + ": " + $0.message
@@ -5283,7 +5283,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
                 fs.prefix(6).map { "• " + ($0.line.map { "line \($0): " } ?? "") + $0.message }.joined(separator: "\n")
                     + (fs.count > 6 ? "\n• … and \(fs.count - 6) more" : "")
             }
-            let alert = NSAlert()
+            let alert = AgentDialog()
             alert.messageText = "\(c.source.lastPathComponent) isn't fully a Pondside patch"
             var info = ""
             if !auto.isEmpty { info += "Pondside does this itself:\n" + list(auto) + "\n\n" }
@@ -5424,7 +5424,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
 
     private func showAgentResult(_ agent: AgentRun, _ outcome: AgentRun.Outcome, patch: URL, before: String?, minutes: Double) {
         let marks = PatchMigration.allMarks(patch: patch).count
-        let alert = NSAlert()
+        let alert = AgentDialog()
         alert.messageText = outcome.failed ? "\(agent.harness.title) didn't finish \(patch.lastPathComponent)"
             : marks == 0 ? "\(patch.lastPathComponent) is a Pondside patch" : "\(agent.harness.title) left \(marks) marked lines"
         var info = String(outcome.summary.prefix(1500))
@@ -5451,7 +5451,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
 
     private func confirmStopAgent(_ handle: AgentRun.Handle) {
         guard let window else { return }
-        let alert = NSAlert()
+        let alert = AgentDialog()
         alert.messageText = "Stop the agent?"
         alert.informativeText = "It is still finishing the patch. What it has changed so far stays; Undo Refactor in the next dialog restores the patch."
         alert.addButton(withTitle: "Stop")
@@ -7637,8 +7637,7 @@ extension DocumentWindowController {
     func showProviderProblem(_ agent: AgentRun, _ message: String, changed: Bool) {
         statusBar.flash("\(agent.harness.title) couldn't finish: see the alert")
         guard let window else { return }
-        let alert = NSAlert()
-        alert.alertStyle = .warning
+        let alert = AgentDialog()
         alert.messageText = "\(agent.harness.title) couldn't carry out the request"
         alert.informativeText = message + (changed ? "\n\nIt changed files before it stopped: ␣ e z puts them back." : "")
         alert.addButton(withTitle: "Open Settings")

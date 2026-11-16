@@ -167,7 +167,7 @@ extension AppRPC {
             throw RPCSocketServer.MethodError("document.ask needs a question")
         }
         let choices = (params["choices"]?.array ?? []).compactMap(\.string).prefix(4)
-        let alert = NSAlert()
+        let alert = AgentDialog()
         alert.messageText = "The agent asks"
         alert.informativeText = question
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
