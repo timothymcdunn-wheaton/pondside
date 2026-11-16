@@ -144,3 +144,11 @@ list the score’s current `.ly`/`.ily` include graph. Add `file` and optional
 `next_line` until the required source is complete. Use `text` for exact
 `old` guards. This tool needs no shell or native file access. Submit the
 shared definitions and every affected voice together with `edit_files`.
+
+## Protect concurrent edits
+
+Every `edit` hunk must include `old` copied from its numbered context, even
+when using `from_line`/`to_line`, unless a whole-file `expected_revision`
+guards the call. Line numbers alone are refused. On a stale revision or
+unsaved-buffer conflict, refresh the relevant context and retry only against
+the latest text; never bypass the rejection with a direct file write.

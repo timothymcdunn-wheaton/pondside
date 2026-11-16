@@ -18,6 +18,7 @@ final class AppRPC {
         let server = RPCSocketServer(path: RPCSocketServer.defaultPath) { method, params in
             // A question waits for the person's answer.
             if method == "document.ask" { return try await AppRPC.shared.ask(params) }
+            if method == "document.applyEdit" { return try await AppRPC.shared.applyEdit(params) }
             return try await MainActor.run { try AppRPC.shared.handle(method, params) }
         }
         do {
@@ -52,6 +53,30 @@ final class AppRPC {
         return c
     }
 
+    private func applyEdit(_ params: JSONValue) async throws -> JSONValue {
+        let controller = try controller(params)
+        guard case .object(let raw)? = params["replacements"] else { throw RPCSocketServer.MethodError("missing replacements") }
+        var replacements: [URL: String] = [:]
+        for (path, value) in raw {
+            guard let text = value.string else { throw RPCSocketServer.MethodError("replacement text must be a string") }
+            replacements[URL(fileURLWithPath: path).standardizedFileURL] = text
+        }
+        let root = controller.score.url
+        let patch = controller.score.patchURL
+        // Contract audits can take hundreds of milliseconds on large scores.
+        // Final buffer and disk checks still run synchronously at the commit.
+        try await Task.detached(priority: .userInitiated) {
+            if replacements.keys.allSatisfy({ ["ly", "ily"].contains($0.pathExtension.lowercased()) }) {
+                try ScoreContract.validateEdits(replacements, root: root)
+            } else if let patch { try PatchContract.validateProject(patch: patch, overrides: replacements) }
+        }.value
+        guard controllers.contains(where: { $0 === controller }) else {
+            throw RPCSocketServer.MethodError("The project closed while the edit was being checked. Nothing was written.")
+        }
+        for open in controllers { try open.checkAgentBuffers(params) }
+        return try controller.applyAgentEdit(params)
+    }
+
     func handle(_ method: String, _ params: JSONValue) throws -> JSONValue {
         switch method {
         case "app.version":
@@ -62,7 +87,7 @@ final class AppRPC {
             let c = try controller(params)
             let path = params["path"]?.string ?? c.score.root.url.path
             guard let file = c.score.file(for: path) else { throw RPCSocketServer.MethodError("not in the score: \(path)") }
-            return ["path": .string(file.url.path), "text": .string(file.text)]
+            return ["path": .string(file.url.path), "text": .string(file.text), "revision": .string(ContentHash(file.text).description)]
         case "document.selection":
             return try controller(params).rpcSelection
         case "document.log":

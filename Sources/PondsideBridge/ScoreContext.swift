@@ -21,7 +21,7 @@ public enum ScoreContext {
             return ["file": .string(file), "error": .string("no line \(line) in \(file)")]
         }
         let tree = SyntaxTree(text)
-        var out: [String: JSONValue] = ["file": .string(file), "line": .number(Double(line)),
+        var out: [String: JSONValue] = ["file": .string(file), "revision": .string(ContentHash(text).description), "line": .number(Double(line)),
                                         "character": .number(Double(character))]
         // A command after an event (`s4*2 \startGrains`) belongs to that event.
         let eventIndex = tree.eventIndex(at: offset)

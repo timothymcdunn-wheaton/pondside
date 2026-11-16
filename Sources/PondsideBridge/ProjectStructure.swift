@@ -165,7 +165,7 @@ public enum ProjectStructure {
             guard !fm.fileExists(atPath: patch.path) else { return false }
             try fm.createDirectory(at: patch.deletingLastPathComponent(), withIntermediateDirectories: true)
             let sheet = CueSheet(log: TimingLog(rows: []), score: score.lastPathComponent)
-            try Data(HandlerSync.patchStarter(sheet, name: name).utf8).write(to: patch, options: .atomic)
+            try FileRevisionGuard.write(HandlerSync.patchStarter(sheet, name: name), to: patch, expected: nil)
             return true
         }
         attempt(relative(PatchMigration.engineURL(patch: patch), to: root)) {

@@ -359,3 +359,10 @@ refusal, range bounds, role scope and MCP routing for `read_source`. These
 reads must reconstruct the original file without writing it. Use the bundled
 CLI tool list to verify both `read_source` and `edit_files` after rebuilding
 the app; bridge compilation alone does not refresh an older app bundle.
+
+`QuickEditProtectionTests` covers mandatory per-hunk guards, whitespace and
+blank-line staleness, full-file revisions, app-routed edits, and no disk
+fallback after app rejection. `FileRevisionGuardTests` covers stale saves,
+competing writers, no-overwrite creation and changes during a prewrite
+callback. Existing transaction rollback tests remain applicable. SC conflict
+sheets and close/quit behavior require interactive macOS validation.
