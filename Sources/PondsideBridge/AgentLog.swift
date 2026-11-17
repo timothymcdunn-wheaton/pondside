@@ -226,13 +226,28 @@ extension AgentLog {
         }
 
         /// stderr lines, as warnings (agents print real failures there: a
-        /// bad flag, an expired login, a provider's error).
+        /// bad flag, an expired login, a provider's error), less the notices
+        /// a Pondside run always triggers (`benignStderr`).
         public func stderr(_ text: String) {
-            for line in text.split(separator: "\n") where !line.trimmingCharacters(in: .whitespaces).isEmpty {
+            for line in text.split(separator: "\n") {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                guard !trimmed.isEmpty, !AgentLog.benignStderr.contains(where: trimmed.hasPrefix) else { continue }
                 log("stderr", String(line.prefix(400)), level: .warning)
             }
         }
     }
+
+    /// Notices every Codex exec prints and that say nothing about the run.
+    /// Pondside passes `--ignore-user-config` and its whole setup (MCP server,
+    /// sandbox, approvals) as `--config`, so the score folder's
+    /// `.codex/config.toml` is deliberately unused; trusting the folder to
+    /// silence the warning would merge that file in, servers and all. Its
+    /// prompt is an argument and stdin is /dev/null, so the stdin note is
+    /// empty too.
+    static let benignStderr = [
+        "warning: Untrusted project-local configuration is disabled.",
+        "Reading additional input from stdin...",
+    ]
 
     /// The run of the agent that started this process (`pondside mcp`), from
     /// its environment; nil when no Pondside run started it. A process kept

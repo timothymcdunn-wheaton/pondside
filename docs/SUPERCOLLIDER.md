@@ -497,7 +497,11 @@ auto|claude|opencode|codex`):
 Codex runs one process per turn and continues lens requests with
 `codex exec resume <thread-id>`; it never resumes an unrelated last session.
 Stopping/closing a request terminates that exec, and New Conversation drops
-the thread ID. JSONL events supply activity and errors to Agent Log. The
+the thread ID. Codex's own config, including the score folder's
+`.codex/config.toml`, is not loaded (Pondside's setup is all `--config`), so
+the two notices every exec prints (the folder's configuration is untrusted;
+reading stdin) are left out of Agent Log. Trusting the folder would merge
+that file's MCP servers into the run. JSONL events supply activity and errors to Agent Log. The
 per-run configuration isolates Pondside's MCP server from unrelated user
 servers while retaining CLI authentication. Official protocol reference:
 [Codex non-interactive mode](https://developers.openai.com/codex/noninteractive).
