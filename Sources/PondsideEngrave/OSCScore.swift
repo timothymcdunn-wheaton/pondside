@@ -286,8 +286,10 @@ extension OSCScore {
         for (i, e) in self.events.enumerated() {
             var m = e.message
             var lifted: [Message] = []
-            if let last = m.args.indices.last, case .blob(let bytes) = m.args[last], !bytes.isEmpty,
-               Self.completes.contains(m.command) {
+            // (not always the last argument: sclang's b_alloc puts a sample rate after it)
+            if Self.completes.contains(m.command),
+               let at = m.args.lastIndex(where: { if case .blob(let b) = $0 { return !b.isEmpty } else { return false } }),
+               case .blob(let bytes) = m.args[at] {
                 var inner: [Event] = []
                 if bytes.count >= 8, Array(bytes[0..<8]) == Self.bundleHeader {
                     try? Self.readBundle(bytes, 0, bytes.count, into: &inner)
@@ -296,7 +298,7 @@ extension OSCScore {
                 }
                 if !inner.isEmpty {
                     lifted = inner.map(\.message)
-                    m.args.removeLast()
+                    m.args[at] = .int(0)   // no completion message (what sclang sends for none)
                 }
             }
             let tag = i < tags.count ? tags[i] : "c"

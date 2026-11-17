@@ -341,8 +341,16 @@ to rewrite; `OSCScore` does the same in Swift.
 
 ### Open issues and next steps, in order
 
-1. **Verify the completion fix**: whole against units loudness at
-   269–278 s, and that a no-op re-mix gives a byte-identical file.
+1. **The flute recording is still missing (269–278 s).** After the
+   completion fix: one pass 104 s, units cold 148 s, no-op re-mix 19.6 s
+   and byte-identical to the units render (reproducibility confirmed). But
+   the same 5 seconds still differ by > 3 dB, and the plan still has no unit
+   with `rec_1` (`recDistant`'s unit has no audio input). Next: grep the
+   recorded score for `rec_1`. Either its `s_new` isn't a `b_alloc`
+   completion blob as assumed (check how `~record`'s `Buffer.alloc`
+   arrives), or nothing is recorded in the render (`~inBus` nil at cue 9?),
+   in which case both renders should be silent there and the difference is
+   elsewhere (`recDistant`'s buffer read, `\\frames`).
 2. **Correctness of an audible edit**: an earlier edit to pb1's tail
    rendered only pb1's chain, not `pb_master`/master. Explained by the
    silent-input bug (the chain's output was silence either way); check it
