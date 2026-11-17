@@ -20,7 +20,9 @@ var dependencies: [Package.Dependency] = []
 var targets: [Target] = [
     // Portable — no AppKit, no SwiftUI, no Apple-only Foundation.
     .target(name: "PondsideCore"),
-    .target(name: "PondsideEngrave", dependencies: ["PondsideCore", "PondsideTiming"], resources: [.copy("Playback")]),
+    // The incremental mix's sample loops, optimized even in a debug build.
+    .target(name: "PondsideMixKernel", cSettings: [.unsafeFlags(["-O2"])]),
+    .target(name: "PondsideEngrave", dependencies: ["PondsideCore", "PondsideTiming", "PondsideMixKernel"], resources: [.copy("Playback")]),
     .target(name: "PondsideTiming", dependencies: ["PondsideCore"]),
     .target(name: "PondsideLexicon", dependencies: ["PondsideCore"], resources: [.copy("Core")]),
     .target(name: "PondsideBridge", dependencies: ["PondsideCore", "PondsideEngrave", "PondsideTiming", "PondsideLexicon"]),

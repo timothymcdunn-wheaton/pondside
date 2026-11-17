@@ -155,7 +155,11 @@ public enum HandlerSync {
         e[\\buf] !? { e[\\buf].free };
         e[\\buf] = if(~mode == \\mockup) { Buffer.read(s, e[\\renders] +/+ e[\\name] ++ ".wav") };
         e[\\fire] = { |c| ("cue " ++ c.name).postln; ~cue[c.handler] !? { |f| f.value(c) } };
-        e[\\fireNow] = { |c| fork { e[\\fire].(c) } };   // a routine: a cue may wait
+        // a routine: a cue may wait. In mockup mode each cue's random numbers come from its name,
+        // so a render repeats them and an edit to one cue leaves the others' alone
+        e[\\fireNow] = { |c| var r = Routine { e[\\fire].(c) };
+        \tif(~mode == \\mockup) { r.randSeed = c.handler.asString.hash };
+        \tr.play };
         // plays from `from` seconds on the score's clock (beats = seconds); in mockup mode the
         // cues from there on fire on time
         e[\\play] = { |from|

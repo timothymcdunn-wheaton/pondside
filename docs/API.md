@@ -17,7 +17,7 @@ pondside render  score.ly [--format pdf|svg|png] [--out dir] [--json]
 pondside cues    score.ly [--format json|cues|marks|ec] [--rate 48000] [--out file]
 pondside timeline score.ly [--json]                tempo steps: moment, seconds, quarters/min
 pondside handlers score.ly [--scd f]               the patch (patch/score.scd) and its engine, with a stub per cue
-pondside mix     score.ly [--scd patch.scd] [--out f] [--until s]   the patch rendered offline in mockup mode (renders/score.mix.wav); --until stops s score seconds in
+pondside mix     score.ly [--scd patch.scd] [--out f] [--until s] [--verbose]   the patch rendered offline in mockup mode (renders/score.mix.wav), rendering again only the units an edit changed; --until stops s score seconds in; --verbose lists each pass (docs/SUPERCOLLIDER.md, "Rendering only what changed")
 pondside patch   score.ly [--scd f] [--from f] [--fix [--agent auto|claude|opencode|codex]]   audit a patch; --fix migrates it;
                                                       --agent then has claude -p / opencode run / codex exec finish it
 pondside lexicon list | search <words> | show <id> | impl <id>
@@ -770,11 +770,12 @@ script, in mockup mode, on a clock far faster than real time, with the
 server replaced by a recorder that keeps every message at its score time
 (and answers `/sync`, `/done` and `/b_query` as scsynth would); scsynth then
 renders them in non-real time against the mockup into `score.mix.wav`, the
-score with its electronics. ⌘⌥P (Play with Electronics) plays it from the
+score with its electronics: cut into units, each cached, so a re-mix renders
+only what an edit changed (docs/SUPERCOLLIDER.md). ⌘⌥P (Play with Electronics) plays it from the
 selection's bar, as ⌘⇧P plays the mockup. Cues run as routines on the
 score's clock (`TempoClock.default` while playing), so `wait`, `fork`,
-patterns, `s.sync` and buffer actions render as they sound live. Code timed
-by `SystemClock` or `AppClock` is not, and blocks whose first line is
+patterns, `s.sync`, buffer actions and `AppClock` (`defer`) render as they
+sound live. Code timed by `SystemClock` does not, and blocks whose first line is
 `// @pondside live` (windows, MIDI) are skipped.
 
 `pondside patch score.ly` checks a patch, or the folder's likeliest `.scd`,

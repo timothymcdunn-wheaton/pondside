@@ -44,7 +44,11 @@ file switching, syntax answers and a guarded fix followed by Undo.
   music: `LegendScanTests`).
 - **Engrave**: proposed CST/lens construction on every unmetered keystroke
   without disk writes (`UnmeteredInputTransactionTests`), toolchain, daemon, SVG geometry and hit-testing, mockup and
-  mix rendering, playback, render cache, shadow history, timing dump; the
+  mix rendering, the incremental mix (`IncrementalMixTests`: OSC score
+  round trip, the recorder's metadata, units cut from a synthetic score and
+  its fallbacks, sparse contributions; with sclang, that units add up to
+  the whole render, a re-mix renders nothing and an edit renders only its
+  units), playback, render cache, shadow history, timing dump; the
   marked section's interpolated edge moments (`SectionTimeMapTests`), the
   staff-line window recipe (`StaffLineWindowTests`) and the bounded raw
   compiler log (`CompilerLogTests`).

@@ -1,8 +1,11 @@
 # Incremental Mix Plan
 
-**Status (2026-11-17):** proposed, not started. This plan makes
+**Status (2026-11-17):** Phases 0–5 built and checked on the test score;
+Phase 6 (playing before the mix finishes) not started. The XCTest suite
+hasn't run (no Xcode where this was built): run it before relying on it.
+See "Progress and handoff" at the end before continuing. This plan makes
 `pondside mix` render only what an edit changed, and run the rest in
-parallel. Today's render is described in docs/SUPERCOLLIDER.md, "The
+parallel. The render as built is described in docs/SUPERCOLLIDER.md, "The
 offline render".
 
 ## Why
@@ -252,3 +255,156 @@ Measure, before building anything:
    a setup unit dominates. If one does, the savings are capped by it, and
    pipelining depths in time chunks (rendering depth *d*+1 as depth *d*
    streams) becomes worth adding.
+
+## Progress and handoff (2026-11-17)
+
+### Where the code is
+
+All of it is in the worktree `/Users/maestro/Documents/Coding/pondside2`,
+branch `agent/incremental-mix`, based on `11b8081` (the commit that added
+this plan) of `claude/gifted-franklin-xv9ztm`. The work in progress is
+committed there ("WIP: incremental mix"). The original checkout
+(`../pondside`) is untouched. The worktree-task flow still has to merge it
+back once validation passes (below).
+
+| File | What |
+|---|---|
+| `Sources/PondsideEngrave/OSCScore.swift` | binary OSC score: read (raw time tags kept, numbered commands named), write (bundles ≤ 8 KB), `liftingCompletions` (a command's completion message becomes its own event) |
+| `Sources/PondsideEngrave/MixRecording.swift` | `MixMeta` (parses `meta.txt`) and `MixMeta.classSource`: the sclang classes `PondsideBusRecorder` (logs bus allocations) and `PondsideMix` (`writeMeta`: per-SynthDef bus/buffer/node/doneAction/RandID inputs traced to controls; `writeHelpers`: the passes' feeder, tap and seeder defs) |
+| `Sources/PondsideEngrave/MixPlan.swift` | the planner: replays the node tree (positions for execution order), resolves each node's buses with eras (allocations) and versions (`ReplaceOut`/`XOut`), unions nodes into units (rules a–g in the code comments), checks order, computes each unit's inputs/outputs and events, topological order, `fallback` reasons |
+| `Sources/PondsideEngrave/IncrementalMix.swift` | keeps the recording in the cache, keys (`specKey` + input hashes), pass scores (feeders/taps/seeders, add-action rewrites, per-def `d_load`), the scheduler (`jobs` at once), scsynth runs, contribution files, the final sum, the whole-score fallback, cache trimming |
+| `Sources/PondsideEngrave/MixAudio.swift` | `MixContribution` (sparse per-channel audio, `.pmc` files), WAV float/int24 read and write, sample hash |
+| `Sources/PondsideMixKernel/` | C target (`-O2` even in debug): sum, hash, silence segments, int24, interleave |
+| `Sources/PondsideEngrave/PatchRender.swift` | the render script: seeds setup, logs bus allocations, tags setup vs piece messages, writes `score.osc` + `meta.txt` + defs instead of calling `recordNRT`; clock class gained `classvar score` and extensions `+ AppClock *sched` (score time while the piece plays) and `+ ContiguousBlockAllocator findAvailable` (lowest freed block, not `choose`); `render(…, cache:, incremental:, report:)` records then calls `IncrementalMix` |
+| `Sources/PondsideTiming/HandlerSync.swift` | engine: `e[\fireNow]` seeds each cue routine from its name in mockup mode |
+| `Sources/PondsideCLI/main.swift` | `pondside mix --verbose` prints passes; summary line always |
+| `Package.swift` | the `PondsideMixKernel` target, a dependency of `PondsideEngrave` |
+| `Tests/PondsideEngraveTests/IncrementalMixTests.swift` | OSC round trip, bundle limit, meta parsing, plan on a synthetic score, two fallbacks, contributions, WAV round trip, and an sclang integration test (units = whole render, no-op renders nothing, an edit renders 2 units) |
+| `docs/SUPERCOLLIDER.md` | "The offline render" rewritten (steps 5–8, "Rendering only what changed"); one placeholder line `TIMING_PLACEHOLDER` still to replace with measured times |
+
+### How to reproduce
+
+```sh
+cd /Users/maestro/Documents/Coding/pondside2
+~/.swiftly/bin/swift build --product pondside        # no Xcode here: swift test can't run (memory: local-test-limits)
+S=<scratch>; cp -R ~/Documents/pondside_scores/as-the-wind3 $S/wind   # never render into the real test score
+export PONDSIDE_MIX_CACHE=$S/mixcache
+.build/debug/pondside mix $S/wind/score.ly --out $S/parts.wav --verbose
+PONDSIDE_MIX_WHOLE=1 .build/debug/pondside mix $S/wind/score.ly --out $S/whole.wav
+PONDSIDE_MIX_PLAN_ONLY=1 .build/debug/pondside mix $S/wind/score.ly --verbose   # the units, no audio
+PONDSIDE_MIX_KEEP_PASSES=1 …                                                     # keep passes/<uuid>/ (unit.osc, in*.wav, out*.wav, scsynth.log)
+PONDSIDE_MIX_DEBUG=1 …                                                           # log large unions with the rule that made them
+```
+
+Python helpers used while debugging (scratch, not in the repo): an OSC
+reader (`osc.py`), a recording diff ignoring same-time order (`cmp.py`),
+and a per-second RMS comparison of two WAVs (`compare.py`). They are easy
+to rewrite; `OSCScore` does the same in Swift.
+
+### Measured on the test score (debug build, a loaded machine)
+
+- Spike: scsynth alone ≈ 71 s of a 94 s mix; the 14 `~withFx` chains ≈ 36 s,
+  the 16k `slapSynth` notes ≈ 16 s. Running 6 scsynths at once roughly
+  halves each one's speed (4 performance + 6 efficiency cores).
+- Plan: 97 units (cue windows of notes, one unit per chain, glide and LFO
+  control units, live effects, master, mockup).
+- Recording 9.5–10.5 s, planning ≈ 3.2 s, keys and final sum ≈ 3.4 s.
+- No-op re-mix: 0 rendered, **16 s** (against ≈ 90 s for one pass).
+- An edit to one pattern's effect setting: 1 unit rendered, ≈ 20 s.
+- Cold render by units: 185–256 s against 75–90 s for one pass. Each pass
+  runs to the end of the piece and pays startup; see "Open issues".
+- Loudness, units against one pass (before the completion fix):
+  -20.98 dB against -20.69 dB overall, 5 seconds of 404 off by > 3 dB
+  (269–278 s, the flute recording below).
+
+### Bugs found and fixed on the way (worth knowing)
+
+- `Score.new` adds its own `/g_new 1 0 0` first: tags start with an extra `p`.
+- Rule f (sources of a cue window together) chained through glides that
+  rule a had joined across cues: restricted to nodes still alone.
+- Chain merging needed only "B is A's only consumer" (B's other producers,
+  its controls' glides, don't matter).
+- `slapSynth` picks its sample buffer with a computed index: such a buffer
+  input now means "this pass loads every buffer"; only LocalBuf/FFT chains
+  are ignored (`l` in the trace). Before this the chains' input was silent.
+- Recordings weren't reproducible: `{…}.defer(n)` and `Pbus`/`Pfx` cleanup
+  ran on wall-clock AppClock, and `ContiguousBlockAllocator` reuses a freed
+  bus with `choose`. Both overridden in the render (see PatchRender).
+  Same-time messages still come in varying order (cleanup from an
+  IdentitySet): keys sort messages of one time and rank ids.
+- Cache dirs were keyed by the output path: now by the patch.
+- A synth started from `Buffer.alloc`'s completion message (the flute
+  recorder, `~record`) was invisible to the planner: completion messages
+  are lifted into events (`liftingCompletions`). Not yet verified on the
+  score: a whole/units/no-op run was started for it (`whole.wav`,
+  `parts.wav`, `parts2.wav` in the scratch folder).
+
+### Open issues and next steps, in order
+
+Done since the first handoff (verified on the test score copy):
+- **The flute recording** (`~record` starts its synth from `Buffer.alloc`'s
+  completion message, a blob *before* b_alloc's sample-rate argument) is
+  lifted now; units and one pass match: 0 of 404 seconds differ by > 3 dB,
+  -20.69 against -20.70 dB overall. A no-op re-mix is byte-identical.
+- **An audible edit** (pb1's tail rt60 in cue 2) renders exactly 3 units
+  (the chain, `pb_master`, `master_vol`): 21.7 s against ≈ 104 s one pass.
+- **Phase 4**: the recording is reused while the patch's folder, the cue
+  times/collections/timing beside the mockup, the mockup's size, sclang and
+  the render script are unchanged (`PatchRender.recordingKey`; kept under
+  `recordings/<key>/` with `problems.txt`, the newest 3 kept;
+  `PONDSIDE_MIX_RECORD=1` forces a recording). No-op re-mix: 6.8 s.
+- **Cache**: default cap 6 GB; trimming never removes what the current mix
+  used. A cold render of the test score uses ≈ 3.8 GB.
+
+- **Test bodies pass** in a probe (every assertion of
+  `IncrementalMixTests`, the sclang one included: units = one pass to
+  1.2e-7 with a nonlinear feedback effect, no-op renders nothing, an edit
+  renders 2 units). The probe was a temporary executable target
+  `MixProbe` (`Sources/MixProbe/main.swift`, the test bodies with a
+  `check()` shim and `MixAudio.write` in place of the internal `PCM`),
+  added to Package.swift beside `PondsideCLI` and removed again; not
+  committed. `PatchRenderTests`' script assertions still hold (read, not run).
+- **The mix is as long as scsynth's** (whole blocks through the end one).
+- **Recordings are written aside and moved into place**, so a concurrent
+  mix never reads half of one.
+- Full `swift build` (app included) and `scripts/check-seam.sh` pass.
+
+Next, in order:
+1. **Tests**: the XCTest suite itself still hasn't run (no Xcode here). Run
+   `swift build --build-tests`, `swift test --filter IncrementalMixTests`
+   and `--filter PatchRenderTests` where Xcode is (or CI).
+   `PatchRenderTests.testACueIsHeardAtItsTime` now uses the default mix
+   cache (`~/Library/Caches/Pondside/Mix`); passing `cache:` a temp folder
+   there would keep tests out of the user's cache.
+2. ~~Cold render speed~~ done: a unit that reads no audio and writes no
+   control bus (a cue's notes) renders only to 20 s after its last own
+   message (`Unit.lastOwnTime`), again whole if its taps aren't silent
+   (−120 dB) over the last 2 s. Cold render 61 s against 104 s one pass
+   (was 148 s); loudness still matches (0 seconds off by > 3 dB). Not done:
+   the same for units with audio inputs (an effect alive to the end), and
+   trying `PONDSIDE_MIX_JOBS=4`.
+   **Cache size** stays ≈ 3.7 GB per full mix: 44 whole-piece dense signals
+   (each chain's output on the patterns' bus, everything on the output bus)
+   at ≈ 77 MB each. An edit adds only its units. Storing contributions as
+   int24 would save a quarter, if needed.
+3. ~~Planning and keys~~: release build plans in 0.4 s. Input hashes are
+   remembered by their producers' keys (`inputs/`), and an output file that
+   already holds the same sum isn't rewritten (`outputs/`). A no-op re-mix:
+   3.7 s debug (3 s of it planning), under 1 s release. `inputs/` and
+   `outputs/` hold tiny files and aren't trimmed. The plan could still be
+   cached per recording key.
+4. ~~Docs~~ done (SUPERCOLLIDER.md, API.md, TESTING.md).
+5. Possible next work: Phase 6; caching the plan; shortening passes of
+   effect units whose nodes ended; an agent's `until` check shares no units
+   with the full mix (its end time is in every key).
+
+### Known limitations (by design for now)
+
+- Control buses read through a feeder are exact while their writer runs; a
+  `c_set` on the same bus before the writer starts or after it ends is
+  overwritten by the feeder.
+- `SystemClock` scheduling isn't redirected (a primitive can't be wrapped).
+- Placement against a synth of another unit becomes head/tail of that
+  synth's group.
+- Same-time messages are treated as unordered in keys; a cached unit may
+  have been rendered with another order of them.
