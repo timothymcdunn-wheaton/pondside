@@ -320,6 +320,19 @@ public struct IncrementalMix: Sendable {
         // the output: every unit's part of each output channel's last version
         let channels = ctx.meta.outputs
         let frames = ctx.endFrame
+        // the output is the sum of these contributions: when `out` already holds that sum
+        // (as this cache wrote it last), it stays as it is
+        var parts: [String] = []
+        for (ch, finals) in plan.outputChannels.enumerated() {
+            for u in plan.units { for c in u.outputs where finals.contains(c) { parts.append("\(ch):\(state.key(u.index) ?? "-"):\(c)") } }
+        }
+        let mixKey = ContentHash(parts.sorted().joined(separator: ";") + "|\(frames)|\(ctx.sampleRate)").description
+        let marker = cache.appendingPathComponent("outputs/" + ContentHash(out.standardizedFileURL.path).description)
+        func stamp() -> String {
+            let a = try? FileManager.default.attributesOfItem(atPath: out.path)
+            return "\((a?[.size] as? Int) ?? -1)@\(((a?[.modificationDate] as? Date)?.timeIntervalSince1970) ?? 0)"
+        }
+        if (try? String(contentsOf: marker, encoding: .utf8)) == mixKey + "|" + stamp() { return report }
         var mix = [Float](repeating: 0, count: frames * channels)
         for (ch, finals) in plan.outputChannels.enumerated() {
             var sum = [Float](repeating: 0, count: frames)
@@ -338,6 +351,8 @@ public struct IncrementalMix: Sendable {
         try FileManager.default.createDirectory(at: tmp.deletingLastPathComponent(), withIntermediateDirectories: true)
         try MixAudio.write(tmp, channels: channels, rate: ctx.sampleRate, samples: mix, int24: true)
         try replace(out, with: tmp, copy: false)
+        try? FileManager.default.createDirectory(at: marker.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? Data((mixKey + "|" + stamp()).utf8).write(to: marker, options: .atomic)
         return report
     }
 
@@ -349,9 +364,9 @@ public struct IncrementalMix: Sendable {
         let block = max(1, ctx.meta.blockSize)
         // its inputs: the sums of what the units before it put there; a control bus, once per
         // block, its writer's value (a block late for readers placed before the writer)
-        var inputs: [(MixPlan.Channel, [Float])] = []
-        var inputKey = ""
-        for c in unit.inputs.keys.sorted() {
+        // An input's hash is remembered by the keys of the units that make it (inputs/), so an
+        // unchanged mix reads no audio for its keys; the sum itself is made only for a pass.
+        func sum(_ c: MixPlan.Channel) -> [Float] {
             let count = c.control ? frames / block + 2 : frames
             let origin = c.control ? start / block - (unit.controlDelay[c] ?? 0) : start
             var sum = [Float](repeating: 0, count: count)
@@ -362,8 +377,22 @@ public struct IncrementalMix: Sendable {
                     if c.control { Self.hold(&sum, part, origin: origin) }
                 }
             }
-            inputKey += "\(c)=\(String(MixAudio.hash(sum), radix: 16));"
-            inputs.append((c, sum))
+            return sum
+        }
+        var made: [MixPlan.Channel: [Float]] = [:]
+        var inputKey = ""
+        for c in unit.inputs.keys.sorted() {
+            let producers = unit.inputs[c]!.map { state.key($0) ?? "-" }.sorted().joined(separator: ",")
+            let memo = cache.appendingPathComponent("inputs/" + ContentHash("\(c)|\(start)|\(frames)|\(unit.controlDelay[c] ?? 0)|" + producers).description)
+            var hash = (try? String(contentsOf: memo, encoding: .utf8)) ?? ""
+            if hash.isEmpty {
+                let s = sum(c)
+                hash = String(MixAudio.hash(s), radix: 16)
+                made[c] = s
+                try? FileManager.default.createDirectory(at: memo.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? Data(hash.utf8).write(to: memo, options: .atomic)
+            }
+            inputKey += "\(c)=\(hash);"
         }
         let spec = specKey(ctx, unit)
         let key = ContentHash(spec + "|" + inputKey + "|\(start)|\(ctx.endFrame)").description
@@ -380,12 +409,11 @@ public struct IncrementalMix: Sendable {
         let keepPass = ProcessInfo.processInfo.environment["PONDSIDE_MIX_KEEP_PASSES"] == "1"
         defer { if keepPass { try? Data(lastOutput.value.utf8).write(to: pass.appendingPathComponent("scsynth.log")) } else { try? fm.removeItem(at: pass) } }
         var feeds: [(MixPlan.Channel, URL)] = []
-        for (i, (c, sum)) in inputs.enumerated() {
+        for (i, c) in unit.inputs.keys.sorted().enumerated() {
             let f = pass.appendingPathComponent("in\(i).wav")
-            try MixAudio.write(f, channels: 1, rate: ctx.sampleRate, samples: sum)
+            try MixAudio.write(f, channels: 1, rate: ctx.sampleRate, samples: made.removeValue(forKey: c) ?? sum(c))
             feeds.append((c, f))
         }
-        inputs = []
         let taps = unit.outputs.enumerated().map { (i, c) in (c, pass.appendingPathComponent("out\(i).wav")) }
         let osc = pass.appendingPathComponent("unit.osc")
         let core = unit.defs.allSatisfy { ctx.meta.defs[$0]?.extensions.isEmpty ?? false }
