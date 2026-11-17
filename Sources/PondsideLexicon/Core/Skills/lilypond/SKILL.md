@@ -135,6 +135,16 @@ generated files and Pondside configuration are excluded. Older checkpoints
 may contain only score files. Apply any requested change through `edit` and
 keep the same role, selection scope and file contracts.
 
+## Searching the project
+
+`search_files` greps every text file in the score's folder (`.ly`/`.ily`,
+kits, the patch `.scd`, notes) for a string, or a regex with `regex: true`,
+returning file:line matches; `read_file` reads any of them with numbered
+lines (follow `next_line`). Use them to find where a command, variable or
+graphic is defined or used before reading it; they need no shell. For text
+you will edit with `edit_files`, read it with `read_source` (its include
+graph is the edit scope).
+
 ## Reading source for coordinated edits
 
 When the supplied context omits shared definitions, other voices or layout

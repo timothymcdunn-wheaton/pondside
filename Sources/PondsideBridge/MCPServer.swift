@@ -422,6 +422,19 @@ public actor MCPServer {
                           "file": ["type": "string", "description": "Existing .ly/.ily in root's include graph; relative paths resolve from the server's project directory"],
                           "from_line": ["type": "integer", "minimum": 1],
                           "to_line": ["type": "integer", "minimum": 1]], required: ["root"]),
+        Tool(name: "search_files", description: "Grep the project's text files (.ly, .ily, .scd, .md, .toml, kits, dependencies, notes…) for a literal string, or a regex with regex: true. Returns file:line matches (paths relative to the score's folder), with context lines on request; truncated says more matched than max_results. Skips media, binaries, renders, build and VCS folders. Use it to find where something is defined or used before reading; it needs no shell. Read-only.",
+             properties: ["pattern": ["type": "string", "description": "Text to find (literal unless regex is true)"],
+                          "regex": ["type": "boolean", "description": "Treat pattern as a regular expression (ICU syntax); default false"],
+                          "ignore_case": ["type": "boolean"],
+                          "path": ["type": "string", "description": "Folder or file to search, relative to the score's folder (default the whole folder)"],
+                          "extensions": ["type": "array", "items": ["type": "string"], "description": "Only these extensions, e.g. [\"scd\"] or [\"ly\", \"ily\"]"],
+                          "context": ["type": "integer", "minimum": 0, "maximum": 5, "description": "Lines before and after each match (default 0)"],
+                          "max_results": ["type": "integer", "minimum": 1, "maximum": 500, "description": "Default 100"]],
+             required: ["pattern"]),
+        Tool(name: "read_file", description: "Read any text file in the score's folder from disk (the patch .scd and its dependencies, the score's .ly/.ily, kits, notes, pondside.toml): exact text and numbered lines, at most 500 lines (200 by default); follow next_line until null. A folder (or no file) lists its text files with line counts. Read-only.",
+             properties: ["file": ["type": "string", "description": "File or folder, relative to the score's folder (or absolute inside it)"],
+                          "from_line": ["type": "integer", "minimum": 1],
+                          "to_line": ["type": "integer", "minimum": 1]], required: []),
         Tool(name: "query", description: "List a score's musical events in order: kind, absolute pitches (Dutch names, c' = middle C), duration, and source line:character, for precise edits.",
              properties: ["file": file,
                           "from_line": ["type": "integer", "description": "First source line to include"],
@@ -608,6 +621,10 @@ public actor MCPServer {
             let overflows = SystemOverflow.json(svgs: result.outputFiles, sources: sources)
             if !overflows.isEmpty { report["overflows"] = .array(overflows) }
             return JSONValue.object(report).jsonString(pretty: true)
+        case "search_files":
+            return try searchFiles(args).jsonString(pretty: true)
+        case "read_file":
+            return try readFile(args).jsonString(pretty: true)
         case "read_source":
             return try readSource(args).jsonString(pretty: true)
         case "query":
