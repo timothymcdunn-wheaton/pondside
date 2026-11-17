@@ -18,6 +18,8 @@ final class CodexAgentTests: XCTestCase {
         XCTAssertTrue(args.contains("web_search=\"disabled\""))
         XCTAssertTrue(args.contains { $0.contains("args=[\"mcp\",\"--role\",\"patch\"]") && $0.contains("required=true") })
         XCTAssertFalse(args.contains("--dangerously-bypass-approvals-and-sandbox"))
+        // The sandbox blocks only native writes; Codex must still edit through MCP.
+        XCTAssertTrue(args.contains { $0.hasPrefix("developer_instructions=") && $0.contains("edit_files") && $0.contains("read-only sandbox") })
         XCTAssertEqual(args.last, "change the cue")
     }
     func testGraphicsCodexReceivesCoordinatedEditsOnFreshAndResumedTurns() {
@@ -40,6 +42,7 @@ final class CodexAgentTests: XCTestCase {
         XCTAssertEqual(Array(args.prefix(2)), ["exec", "resume"])
         XCTAssertEqual(Array(args.suffix(2)), ["thread-123", "again"])
         XCTAssertFalse(args.contains("--last"))
+        XCTAssertTrue(args.contains { $0.hasPrefix("developer_instructions=") })
         XCTAssertTrue(args.contains { $0.hasPrefix("mcp_servers=") && $0.contains("default_tools_approval_mode=\"approve\"") })
     }
     func testCodexEventsProduceReplyThreadAndActivity() {

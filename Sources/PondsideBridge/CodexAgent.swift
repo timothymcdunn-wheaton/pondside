@@ -11,12 +11,19 @@ extension AgentRun {
         }
         let server = "mcp_servers={pondside={command=\(quoted(pondside)),args=[\"mcp\",\"--role\",\(quoted(role.rawValue))],cwd=\(quoted(folder.path)),required=true,default_tools_approval_mode=\(quoted(AgentSetup.codexApprovalMode))}}"
         let config = ["approval_policy=\"never\"", "sandbox_mode=\"read-only\"", "web_search=\"disabled\"",
-                      "features.shell_tool=false", "features.multi_agent=false", "features.view_image=false", server]
+                      "features.shell_tool=false", "features.multi_agent=false", "features.view_image=false",
+                      "developer_instructions=\(quoted(Self.codexWriteNotice))", server]
         return ["exec"] + (session == nil ? [] : ["resume"])
             + ["--ignore-user-config", "--json", "--skip-git-repo-check"]
             + config.flatMap { ["--config", $0] }
             + (session.map { [$0, prompt] } ?? ["--cd", folder.path, prompt])
     }
+
+    /// Codex is told its sandbox is read-only and, without this, concludes
+    /// the score can't be changed and gives up before calling a tool. The
+    /// sandbox only stops Codex's own file writes; Pondside's MCP tools
+    /// write the score.
+    static let codexWriteNotice = "Your read-only sandbox applies only to your own native file access. The score and its project files are writable through the pondside MCP tools (edit, edit_files, graphic_insert and the other editing tools), which write them for you: make every change with them. Never report the score or a file as read-only or ask for write access; call the tool, and report only an error it actually returns."
 
     func parseCodex(_ output: String, status: Int32) -> Outcome {
         var session: String?, summary = "", error = "", completed = false, failed = status != 0
