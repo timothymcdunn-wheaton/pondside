@@ -11,6 +11,16 @@ final class AgentLogTests: XCTestCase {
         return AgentLog(directory: dir)
     }
 
+    func testCodexStartupNoticesAreNotLoggedAsWarnings() throws {
+        let log = try temp()
+        let run = AgentLog.Run(kind: .patch, log: log)
+        run.stderr("warning: Untrusted project-local configuration is disabled. Run `codex exec --trust` to allow project configuration.\n"
+                   + "Reading additional input from stdin...\n\nError: unexpected argument '--bogus'\n")
+        let entries = log.read(from: 0).entries
+        XCTAssertEqual(entries.map(\.message), ["Error: unexpected argument '--bogus'"])
+        XCTAssertEqual(entries.map(\.level), [.warning])
+    }
+
     func testAppendsAndReadsBackIncrementally() throws {
         let log = try temp()
         XCTAssertEqual(log.read(from: 0).entries, [])
