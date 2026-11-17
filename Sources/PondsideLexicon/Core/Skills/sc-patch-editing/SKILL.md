@@ -144,6 +144,17 @@ several dB (×2 amp or more), not a nudge, and check in `patch_check`'s
 activity that it reaches the synths that sound in the window (a level on a
 bus nothing reads changes nothing).
 
+## Searching and reading the project
+
+`search_files` greps every text file in the score's folder (the patch and its
+`dependencies/`, the score's `.ly`/`.ily`, kits, notes) for a string, or a
+regex with `regex: true`; `extensions: ["scd"]` narrows it, `context` adds
+lines around each match. `read_file` reads any of those files with numbered
+lines, 200 at a time (follow `next_line`); with no `file` it lists them. Use
+them when `patch_context` and `patch_doc` don't show the code you need (a
+SynthDef no handler touches, a dependency, the score's notation); they need
+no shell or native file access and are read-only.
+
 ## The patch doc
 
 `patch/<score>.patch.md` is your memory, not the conversation (which is

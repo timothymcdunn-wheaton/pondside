@@ -218,6 +218,8 @@ public struct AgentRun: Sendable {
         if t.contains("patch_audit") { return "checking" }
         if t.contains("patch_migrate") { return "migrating" }
         if t.contains("score_context") || t.hasSuffix("read_source") { return "reading the score" }
+        if t.hasSuffix("search_files") { return "searching the files" }
+        if t.hasSuffix("read_file") { return "reading a file" }
         if t.hasSuffix("cues") { return "reading cues" }
         if t.hasSuffix("check") { return "checking the score" }
         if ["edit", "edit_files", "multiedit", "write", "apply_patch", "patch"].contains(where: t.hasSuffix) { return "editing" }
