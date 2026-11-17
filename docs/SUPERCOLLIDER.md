@@ -231,7 +231,17 @@ What the render does about errors and what it can't hear:
   - `// @pondside live` blocks;
   - loose lines.
 
-TIMING_PLACEHOLDER
+On the test score (a six-minute piece, fourteen effect chains, 16,000
+notes; debug build), one pass takes about 104 s. By units, the first render
+takes about 150 s (each pass pays scsynth's start and runs to the end); a
+re-mix with nothing changed 7 s (the recording reused, nothing rendered);
+an edit to one pattern's effect setting 22 s (sclang records again, three
+units render: the chain, the patterns' master, the master).
+- **The recording is reused** while nothing sclang reads changed: every
+  file in the patch's folder (by size and date), the cue times, collections
+  and timing beside the mockup, the mockup's size, sclang. A note edit that
+  keeps the mockup's length doesn't run sclang. A file the patch loads from
+  outside its folder isn't watched (`PONDSIDE_MIX_RECORD=1` records anyway).
 
 ## Parts the MIDI can't play (improvisations)
 
