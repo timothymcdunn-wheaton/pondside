@@ -14,7 +14,8 @@ collections (`\collection`, its kit `pondside-collections.ily`). CLI, MCP,
 `cues.json`, `pondside.toml` and the RPC socket are documented in
 `docs/API.md`; test coverage, gaps and the planned agent smoke test in
 `docs/TESTING.md`; the SuperCollider patch, its offline render and patch
-migration in `docs/SUPERCOLLIDER.md`. Pondside also keeps checkpoints of a score's files in a git
+migration in `docs/SUPERCOLLIDER.md`; the proposed incremental, parallel
+mix render in `docs/INCREMENTAL_MIX_PLAN.md`. Pondside also keeps checkpoints of a score's files in a git
 repository of its own under `~/Library/Application Support/Pondside/History`
 (never the user's repo).
 

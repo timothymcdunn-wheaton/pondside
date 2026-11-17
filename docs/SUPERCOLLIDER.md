@@ -185,6 +185,8 @@ What the render does about errors and what it can't hear:
 Most of a render is scsynth computing the patch, on one core: for a
 five-minute score with a dozen effect chains, about 45 s of 52, against
 about 1.5 s of setup and 5 s of the patch's patterns running in sclang.
+A plan to render only what an edit changed, as cached per-unit passes run
+in parallel, is in docs/INCREMENTAL_MIX_PLAN.md (proposed).
 
 ## Parts the MIDI can't play (improvisations)
 
