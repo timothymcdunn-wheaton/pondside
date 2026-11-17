@@ -76,6 +76,8 @@ public struct MixPlan: Sendable {
         /// A control bus written by a node placed after this unit's readers
         /// reaches them a block later: 1.
         public var controlDelay: [Channel: Int] = [:]
+        /// The time of its last own message (an s_new, an n_set, an n_free).
+        public var lastOwnTime: Double = 0
     }
 
     public var units: [Unit] = []
@@ -764,6 +766,7 @@ public struct MixPlan: Sendable {
             var own: [Int: [Int]] = [:]
             for (ei, ns) in eventNodes { for n in ns where !nodes[n].failed { own[unitOf[n]!, default: []].append(ei) } }
             for u in units.indices {
+                units[u].lastOwnTime = (own[u] ?? []).map { score.events[$0].time }.max() ?? units[u].start
                 var evs = Set(own[u] ?? [])
                 evs.formUnion(globalEvents)
                 if units[u].allBuffers { for (_, es) in bufferEvents { evs.formUnion(es) } }

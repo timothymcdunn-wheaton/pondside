@@ -388,19 +388,39 @@ public struct IncrementalMix: Sendable {
         inputs = []
         let taps = unit.outputs.enumerated().map { (i, c) in (c, pass.appendingPathComponent("out\(i).wav")) }
         let osc = pass.appendingPathComponent("unit.osc")
-        try passScore(ctx, unit, feeds: feeds, taps: taps).encoded().write(to: osc)
         let core = unit.defs.allSatisfy { ctx.meta.defs[$0]?.extensions.isEmpty ?? false }
-        try await runScsynth(ctx, osc: osc, out: URL(fileURLWithPath: "/dev/null"), header: "raw", format: "int8", corePlugins: core)
+        // A unit that reads no audio and writes no control bus (a cue's notes) is rendered only
+        // to 20 s after its last message: its taps would otherwise record silence to the end of
+        // the piece. If it still sounds there (above -120 dB in the last 2 s), it renders whole.
+        let rate = Double(ctx.sampleRate)
+        var limit: Int? = nil
+        if !unit.inputs.keys.contains(where: { !$0.control }), !unit.outputs.contains(where: \.control) {
+            let l = Int(((unit.lastOwnTime + 20) * rate).rounded(.up)) / block * block
+            if l < ctx.endFrame { limit = l }
+        }
+        var recorded: [MixPlan.Channel: [Float]] = [:]
+        while true {
+            try passScore(ctx, unit, feeds: feeds, taps: taps, until: limit).encoded().write(to: osc)
+            try await runScsynth(ctx, osc: osc, out: URL(fileURLWithPath: "/dev/null"), header: "raw", format: "int8", corePlugins: core)
+            recorded = [:]
+            for (c, f) in taps {
+                guard fm.fileExists(atPath: f.path) else {
+                    let tail = lastOutput.value.split(separator: "\n").filter { !$0.hasPrefix("nextOSCPacket") && !$0.contains("dlopen") && !$0.contains("objc[") }.suffix(12).joined(separator: "\n")
+                    throw Failure(description: "the pass of unit \(u) (\(unit.label)) wrote no \(c)\n" + tail)
+                }
+                let n = c.control ? frames / block + 1 : (limit.map { $0 - start } ?? frames)
+                recorded[c] = Array(try MixAudio.read(f).samples.prefix(n))
+            }
+            guard let l = limit else { break }
+            let window = 2 * ctx.sampleRate
+            let stillSounding = recorded.values.contains { s in s.suffix(window).contains { abs($0) > 1e-6 } }
+            if !stillSounding || l >= ctx.endFrame { break }
+            limit = nil
+        }
         let tmp = cache.appendingPathComponent("units/.\(UUID().uuidString)")
         try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
-        for (c, f) in taps {
-            guard fm.fileExists(atPath: f.path) else {
-                let tail = lastOutput.value.split(separator: "\n").filter { !$0.hasPrefix("nextOSCPacket") && !$0.contains("dlopen") && !$0.contains("objc[") }.suffix(12).joined(separator: "\n")
-                throw Failure(description: "the pass of unit \(u) (\(unit.label)) wrote no \(c)\n" + tail)
-            }
-            let samples = try MixAudio.read(f).samples
-            let n = c.control ? frames / block + 1 : frames
-            try MixContribution(start: c.control ? start / block : start, samples: Array(samples.prefix(n)))
+        for (c, _) in taps {
+            try MixContribution(start: c.control ? start / block : start, samples: recorded[c] ?? [])
                 .encoded().write(to: tmp.appendingPathComponent("\(c).pmc"))
         }
         _ = try? fm.removeItem(at: dir)
@@ -509,13 +529,16 @@ public struct IncrementalMix: Sendable {
 
     // MARK: The pass's score
 
-    func passScore(_ ctx: Context, _ unit: MixPlan.Unit, feeds: [(MixPlan.Channel, URL)], taps: [(MixPlan.Channel, URL)]) -> OSCScore {
+    /// `until`: the frame the pass stops at (default: the piece's end).
+    func passScore(_ ctx: Context, _ unit: MixPlan.Unit, feeds: [(MixPlan.Channel, URL)], taps: [(MixPlan.Channel, URL)],
+                   until: Int? = nil) -> OSCScore {
         let plan = ctx.plan
         let feedGroup = 1_900_000_000, tapGroup = feedGroup + 1
         var helper = feedGroup + 2
         let rate = Double(ctx.sampleRate)
         let startTime = Double(ctx.startFrame[unit.index]) / rate + 1e-6
-        let frames = ctx.endFrame - ctx.startFrame[unit.index] + 1024
+        let frames = (until ?? ctx.endFrame) - ctx.startFrame[unit.index] + 1024
+        let stopTag = until.map { OSCScore.tag(Double($0) / Double(ctx.sampleRate)) }
         let blocks = frames / max(1, ctx.meta.blockSize) + 8
         let own = Set(unit.nodes.map { plan.nodes[$0].event })
         let mine = Set(unit.nodes.map { plan.nodes[$0].id })
@@ -551,6 +574,7 @@ public struct IncrementalMix: Sendable {
         }
         for ei in unit.events {
             var e = ctx.score.events[ei]
+            if let stop = stopTag, e.tag > stop { continue }
             endTag = max(endTag, e.tag)
             let m = e.message
             switch m.command {
@@ -601,7 +625,11 @@ public struct IncrementalMix: Sendable {
         for (i, (_, f)) in taps.enumerated() {
             writes.append(.init(tag: endTag, message: msg("/b_write", [.int(Int32(buf + i)), .string(f.path), .string("wav"), .string("float")])))
         }
-        if let last = out.indices.last { out.insert(contentsOf: writes, at: last) } else { out += writes }
+        if let stop = stopTag {
+            // a pass cut short ends at its own time
+            out += writes.map { OSCScore.Event(tag: stop, message: $0.message) }
+            out.append(.init(tag: stop &+ 1, message: msg("/c_set", [.int(0), .int(0)])))
+        } else if let last = out.indices.last { out.insert(contentsOf: writes, at: last) } else { out += writes }
         // in time order, keeping the order of events of one time
         let sorted = out.enumerated().sorted { ($0.element.tag, $0.offset) < ($1.element.tag, $1.offset) }.map(\.element)
         return OSCScore(events: sorted)

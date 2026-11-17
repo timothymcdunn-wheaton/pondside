@@ -75,7 +75,8 @@ final class PatchRenderTests: XCTestCase {
         try Data(text.utf8).write(to: patch)
         try PatchMigration.ensureEngine(patch: patch, name: "p")
         let out = renders.appendingPathComponent("p.mix.wav")
-        try await PatchRender.render(sclang: sclang, patch: patch, wav: renders.appendingPathComponent("p.wav"), out: out, timeout: 120)
+        try await PatchRender.render(sclang: sclang, patch: patch, wav: renders.appendingPathComponent("p.wav"), out: out, timeout: 120,
+                                     cache: dir.appendingPathComponent("cache"))
         let info = try XCTUnwrap(WAVInfo(try Data(contentsOf: out)))
         XCTAssertEqual(info.sampleRate, 48000)
         XCTAssertEqual(info.seconds, 7, accuracy: 0.05, "the mockup's length plus the tail")

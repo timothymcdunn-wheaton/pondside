@@ -376,10 +376,17 @@ Next, in order:
    `PatchRenderTests.testACueIsHeardAtItsTime` now uses the default mix
    cache (`~/Library/Caches/Pondside/Mix`); passing `cache:` a temp folder
    there would keep tests out of the user's cache.
-2. **Cold render speed** (148 s by units against 104 s one pass): passes
-   run to the piece's end. A unit whose nodes all ended (n_free, gate 0 and
-   silence after) could stop there: the plan's "lifetime windows". Also try
-   `PONDSIDE_MIX_JOBS=4` (the performance cores) against the default 5.
+2. ~~Cold render speed~~ done: a unit that reads no audio and writes no
+   control bus (a cue's notes) renders only to 20 s after its last own
+   message (`Unit.lastOwnTime`), again whole if its taps aren't silent
+   (−120 dB) over the last 2 s. Cold render 61 s against 104 s one pass
+   (was 148 s); loudness still matches (0 seconds off by > 3 dB). Not done:
+   the same for units with audio inputs (an effect alive to the end), and
+   trying `PONDSIDE_MIX_JOBS=4`.
+   **Cache size** stays ≈ 3.7 GB per full mix: 44 whole-piece dense signals
+   (each chain's output on the patterns' bus, everything on the output bus)
+   at ≈ 77 MB each. An edit adds only its units. Storing contributions as
+   int24 would save a quarter, if needed.
 3. **Planning and keys** take ≈ 3 + 3.5 s in a debug build; measure a
    release build (`swift build -c release`) before optimizing further
    (the plan could be cached per recording key).
