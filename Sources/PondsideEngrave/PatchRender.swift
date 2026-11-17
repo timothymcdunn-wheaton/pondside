@@ -46,6 +46,8 @@ public enum PatchRender {
     static let clockClass = """
     // Pondside's offline render clock (generated for one render, never saved).
     PondsideRenderClock : Clock {
+    \t// while the piece renders: the clock AppClock schedules on (see the extension below)
+    \tclassvar <>score;
     \tvar <beats = 0.0, times, items, <>permanent = true;
     \t*new { ^super.new.prInit }
     \tprInit { times = []; items = [] }
@@ -95,6 +97,32 @@ public enum PatchRender {
     \t\t};
     \t\tmarks.do { |m| if(m[0] <= end) { m[1].postln } };
     \t\tbeats = end;
+    \t}
+    }
+
+    // While the piece renders, what a cue schedules on AppClock (`defer(10)`, `fork(AppClock)`)
+    // runs on the render's clock, in score seconds, as it would live: on wall-clock time it would
+    // land wherever the render happened to be, a different place on every render.
+    + AppClock {
+    \t*sched { arg delta, item;
+    \t\tvar c = PondsideRenderClock.score;
+    \t\tif(c.notNil and: { delta.notNil }) { ^c.sched(delta, item) };
+    \t\tscheduler.sched(delta, item);
+    \t\tthis.prSchedNotify;
+    \t}
+    }
+
+    // A freed bus is reused by choosing one at random from an IdentitySet: a different bus
+    // (and a random number taken from the cue) on every render. The render takes the lowest.
+    + ContiguousBlockAllocator {
+    \tfindAvailable { |n|
+    \t\tvar lowest = { |set| set.asArray.sort { |a, b| a.start < b.start }.first };
+    \t\tif(freed[n].size > 0) { ^lowest.(freed[n]) };
+    \t\tfreed.keys.asArray.sort.do { |size|
+    \t\t\tif(size >= n and: { freed[size].size > 0 }) { ^lowest.(freed[size]) }
+    \t\t};
+    \t\tif(top + n - addrOffset > size or: { array[top - addrOffset].used }) { ^nil };
+    \t\t^array[top - addrOffset]
     \t}
     }
 
@@ -171,7 +199,7 @@ public enum PatchRender {
         \(bodies)
         ];
         var wav = \(q(wav.path)), info = SoundFile.openRead(wav), sr, end, opts;
-        var syncing = 0, quiet, running = false, mainClock = TempoClock.default, real = s.addr, rec = List[], last = 0, clock, now, fake, bufs = (), reply, play, stop, finish, finished = false;
+        var syncing = 0, quiet, running = false, started = false, eras = List[], mainClock = TempoClock.default, real = s.addr, rec = List[], last = 0, clock, now, fake, bufs = (), reply, play, stop, finish, finished = false;
         if(info.isNil) { "PONDSIDE-NRT no mockup at %".format(wav).postln; 1.exit };
         sr = info.sampleRate; end = \(until.map { "min(info.duration, \($0))" } ?? "info.duration") + \(tail); info.close;
 
@@ -185,7 +213,7 @@ public enum PatchRender {
         \t\tvar name;
         \t\tm = m.asArray; name = m[0].asString;
         \t\tif(name.beginsWith("/").not) { name = "/" ++ name };
-        \t\tif(["/sync", "/notify", "/status", "/quit", "/dumpOSC"].includesEqual(name).not and: { t <= end }) { rec.add([t, rec.size, m]) };
+        \t\tif(["/sync", "/notify", "/status", "/quit", "/dumpOSC"].includesEqual(name).not and: { t <= end }) { rec.add([t, rec.size, m, started.not]) };
         \t\tcase
         \t\t{ name == "/sync" } { reply.(['/synced', m[1]]) }
         \t\t{ name == "/b_allocRead" or: { name == "/b_allocReadChannel" } } { bufs[m[1]] = m[2] }
@@ -228,6 +256,9 @@ public enum PatchRender {
         fake[\\sendStatusMsg] = {};
         fake[\\recover] = { |self| self };
         s.slotPut(\\addr, fake);
+        // bus allocations, with their score times: the incremental mix tells a bus's uses apart by them
+        [\\audio, \\control].do { |rate| var key = (rate ++ "BusAllocator").asSymbol;
+        \ts.slotPut(key, PondsideBusRecorder(s.perform(key), rate, eras, now)) };
         // already "booted": s.boot is a no-op, waitForBoot runs its function; and,
         // as for a remote server, s.reboot and s.quit do nothing
         s.statusWatcher.notified = true;
@@ -237,9 +268,10 @@ public enum PatchRender {
         s.statusWatcher.slotPut(\\sampleRate, sr).slotPut(\\actualSampleRate, sr).slotPut(\\avgCPU, 0).slotPut(\\peakCPU, 0);
 
         finish = {
-        \tvar defs, bundles = List[], add, size, defDir = \(q(osc.deletingLastPathComponent().appendingPathComponent("defs").path)), n = 0;
+        \tvar defs, bundles = List[], tags = List[], add, size, defDir = \(q(osc.deletingLastPathComponent().appendingPathComponent("defs").path)), n = 0;
         \tif(finished.not) {
         \t\tfinished = true;
+        \t\tPondsideRenderClock.score = nil;
         \t\tclock.clear;                                   // (a clock stopped from its own thread hangs sclang)
         \t\tSystemClock.sched(0, { clock.stop; nil });
         \t\tTempoClock.default = mainClock;               // Score reads its tempo
@@ -258,7 +290,8 @@ public enum PatchRender {
         \t\t};
         \t\t// bundles of one time, each under ~8 KB, in the order they were sent
         \t\tsize = { |x| case { x.isKindOf(RawArray) } { x.size + 8 } { x.isKindOf(SequenceableCollection) } { x.sum { |y| size.(y) } + 16 } { 8 } };
-        \t\tadd = { |t, m|
+        \t\tadd = { |t, m, tag = $p|
+        \t\t\ttags.add(tag);
         \t\t\tif(bundles.notEmpty and: { bundles.last[0] == t } and: { size.(bundles.last) + size.(m) < 8000 }) {
         \t\t\t\tbundles.last.add(m)
         \t\t\t} { bundles.add(List[t, m]) }
@@ -272,15 +305,20 @@ public enum PatchRender {
         \t\t\t\tFile.use(path, "wb", { |f| f.write(m[1]) });
         \t\t\t\tm = [\\d_load, path] ++ m.drop(2);
         \t\t\t};
-        \t\t\tadd.(max(r[0], 0.0), m)
+        \t\t\tadd.(max(r[0], 0.0), m, if(r[3]) { $s } { $c })
         \t\t};
         \t\topts = s.options.copy;
         \t\topts.sampleRate = sr;
-        \t\t// no duration: Score would re-sort a section; the score ends at `end` itself
+        \t\t// the OSC score in the order it was sent (no sort), what the incremental mix needs to
+        \t\t// cut it into passes, and the passes' own defs; Pondside runs scsynth (IncrementalMix)
         \t\ttry {
-        \t\t\tScore(bundles.collect(_.asArray).asArray ++ [[end, [\\c_set, 0, 0]]]).recordNRT(
-        \t\t\t\t\(q(osc.path)), \(q(out.path)), nil, sr, "WAV", "int24", opts, "", nil,
-        \t\t\t\t{ "\(doneMarker)".postln; 0.exit });
+        \t\t\tadd.(end, [\\c_set, 0, 0]);
+        \t\t\tScore(bundles.collect(_.asArray).asArray).writeOSCFile(\(q(osc.path)));
+        \t\t\tPondsideMix.writeMeta(\(q(osc.deletingLastPathComponent().appendingPathComponent("meta.txt").path)),
+        \t\t\t\tScore.program, opts, sr, end, (~pondside !? { ~pondside[\\list] }) ? [], eras, "p" ++ String.newFrom(tags));   // Score.new adds a /g_new 1 0 0 of its own first
+        \t\t\tPondsideMix.writeHelpers(defDir);
+        \t\t\t"\(doneMarker)".postln;
+        \t\t\t0.exit
         \t\t} { |e|
         \t\t\t"PONDSIDE-NRT the score couldn't be written: %".format(e.errorString.replace("ERROR:", "")).postln;
         \t\t\t1.exit
@@ -296,6 +334,7 @@ public enum PatchRender {
         ~renderClock = PondsideRenderClock.new;   // the engine's ~play takes it (~clock = ~renderClock ?? …)
         "\(setupMarker)".postln;
         Routine {
+        \tthisThread.randSeed = 1971;   // the same random numbers on every render (the engine seeds each cue)
         \tblocks.do { |b, i| var f;
         \t\tthisProcess.nowExecutingPath = \(path.map { q($0.path) } ?? "nil");
         \t\tf = thisProcess.interpreter.compile(b);
@@ -312,8 +351,10 @@ public enum PatchRender {
         \tif(play.isNil) { "PONDSIDE-NRT no engine: the patch must load dependencies/pondside.scd".postln; 1.exit };
         \t~stop = { stop.value; if(clock.notNil) { SystemClock.sched(0, { finish.value; nil }) } };  // a cue that stops it all
         \t~pondside[\\play] = { |from|
+        \t\tstarted = true;
         \t\tplay.value(from);
         \t\tclock = ~pondside[\\clock];
+        \t\tPondsideRenderClock.score = clock;
         \t\t"\(startedMarker)".postln;
         \t\t// the whole piece, in score order, now
         \t\tRoutine {
@@ -334,19 +375,31 @@ public enum PatchRender {
     /// half). Fails with sclang's output on an error or after `timeout`.
     /// Returns the errors its cues printed (they don't stop the render).
     /// `until` stops the render early (score seconds; see `script`).
+    ///
+    /// sclang records the patch's messages; `IncrementalMix` renders them,
+    /// rendering again only what changed since the last mix of this score
+    /// (`cache`, default `IncrementalMix.defaultCache`). `report` gets its
+    /// summary and a line per pass.
     @discardableResult
     public static func render(sclang: String, patch: URL, wav: URL, out: URL, timeout: Double = 300,
-                              until: Double? = nil, tail: Double = 5) async throws -> [String] {
-        try await execute(sclang: sclang, patch: patch, wav: wav, timeout: timeout, until: until, tail: tail, dump: false) { dir, output in
-            let partial = dir.appendingPathComponent("mix.wav")
-            guard output.contains(doneMarker), FileManager.default.fileExists(atPath: partial.path) else {
+                              until: Double? = nil, tail: Double = 5, cache: URL? = nil, incremental: Bool = true,
+                              report: (@Sendable (String) -> Void)? = nil) async throws -> [String] {
+        // one cache per patch: the mix, an agent's check and a render elsewhere share their units
+        var mix = IncrementalMix(cache: cache ?? IncrementalMix.defaultCache(score: patch))
+        if !incremental { mix.whole = true }
+        let began = Date()
+        let (problems, recording) = try await execute(sclang: sclang, patch: patch, wav: wav, timeout: timeout, until: until, tail: tail, dump: false) { dir, output -> ([String], URL) in
+            guard output.contains(doneMarker), FileManager.default.fileExists(atPath: dir.appendingPathComponent("score.osc").path) else {
                 let tail = output.split(separator: "\n").suffix(30).joined(separator: "\n")
                 throw Failure(description: "the patch didn't render" + (compileProblem(in: output).map { ": " + $0 } ?? "") + "\n" + tail)
             }
-            _ = try? FileManager.default.removeItem(at: out)
-            try FileManager.default.moveItem(at: partial, to: out)
-            return problems(in: output)
+            return (problems(in: output), try mix.keep(recording: dir))
         }
+        report?(String(format: "mix: recorded in %.1f s", Date().timeIntervalSince(began)))
+        defer { try? FileManager.default.removeItem(at: recording) }
+        let result = try await mix.render(recording: recording, out: out, log: { line in report?(line) })
+        report?(result.summary)
+        return problems
     }
 
     /// What `patch_check` runs: the patch's code, exactly as `render` runs
@@ -387,6 +440,7 @@ public enum PatchRender {
         let classes = dir.appendingPathComponent("classes")
         try FileManager.default.createDirectory(at: classes, withIntermediateDirectories: true)
         try Data(clockClass.utf8).write(to: classes.appendingPathComponent("PondsideRenderClock.sc"))
+        try Data(MixMeta.classSource.utf8).write(to: classes.appendingPathComponent("PondsideMix.sc"))
         let config = dir.appendingPathComponent("sclang_conf.yaml")
         // A headless sclang leaves the user's extensions out (they may need Qt).
         try Data((SuperColliderToolchain.isHeadless(sclang) ? SuperColliderToolchain.headlessConfig(sclang, extra: [classes.path])
@@ -431,7 +485,7 @@ public enum PatchRender {
         if let keep = ProcessInfo.processInfo.environment["PONDSIDE_MIX_KEEP"], !keep.isEmpty {
             let k = URL(fileURLWithPath: keep)
             try? FileManager.default.createDirectory(at: k, withIntermediateDirectories: true)
-            for f in ["render.scd", "score.osc", "messages.txt"] {
+            for f in ["render.scd", "score.osc", "messages.txt", "defs"] {
                 let dst = k.appendingPathComponent(f)
                 try? FileManager.default.removeItem(at: dst)
                 try? FileManager.default.copyItem(at: dir.appendingPathComponent(f), to: dst)

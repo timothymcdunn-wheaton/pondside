@@ -159,15 +159,64 @@ sclang script (never saved) that does the following:
    older engine without that line gets its TempoClock run a million times
    faster instead; there `thisThread.seconds` barely moves, so code timed by
    it stays at its start. `pondside patch --fix` replaces such an engine.
-6. At the mockup's end + 5 s, writes the recorded messages to an OSC
-   score, in the order they were sent. Every SynthDef goes to a
-   `.scsyndef` file loaded with `d_loadDir`, and a `d_recv` the patch sent
-   itself is loaded from a file with `d_load`, because a def's bytes in a
-   bundle can exceed sclang's packet limit. Bundles that share a time are
-   split at about 8 KB. scsynth then renders the score in non-real time
-   against the mockup into `score.mix.wav`. A score that can't be written
-   fails the render, and the last good mix is kept; the output replaces the
-   old mix only when the render finishes.
+   While the piece plays, what is scheduled on `AppClock` (`{ … }.defer(10)`,
+   `fork(AppClock)`, the cleanup `Pbus` and `Pfx` do with `defer`) runs on
+   the render's clock too, in score seconds, as it would live.
+6. Makes every render of the same patch the same. Setup runs with a fixed
+   random seed, and the engine seeds each cue's routine from the cue's name
+   in mockup mode (live, nothing is seeded), so `rrand`, `Pwhite` and the
+   like repeat; an edit to one cue leaves the others' numbers alone. A freed
+   bus or buffer number is reused lowest first: sclang's allocator would
+   pick one at random. Each scsynth pass starts its random generators from
+   the same seed, so `TRand`, `LFNoise` and `GrainBuf` jitter repeat too.
+7. At the mockup's end + 5 s, writes the recorded messages to an OSC
+   score, in the order they were sent, with what the incremental mix needs
+   beside it (`meta.txt`): the cue times, when each bus was allocated and
+   freed, which messages setup sent, and for every SynthDef the buses,
+   buffers and nodes its UGens reach. Every SynthDef goes to a `.scsyndef`
+   file, and a `d_recv` the patch sent itself is loaded from a file with
+   `d_load`, because a def's bytes in a bundle can exceed sclang's packet
+   limit. Bundles that share a time are split at about 8 KB.
+8. Pondside renders the score (`IncrementalMix`, below) into
+   `score.mix.wav`. The output replaces the old mix only when the render
+   finishes; a score that can't be written fails the render, and the last
+   good mix is kept.
+
+### Rendering only what changed
+
+The score is cut into units, each rendered by scsynth in a pass of its own
+(docs/INCREMENTAL_MIX_PLAN.md has the design):
+- **A unit** is the nodes of one cue's window that read no audio bus (a
+  cue's notes, all patterns together), an effect chain with what feeds
+  only it, or any other node with what it can't be rendered apart from:
+  the writers of a control bus, the users of a buffer some node writes, a
+  node and the nodes it pauses or frees. The mockup is a unit alone.
+- **A pass** plays the unit's nodes with their messages at their times.
+  Feeders put on each bus the unit reads what the units before it wrote
+  there (the cached sum), and taps record what the unit adds to each bus
+  another unit, or the output, reads. A `ReplaceOut` (a master volume, an
+  effect in a `Pfx` chain) starts a new version of its bus, so what is
+  written before and after it are kept apart. A control bus is cached
+  whole, once per block, a block late for readers placed before its writer.
+- **The cache** (`~/Library/Caches/Pondside/Mix/<patch>/`, at most 4 GB,
+  least recently used first out) keeps each unit's contribution under a key
+  of its messages and of what it read, so a unit renders again only when
+  its own messages changed or what it reads changed while it plays. A
+  change that doesn't change a unit's sound (a setting of a paused effect)
+  stops there. Undo re-mixes from the cache.
+- **Passes run at once**, half the cores by default
+  (`PONDSIDE_MIX_JOBS=n`). A pass whose defs use no plugins from outside
+  SuperCollider's own loads only the core plugins (a VST host or
+  sc3-plugins costs scsynth 0.4 s at start).
+
+The score renders whole in one pass, as before, when it can't be cut:
+a bus index computed inside a SynthDef (other than an index into a bus
+the patch allocated), a def sclang has no graph for, a reader placed
+before a writer of the same bus, nodes moved with `n_before`/`n_order`.
+`pondside mix --verbose` names the reason, and lists each pass with its
+time; `PONDSIDE_MIX_PLAN_ONLY=1` prints the units without rendering,
+`PONDSIDE_MIX_WHOLE=1` renders in one pass anyway, and
+`PONDSIDE_MIX_KEEP_PASSES=1` keeps each pass's score, feeds and taps.
 
 What the render does about errors and what it can't hear:
 
@@ -177,16 +226,12 @@ What the render does about errors and what it can't hear:
   mix`, the MCP `mix` tool and `patch_check` list these errors.
 - **A cue that calls `~stop.()`** ends the electronics there.
 - **Not heard in the mix:**
-  - code timed by `SystemClock` or `AppClock`;
+  - code timed by `SystemClock`;
   - raw OSC (`sendRaw`);
   - `// @pondside live` blocks;
   - loose lines.
 
-Most of a render is scsynth computing the patch, on one core: for a
-five-minute score with a dozen effect chains, about 45 s of 52, against
-about 1.5 s of setup and 5 s of the patch's patterns running in sclang.
-A plan to render only what an edit changed, as cached per-unit passes run
-in parallel, is in docs/INCREMENTAL_MIX_PLAN.md (proposed).
+TIMING_PLACEHOLDER
 
 ## Parts the MIDI can't play (improvisations)
 

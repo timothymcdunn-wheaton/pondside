@@ -490,7 +490,9 @@ func mix(_ args: Arguments) async throws -> Int32 {
     }
     let out = args.options["out"].map { URL(fileURLWithPath: $0) } ?? PatchRender.output(for: source)
     let until = args.options["until"].flatMap(Double.init)
-    let problems = try await PatchRender.render(sclang: sclang, patch: patch, wav: wav, out: out, until: until)
+    let verbose = args.flags.contains("verbose")
+    let problems = try await PatchRender.render(sclang: sclang, patch: patch, wav: wav, out: out, until: until,
+                                                report: { line in if verbose || !line.hasPrefix("mix: unit") { printErr(line) } })
     for p in problems { printErr("warning: " + p) }
     print("\(out.path): \(patch.lastPathComponent) in mockup mode")
     return 0
