@@ -260,12 +260,8 @@ Measure, before building anything:
 
 ### Where the code is
 
-All of it is in the worktree `/Users/maestro/Documents/Coding/pondside2`,
-branch `agent/incremental-mix`, based on `11b8081` (the commit that added
-this plan) of `claude/gifted-franklin-xv9ztm`. The work in progress is
-committed there ("WIP: incremental mix"). The original checkout
-(`../pondside`) is untouched. The worktree-task flow still has to merge it
-back once validation passes (below).
+Merged into `claude/gifted-franklin-xv9ztm` (merge `291482b`, from branch
+`agent/incremental-mix`, since removed). The files:
 
 | File | What |
 |---|---|
