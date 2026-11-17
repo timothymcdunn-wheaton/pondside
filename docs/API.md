@@ -350,7 +350,10 @@ server override, for both fresh and resumed turns. `approval_policy = "never"`
 prevents prompts but does not grant MCP tool permission on its own; without
 the server setting, calls fail with “MCP tool call requires approval, but
 approval policy is never”. Native writes remain blocked by the read-only
-sandbox. Existing user-authored server configurations are left untouched.
+sandbox; the launch's `developer_instructions` tell Codex that the sandbox
+covers only its own file access and that the MCP tools write the score
+(without it Codex reported the score read-only and never called `edit`).
+Existing user-authored server configurations are left untouched.
 
 Codex loads the project config after the user trusts the project; restart
 Codex after opening an existing score to pick up the new config. Codex TOML
