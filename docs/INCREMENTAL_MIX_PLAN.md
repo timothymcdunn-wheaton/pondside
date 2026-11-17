@@ -1,8 +1,8 @@
 # Incremental Mix Plan
 
-**Status (2026-11-17):** in progress, on branch `agent/incremental-mix`
-(worktree `../pondside2`), not merged. Phases 0–3 and 5 are built and run
-on the test score. Phase 4 (skipping sclang) and Phase 6 are not started.
+**Status (2026-11-17):** Phases 0–5 built and checked on the test score;
+Phase 6 (playing before the mix finishes) not started. The XCTest suite
+hasn't run (no Xcode where this was built): run it before relying on it.
 See "Progress and handoff" at the end before continuing. This plan makes
 `pondside mix` render only what an edit changed, and run the rest in
 parallel. The render as built is described in docs/SUPERCOLLIDER.md, "The
@@ -387,13 +387,16 @@ Next, in order:
    (each chain's output on the patterns' bus, everything on the output bus)
    at ≈ 77 MB each. An edit adds only its units. Storing contributions as
    int24 would save a quarter, if needed.
-3. **Planning and keys** take ≈ 3 + 3.5 s in a debug build; measure a
-   release build (`swift build -c release`) before optimizing further
-   (the plan could be cached per recording key).
-4. **Docs**: replace `TIMING_PLACEHOLDER` in docs/SUPERCOLLIDER.md with the
-   times above; add `--verbose` to docs/API.md's `pondside mix` line and
-   the env vars; add `IncrementalMixTests` to docs/TESTING.md.
-5. Merge via the worktree-task flow once the tests pass.
+3. ~~Planning and keys~~: release build plans in 0.4 s. Input hashes are
+   remembered by their producers' keys (`inputs/`), and an output file that
+   already holds the same sum isn't rewritten (`outputs/`). A no-op re-mix:
+   3.7 s debug (3 s of it planning), under 1 s release. `inputs/` and
+   `outputs/` hold tiny files and aren't trimmed. The plan could still be
+   cached per recording key.
+4. ~~Docs~~ done (SUPERCOLLIDER.md, API.md, TESTING.md).
+5. Possible next work: Phase 6; caching the plan; shortening passes of
+   effect units whose nodes ended; an agent's `until` check shares no units
+   with the full mix (its end time is in every key).
 
 ### Known limitations (by design for now)
 

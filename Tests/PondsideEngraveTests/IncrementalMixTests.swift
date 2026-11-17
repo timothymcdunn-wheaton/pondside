@@ -35,6 +35,18 @@ final class IncrementalMixTests: XCTestCase {
         XCTAssertEqual(back.encoded(), score.encoded(), "byte for byte")
     }
 
+    /// `Buffer.alloc(…, completionMessage:)` sends its synth inside the
+    /// b_alloc, before the sample rate: it becomes an event of its own.
+    func testACompletionMessageBecomesAnEvent() {
+        let inner = OSCScore.encode(msg("/s_new", [.string("rec"), .int(5), .int(1), .int(0)]))
+        let score = OSCScore(events: [.init(time: 1, message: msg("/b_alloc", [.int(4), .int(100), .int(1), .blob(inner), .float(48000)]))])
+        let (lifted, tags) = score.liftingCompletions(tags: ["c"])
+        XCTAssertEqual(lifted.events.map(\.message.command), ["/b_alloc", "/s_new"])
+        XCTAssertEqual(tags, ["c", "c"])
+        XCTAssertEqual(lifted.events[0].message.args, [.int(4), .int(100), .int(1), .int(0), .float(48000)])
+        XCTAssertEqual(lifted.events[1].tag, score.events[0].tag)
+    }
+
     func testBundlesOfOneTimeStayUnderTheLimit() throws {
         let events = (0..<200).map { i in OSCScore.Event(time: 1, message: msg("/c_set", [.int(Int32(i)), .float(0.5)])) }
         let data = OSCScore(events: events).encoded(limit: 1000)
