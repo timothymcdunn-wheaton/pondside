@@ -409,9 +409,7 @@ public enum PatchRender {
                     throw Failure(description: "the patch didn't render" + (compileProblem(in: output).map { ": " + $0 } ?? "") + "\n" + tail)
                 }
                 let found = Self.problems(in: output)
-                let r = try mix.keep(recording: dir, as: key)
-                try Data(found.joined(separator: "\n").utf8).write(to: r.appendingPathComponent("problems.txt"), options: .atomic)
-                return (found, r)
+                return (found, try mix.keep(recording: dir, as: key, problems: found))
             }
             report?(String(format: "mix: recorded in %.1f s", Date().timeIntervalSince(began)))
             pruneRecordings(in: mix.cache.appendingPathComponent("recordings"), keeping: 3)

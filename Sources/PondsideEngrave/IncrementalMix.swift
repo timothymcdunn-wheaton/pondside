@@ -62,7 +62,7 @@ public struct IncrementalMix: Sendable {
     /// Moves a recording (score.osc, meta.txt, defs/) from the render's
     /// temporary folder into the cache, pointing the score at its defs'
     /// new place. Returns the recording's folder.
-    public func keep(recording dir: URL, as name: String = UUID().uuidString) throws -> URL {
+    public func keep(recording dir: URL, as name: String = UUID().uuidString, problems: [String] = []) throws -> URL {
         let fm = FileManager.default
         let defsDir = dir.appendingPathComponent("defs")
         var defBytes: [String: Data] = [:]
@@ -93,11 +93,17 @@ public struct IncrementalMix: Sendable {
             }
         }
         // each mix its own (two can run at once: the app's and an agent's check)
+        // written aside, then moved into place whole: a mix running at the same time (an agent's
+        // check) never reads half a recording
         let recording = cache.appendingPathComponent("recordings/\(name)")
-        try fm.createDirectory(at: recording, withIntermediateDirectories: true)
-        try score.encoded().write(to: recording.appendingPathComponent("score.osc"), options: .atomic)
-        try Data(contentsOf: dir.appendingPathComponent("meta.txt")).write(to: recording.appendingPathComponent("meta.txt"), options: .atomic)
-        try Data(keptDefs.path.utf8).write(to: recording.appendingPathComponent("defs.txt"), options: .atomic)
+        let tmp = cache.appendingPathComponent("recordings/.\(UUID().uuidString)")
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        try score.encoded().write(to: tmp.appendingPathComponent("score.osc"), options: .atomic)
+        try Data(contentsOf: dir.appendingPathComponent("meta.txt")).write(to: tmp.appendingPathComponent("meta.txt"), options: .atomic)
+        try Data(keptDefs.path.utf8).write(to: tmp.appendingPathComponent("defs.txt"), options: .atomic)
+        try Data(problems.joined(separator: "\n").utf8).write(to: tmp.appendingPathComponent("problems.txt"), options: .atomic)
+        _ = try? fm.removeItem(at: recording)
+        if (try? fm.moveItem(at: tmp, to: recording)) == nil { try? fm.removeItem(at: tmp) }
         return recording
     }
 
@@ -138,7 +144,8 @@ public struct IncrementalMix: Sendable {
         log(String(format: "mix: planned in %.1f s", Date().timeIntervalSince(began)))
         let rate = Int(meta.sampleRate.rounded())
         let block = max(1, meta.blockSize)
-        let endFrame = Int((meta.end * Double(rate)).rounded(.up))
+        // scsynth renders whole blocks, through the one the end falls in: the mix is as long
+        let endFrame = (Int((meta.end * Double(rate)).rounded(.down)) / block + 1) * block
         let starts = plan.units.map { min(endFrame, Int(($0.start * Double(rate)).rounded(.down)) / block * block) }
         let shadowBase = max(plan.maxBus + 1, meta.outputs + meta.inputs) + 8
         let channelsNeeded = plan.units.map { $0.inputs.count }.max() ?? 0

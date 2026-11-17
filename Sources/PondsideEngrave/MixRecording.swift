@@ -41,6 +41,9 @@ public struct MixMeta: Sendable, Equatable {
         public var audio: Bool
         public var bus: Spec
         public var channels: Int
+        public init(kind: Kind, audio: Bool, bus: Spec, channels: Int) {
+            self.kind = kind; self.audio = audio; self.bus = bus; self.channels = channels
+        }
         public var writes: Bool { kind == .out || kind == .replace || kind == .xout || kind == .offset }
         /// ReplaceOut and XOut read what is on the bus before replacing it.
         public var replaces: Bool { kind == .replace || kind == .xout }
@@ -50,6 +53,7 @@ public struct MixMeta: Sendable, Equatable {
         public var name: String
         public var index: Int
         public var defaults: [Double]
+        public init(name: String, index: Int, defaults: [Double]) { self.name = name; self.index = index; self.defaults = defaults }
     }
 
     public struct Def: Sendable, Equatable {
@@ -68,6 +72,8 @@ public struct MixMeta: Sendable, Equatable {
         public var randIDs: [Spec] = []
         /// UGen classes from outside the core class library.
         public var extensions: [String] = []
+
+        public init(name: String, analysed: Bool) { self.name = name; self.analysed = analysed }
 
         public func control(named name: String) -> Control? { controls.first { $0.name == name } }
 

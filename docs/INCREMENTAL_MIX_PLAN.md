@@ -356,13 +356,26 @@ Done since the first handoff (verified on the test score copy):
 - **Cache**: default cap 6 GB; trimming never removes what the current mix
   used. A cold render of the test score uses ≈ 3.8 GB.
 
+- **Test bodies pass** in a probe (every assertion of
+  `IncrementalMixTests`, the sclang one included: units = one pass to
+  1.2e-7 with a nonlinear feedback effect, no-op renders nothing, an edit
+  renders 2 units). The probe was a temporary executable target
+  `MixProbe` (`Sources/MixProbe/main.swift`, the test bodies with a
+  `check()` shim and `MixAudio.write` in place of the internal `PCM`),
+  added to Package.swift beside `PondsideCLI` and removed again; not
+  committed. `PatchRenderTests`' script assertions still hold (read, not run).
+- **The mix is as long as scsynth's** (whole blocks through the end one).
+- **Recordings are written aside and moved into place**, so a concurrent
+  mix never reads half of one.
+- Full `swift build` (app included) and `scripts/check-seam.sh` pass.
+
 Next, in order:
-1. **Tests**: the XCTest suite hasn't run here (no Xcode). Run
-   `swift build --build-tests` and `swift test --filter IncrementalMixTests`
-   and `--filter PatchRenderTests` on a machine with Xcode or CI;
-   `PatchRenderTests.testTheScriptRunsTheBlocks…` may need its expected
-   script text updated. Without Xcode, the logic can be checked with a
-   scratch probe package (memory note "local-test-limits").
+1. **Tests**: the XCTest suite itself still hasn't run (no Xcode here). Run
+   `swift build --build-tests`, `swift test --filter IncrementalMixTests`
+   and `--filter PatchRenderTests` where Xcode is (or CI).
+   `PatchRenderTests.testACueIsHeardAtItsTime` now uses the default mix
+   cache (`~/Library/Caches/Pondside/Mix`); passing `cache:` a temp folder
+   there would keep tests out of the user's cache.
 2. **Cold render speed** (148 s by units against 104 s one pass): passes
    run to the piece's end. A unit whose nodes all ended (n_free, gate 0 and
    silence after) could stop there: the plan's "lifetime windows". Also try
