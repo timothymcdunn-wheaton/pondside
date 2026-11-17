@@ -233,7 +233,8 @@ What the render does about errors and what it can't hear:
 
 On the test score (a six-minute piece, fourteen effect chains, 16,000
 notes; debug build), one pass takes about 104 s. By units, the first render
-takes about 150 s (each pass pays scsynth's start and runs to the end); a
+takes about 60 s (passes run at once; a cue's notes render only until 20 s
+after their last message, longer if they still sound then); a
 re-mix with nothing changed 7 s (the recording reused, nothing rendered);
 an edit to one pattern's effect setting 22 s (sclang records again, three
 units render: the chain, the patterns' master, the master).
