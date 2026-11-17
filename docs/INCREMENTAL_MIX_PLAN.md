@@ -341,42 +341,39 @@ to rewrite; `OSCScore` does the same in Swift.
 
 ### Open issues and next steps, in order
 
-1. **The flute recording is still missing (269–278 s).** After the
-   completion fix: one pass 104 s, units cold 148 s, no-op re-mix 19.6 s
-   and byte-identical to the units render (reproducibility confirmed). But
-   the same 5 seconds still differ by > 3 dB, and the plan still has no unit
-   with `rec_1` (`recDistant`'s unit has no audio input). Next: grep the
-   recorded score for `rec_1`. Either its `s_new` isn't a `b_alloc`
-   completion blob as assumed (check how `~record`'s `Buffer.alloc`
-   arrives), or nothing is recorded in the render (`~inBus` nil at cue 9?),
-   in which case both renders should be silent there and the difference is
-   elsewhere (`recDistant`'s buffer read, `\\frames`).
-2. **Correctness of an audible edit**: an earlier edit to pb1's tail
-   rendered only pb1's chain, not `pb_master`/master. Explained by the
-   silent-input bug (the chain's output was silence either way); check it
-   again now that the notes sound: the edit should render the chain,
-   `pb_master` and `master_vol` (3 units).
-3. **Cache size**: a cold render writes ≈ 3.7 GB (dense chain outputs, many
-   channels per note window) against a 4 GB cap, so trimming can evict the
-   current mix. Ideas: store contributions as int24, drop channels nobody
-   reads at that version, raise the default cap, or let a unit's taps stop
-   when its nodes are gone (window end; see 4).
-4. **Cold render speed**: passes run to the piece's end; a unit whose
-   nodes all ended (n_free/gate 0) plus observed silence could stop there
-   (the plan's "lifetime windows"). Also measure `jobs` (perf cores only?).
-5. **Phase 4**, skipping sclang when the patch, its dependencies and the
-   cue times didn't change (≈ 10 s of each re-mix now).
-6. **Tests**: the XCTest suite hasn't run (no Xcode on this Mac); CI or a
-   machine with Xcode must run `swift test --filter IncrementalMixTests`
-   and `PatchRenderTests`. `PatchRenderTests.testTheScriptRunsTheBlocks…`
-   may need updating for the new script text. Run
-   `./scripts/check-seam.sh` (the C kernel target is new below the seam).
-7. **Docs**: replace `TIMING_PLACEHOLDER` in docs/SUPERCOLLIDER.md with the
-   measured times; update docs/API.md (`pondside mix --verbose`, the env
-   vars, the cache) and docs/TESTING.md (the new tests); note in
-   SUPERCOLLIDER.md that AppClock code is now heard.
-8. Then commit, and let the worktree-task flow merge into
-   `claude/gifted-franklin-xv9ztm` and remove the worktree.
+Done since the first handoff (verified on the test score copy):
+- **The flute recording** (`~record` starts its synth from `Buffer.alloc`'s
+  completion message, a blob *before* b_alloc's sample-rate argument) is
+  lifted now; units and one pass match: 0 of 404 seconds differ by > 3 dB,
+  -20.69 against -20.70 dB overall. A no-op re-mix is byte-identical.
+- **An audible edit** (pb1's tail rt60 in cue 2) renders exactly 3 units
+  (the chain, `pb_master`, `master_vol`): 21.7 s against ≈ 104 s one pass.
+- **Phase 4**: the recording is reused while the patch's folder, the cue
+  times/collections/timing beside the mockup, the mockup's size, sclang and
+  the render script are unchanged (`PatchRender.recordingKey`; kept under
+  `recordings/<key>/` with `problems.txt`, the newest 3 kept;
+  `PONDSIDE_MIX_RECORD=1` forces a recording). No-op re-mix: 6.8 s.
+- **Cache**: default cap 6 GB; trimming never removes what the current mix
+  used. A cold render of the test score uses ≈ 3.8 GB.
+
+Next, in order:
+1. **Tests**: the XCTest suite hasn't run here (no Xcode). Run
+   `swift build --build-tests` and `swift test --filter IncrementalMixTests`
+   and `--filter PatchRenderTests` on a machine with Xcode or CI;
+   `PatchRenderTests.testTheScriptRunsTheBlocks…` may need its expected
+   script text updated. Without Xcode, the logic can be checked with a
+   scratch probe package (memory note "local-test-limits").
+2. **Cold render speed** (148 s by units against 104 s one pass): passes
+   run to the piece's end. A unit whose nodes all ended (n_free, gate 0 and
+   silence after) could stop there: the plan's "lifetime windows". Also try
+   `PONDSIDE_MIX_JOBS=4` (the performance cores) against the default 5.
+3. **Planning and keys** take ≈ 3 + 3.5 s in a debug build; measure a
+   release build (`swift build -c release`) before optimizing further
+   (the plan could be cached per recording key).
+4. **Docs**: replace `TIMING_PLACEHOLDER` in docs/SUPERCOLLIDER.md with the
+   times above; add `--verbose` to docs/API.md's `pondside mix` line and
+   the env vars; add `IncrementalMixTests` to docs/TESTING.md.
+5. Merge via the worktree-task flow once the tests pass.
 
 ### Known limitations (by design for now)
 

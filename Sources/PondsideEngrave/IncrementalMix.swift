@@ -17,7 +17,7 @@ public struct IncrementalMix: Sendable {
     /// (`PONDSIDE_MIX_WHOLE=1` too).
     public var whole = ProcessInfo.processInfo.environment["PONDSIDE_MIX_WHOLE"] == "1"
 
-    public init(cache: URL, jobs: Int? = nil, capacity: Int = 4 << 30) {
+    public init(cache: URL, jobs: Int? = nil, capacity: Int = 6 << 30) {
         self.cache = cache
         let env = ProcessInfo.processInfo.environment["PONDSIDE_MIX_JOBS"].flatMap(Int.init)
         self.jobs = max(1, jobs ?? env ?? max(1, ProcessInfo.processInfo.activeProcessorCount / 2))
@@ -62,7 +62,7 @@ public struct IncrementalMix: Sendable {
     /// Moves a recording (score.osc, meta.txt, defs/) from the render's
     /// temporary folder into the cache, pointing the score at its defs'
     /// new place. Returns the recording's folder.
-    public func keep(recording dir: URL) throws -> URL {
+    public func keep(recording dir: URL, as name: String = UUID().uuidString) throws -> URL {
         let fm = FileManager.default
         let defsDir = dir.appendingPathComponent("defs")
         var defBytes: [String: Data] = [:]
@@ -93,7 +93,7 @@ public struct IncrementalMix: Sendable {
             }
         }
         // each mix its own (two can run at once: the app's and an agent's check)
-        let recording = cache.appendingPathComponent("recordings/\(UUID().uuidString)")
+        let recording = cache.appendingPathComponent("recordings/\(name)")
         try fm.createDirectory(at: recording, withIntermediateDirectories: true)
         try score.encoded().write(to: recording.appendingPathComponent("score.osc"), options: .atomic)
         try Data(contentsOf: dir.appendingPathComponent("meta.txt")).write(to: recording.appendingPathComponent("meta.txt"), options: .atomic)
@@ -179,7 +179,7 @@ public struct IncrementalMix: Sendable {
             report = try await renderUnits(ctx, out: out, log: log)
         }
         report.seconds = Date().timeIntervalSince(began)
-        trim()
+        trim(keepingSince: began)
         return report
     }
 
@@ -603,7 +603,8 @@ public struct IncrementalMix: Sendable {
     // MARK: Cache size
 
     /// Removes the least recently used units and whole renders past `capacity`.
-    func trim() {
+    /// (Entries this mix used, touched since `since`, stay whatever the size.)
+    func trim(keepingSince since: Date = .distantFuture) {
         let fm = FileManager.default
         var entries: [(URL, Date, Int)] = []
         for sub in ["units", "whole"] {
@@ -619,7 +620,7 @@ public struct IncrementalMix: Sendable {
             }
         }
         var total = entries.reduce(0) { $0 + $1.2 }
-        for (u, _, size) in entries.sorted(by: { $0.1 < $1.1 }) where total > capacity {
+        for (u, date, size) in entries.sorted(by: { $0.1 < $1.1 }) where total > capacity && date < since {
             try? fm.removeItem(at: u)
             total -= size
         }

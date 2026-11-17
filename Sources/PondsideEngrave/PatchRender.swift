@@ -388,18 +388,72 @@ public enum PatchRender {
         var mix = IncrementalMix(cache: cache ?? IncrementalMix.defaultCache(score: patch))
         if !incremental { mix.whole = true }
         let began = Date()
-        let (problems, recording) = try await execute(sclang: sclang, patch: patch, wav: wav, timeout: timeout, until: until, tail: tail, dump: false) { dir, output -> ([String], URL) in
-            guard output.contains(doneMarker), FileManager.default.fileExists(atPath: dir.appendingPathComponent("score.osc").path) else {
-                let tail = output.split(separator: "\n").suffix(30).joined(separator: "\n")
-                throw Failure(description: "the patch didn't render" + (compileProblem(in: output).map { ": " + $0 } ?? "") + "\n" + tail)
+        // The recording is reused while nothing sclang reads changed (the patch's folder, the
+        // cue times, the mockup's length): a note edit costs no sclang run. PONDSIDE_MIX_RECORD=1
+        // records anyway.
+        let key = recordingKey(sclang: sclang, patch: patch, wav: wav, until: until, tail: tail)
+        let kept = mix.cache.appendingPathComponent("recordings/\(key)")
+        let problemsFile = kept.appendingPathComponent("problems.txt")
+        var problems: [String], recording: URL
+        if ProcessInfo.processInfo.environment["PONDSIDE_MIX_RECORD"] != "1",
+           FileManager.default.fileExists(atPath: kept.appendingPathComponent("score.osc").path),
+           let text = try? String(contentsOf: problemsFile, encoding: .utf8) {
+            problems = text.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+            recording = kept
+            try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: kept.path)
+            report?("mix: recording reused (the patch, its folder and the cue times are as they were)")
+        } else {
+            (problems, recording) = try await execute(sclang: sclang, patch: patch, wav: wav, timeout: timeout, until: until, tail: tail, dump: false) { dir, output -> ([String], URL) in
+                guard output.contains(doneMarker), FileManager.default.fileExists(atPath: dir.appendingPathComponent("score.osc").path) else {
+                    let tail = output.split(separator: "\n").suffix(30).joined(separator: "\n")
+                    throw Failure(description: "the patch didn't render" + (compileProblem(in: output).map { ": " + $0 } ?? "") + "\n" + tail)
+                }
+                let found = Self.problems(in: output)
+                let r = try mix.keep(recording: dir, as: key)
+                try Data(found.joined(separator: "\n").utf8).write(to: r.appendingPathComponent("problems.txt"), options: .atomic)
+                return (found, r)
             }
-            return (problems(in: output), try mix.keep(recording: dir))
+            report?(String(format: "mix: recorded in %.1f s", Date().timeIntervalSince(began)))
+            pruneRecordings(in: mix.cache.appendingPathComponent("recordings"), keeping: 3)
         }
-        report?(String(format: "mix: recorded in %.1f s", Date().timeIntervalSince(began)))
-        defer { try? FileManager.default.removeItem(at: recording) }
         let result = try await mix.render(recording: recording, out: out, log: { line in report?(line) })
         report?(result.summary)
         return problems
+    }
+
+    /// What a recording depends on: every file in the patch's folder (by
+    /// size and date), the cue times and collections beside the mockup, the
+    /// mockup's length, sclang, and the render script itself. A file the
+    /// patch loads from outside its folder isn't watched.
+    static func recordingKey(sclang: String, patch: URL, wav: URL, until: Double?, tail: Double) -> String {
+        let fm = FileManager.default
+        func stamp(_ u: URL) -> String {
+            let a = try? fm.attributesOfItem(atPath: u.path)
+            return "\(u.path)#\((a?[.size] as? Int) ?? -1)@\(((a?[.modificationDate] as? Date)?.timeIntervalSince1970) ?? 0)"
+        }
+        var parts = ["v1", sclang, stamp(URL(fileURLWithPath: sclang)), "\(until ?? -1)", "\(tail)", stamp(wav)]
+        let folder = patch.deletingLastPathComponent()
+        if let walk = fm.enumerator(at: folder, includingPropertiesForKeys: [.isRegularFileKey]) {
+            var files: [String] = []
+            for case let u as URL in walk where (try? u.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
+                files.append(stamp(u))
+            }
+            parts += files.sorted()
+        }
+        let renders = wav.deletingLastPathComponent(), name = wav.deletingPathExtension().lastPathComponent
+        for ext in ["cues", "collections.scd", "timing"] { parts.append(stamp(renders.appendingPathComponent("\(name).\(ext)"))) }
+        // the script and classes Pondside generates: a new Pondside records afresh
+        parts.append(ContentHash(clockClass + MixMeta.classSource + script(patch: "", wav: URL(fileURLWithPath: "/w"), out: URL(fileURLWithPath: "/o"),
+                                                                            osc: URL(fileURLWithPath: "/s"))).description)
+        return ContentHash(parts.joined(separator: "\n")).description
+    }
+
+    static func pruneRecordings(in dir: URL, keeping n: Int) {
+        let fm = FileManager.default
+        let all = ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
+            .map { ($0, ((try? $0.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate) ?? .distantPast) }
+            .sorted { $0.1 > $1.1 }
+        for (u, _) in all.dropFirst(n) { try? fm.removeItem(at: u) }
     }
 
     /// What `patch_check` runs: the patch's code, exactly as `render` runs
