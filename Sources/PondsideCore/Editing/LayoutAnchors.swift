@@ -144,27 +144,23 @@ extension StructuralEditing {
     private static func reanchor(before: SyntaxTree, old o: LayoutRegion, after: SyntaxTree, new n: LayoutRegion,
                                  anchors: [LayoutAnchor], bars: [BarSpan]) -> String? {
         guard let oldSlots = slots(before, o.body), oldSlots.count == anchors.count, let newSlots = slots(after, n.body) else { return nil }
-        // The skips the edit left alone: from the front, those whose bytes
-        // up to their end are unchanged; from the back, likewise to the end.
-        let ob = Array(before.bytes[o.body]), nb = Array(after.bytes[n.body])
-        var p = 0
-        while p < ob.count, p < nb.count, ob[p] == nb[p] { p += 1 }
-        var q = 0
-        while q < ob.count, q < nb.count, ob[ob.count - 1 - q] == nb[nb.count - 1 - q] { q += 1 }
+        // The skips the edit left alone: from the front and from the back,
+        // those written the same (kind, length, the skip's own text). What
+        // rides on them doesn't count: a cue inserted before numbered cues
+        // relabels every one after it (`\ecue "45"` → `"46"`), and those
+        // skips still stand for the time they did. Comparing bytes there
+        // took the whole tail as changed and spread it by written length,
+        // moving the new cue and every later one off their moments.
+        func same(_ i: Int, _ j: Int) -> Bool {
+            let a = oldSlots[i], b = newSlots[j]
+            return a.kind == b.kind && a.written == b.written
+                && before.string(before.events[a.event].range) == after.string(after.events[b.event].range)
+        }
         let shorter = min(oldSlots.count, newSlots.count)
         var op = 0
-        while op < shorter {
-            let a = before.events[oldSlots[op].event].range, b = after.events[newSlots[op].event].range
-            guard a.upperBound - o.body.lowerBound <= p, a.upperBound - o.body.lowerBound == b.upperBound - n.body.lowerBound else { break }
-            op += 1
-        }
+        while op < shorter, same(op, op) { op += 1 }
         var os = 0
-        while os < shorter - op {
-            let a = before.events[oldSlots[oldSlots.count - 1 - os].event].range
-            let b = after.events[newSlots[newSlots.count - 1 - os].event].range
-            guard o.body.upperBound - a.lowerBound <= q, o.body.upperBound - a.lowerBound == n.body.upperBound - b.lowerBound else { break }
-            os += 1
-        }
+        while os < shorter - op, same(oldSlots.count - 1 - os, newSlots.count - 1 - os) { os += 1 }
         let np = op, ns = os
         // The time the changed skips stood for.
         let middle = anchors[op..<(anchors.count - os)]
