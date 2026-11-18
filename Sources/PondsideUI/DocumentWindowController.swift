@@ -1038,9 +1038,11 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
             let source = SourceText(old)
             var removed = Set<SourcePosition>()
             let currentCommands = Set(file.tree.cues.map { file.tree.string($0.command) })
+            // A cue relabelled by an insertion before it keeps its ink.
+            let currentPlaces = Set(current.map(\.place))
             for cue in oldCues {
                 if let appearance = cached.appearances[cue.command] {
-                    if current.contains(appearance) { continue }
+                    if current.contains(appearance) || currentPlaces.contains(appearance.place) { continue }
                 } else if currentCommands.contains(cached.tree.string(cue.command)) {
                     continue
                 }

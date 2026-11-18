@@ -253,6 +253,17 @@ extension CueStaves {
         public var command: String
         public var moment: LensFraction
         public var voice: String
+
+        /// Where the cue stands, whatever its label. Inserting or deleting a
+        /// cue between numbered ones relabels every later cue but leaves it
+        /// at the same moment on the same voice: its engraved box is still
+        /// the cue, only its number is stale until the next engraving.
+        public var place: Place { Place(moment: moment, voice: voice) }
+
+        public struct Place: Sendable, Hashable {
+            public var moment: LensFraction
+            public var voice: String
+        }
     }
 
     public static func appearances(in tree: SyntaxTree, root: SyntaxTree? = nil) -> [Range<Int>: Appearance] {

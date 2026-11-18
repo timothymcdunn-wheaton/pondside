@@ -205,6 +205,26 @@ final class CueTests: XCTestCase {
         XCTAssertTrue(result.contains("s4*0\\ecue \"1\" s1 s4*0\\ecue \"2\" s1 s4*0\\ecue \"3\" s1"), result)
     }
 
+    /// The lens keeps an engraved cue's box while a cue stands at its place:
+    /// the cues an insertion relabels keep theirs, so they don't vanish
+    /// from the page until the next engraving.
+    func testRelabelledCuesKeepTheirPlaces() throws {
+        let text = "fl = { c'1 c'1 c'1 }\ncues = { s4*0\\ecue \"1\" s1 s1 s4*0\\ecue \"2\" s1 }\n\\score { << \\new Staff \\fl \\new Staff \\cues >> }"
+        let tree = SyntaxTree(text)
+        let before = Array(CueStaves.appearances(in: tree, root: tree).values)
+        let target = try XCTUnwrap(CueStaves.cueVoice(trees: [tree]))
+        let placed = try XCTUnwrap(CueStaves.insertNext(at: tree.events[1].range.lowerBound, file: 0, into: target,
+                                                        trees: [tree], parse: { SyntaxTree($1) }))
+        XCTAssertEqual(placed.renames, ["2": "3"])
+        let result = SyntaxTree(try XCTUnwrap(placed.edits[0]).apply(to: text))
+        let after = Set(CueStaves.appearances(in: result, root: result).values)
+        XCTAssertEqual(after.count, 3, result.text)
+        // Old cue 2 is now cue 3: its appearance is gone, its place is not.
+        let relabelled = try XCTUnwrap(before.first { $0.moment != .zero })
+        XCTAssertFalse(after.contains(relabelled))
+        XCTAssertEqual(Set(after.map(\.place)).intersection(before.map(\.place)), Set(before.map(\.place)))
+    }
+
     func testACueAfterTheLastOrBeforeOutOfOrderNumbersIsNumberedLast() throws {
         let text = "fl = { c'1 c'1 c'1 }\ncues = { s4*0\\ecue \"1\" s1 s4*0\\ecue \"2\" s1 s1 }\n\\score { << \\new Staff \\fl \\new Staff \\cues >> }"
         let tree = SyntaxTree(text)
