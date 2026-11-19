@@ -2919,6 +2919,49 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
+    /// Saves the mockup, or with `electronics` the mix, as `format`.
+    private func exportAudio(electronics: Bool, as format: AudioExport.Format) {
+        guard let window else { return }
+        guard let source = electronics ? mixURL : mockupURL else {
+            if !electronics {
+                statusBar.flash("No mockup yet: it renders after each engraving (MuseScore or fluidsynth needed)")
+            } else if score.patchURL == nil {
+                statusBar.flash("No mix yet: the score has no Pondside patch (open the SuperCollider pane to start one)")
+            } else {
+                statusBar.flash("No mix yet" + (score.mixProblem.map { ": \($0)" } ?? ": it renders after each mockup (SuperCollider needed)"))
+            }
+            NSSound.beep()
+            return
+        }
+        if format == .mp3, AudioExport.findMP3Encoder() == nil {
+            statusBar.flash("MP3 export needs LAME or ffmpeg: brew install lame")
+            NSSound.beep()
+            return
+        }
+        let name = score.url.deletingPathExtension().lastPathComponent + (electronics ? " (with electronics)" : " (mockup)")
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [format == .mp3 ? .mp3 : .wav]
+        panel.nameFieldStringValue = name + "." + format.fileExtension
+        panel.directoryURL = score.url.deletingLastPathComponent()
+        let stale = electronics ? score.mixProblem : nil
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard let self, response == .OK, let dest = panel.url else { return }
+            Task { @MainActor in
+                self.statusBar.flash("Exporting \(dest.lastPathComponent)…")
+                do {
+                    try await AudioExport.export(source, to: dest, format: format)
+                    self.statusBar.flash("Exported \(dest.lastPathComponent)"
+                        + (stale.map { " — from the last mix that rendered (\($0))" } ?? ""))
+                } catch {
+                    let alert = NSAlert()
+                    alert.messageText = "Couldn't export \(dest.lastPathComponent)"
+                    alert.informativeText = "\(error)"
+                    _ = await alert.beginSheetModal(for: window)
+                }
+            }
+        }
+    }
+
     @objc func revealInFinder(_ sender: Any?) {
         NSWorkspace.shared.activateFileViewerSelecting([score.url])
     }
@@ -3524,6 +3567,9 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         let editor = ScoreEditor(tree)
         switch id.rawValue {
         case "file.exportPDF": exportPDF(nil)
+        case "file.exportMockupMP3": exportAudio(electronics: false, as: .mp3)
+        case "file.exportMixWAV": exportAudio(electronics: true, as: .wav)
+        case "file.exportMixMP3": exportAudio(electronics: true, as: .mp3)
         case "file.reveal": revealInFinder(nil)
         case "file.migratePatch": offerPatchMigration(asked: true)
         case "file.migrateScore": runScoreMigration()

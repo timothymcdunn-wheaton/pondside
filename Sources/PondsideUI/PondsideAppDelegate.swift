@@ -241,7 +241,10 @@ final class PondsideAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
 
     /// Reached only when no score window answers: window commands that need
     /// a score stay greyed rather than beeping.
-    func validateMenuItem(_ item: NSMenuItem) -> Bool { item.commandID != "file.revert" }
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        guard let id = item.commandID?.rawValue else { return true }
+        return id != "file.revert" && !id.hasPrefix("file.export")
+    }
 
     /// The menu item's checkmark follows the setting wherever it changes.
     private weak var lightsOutItem: NSMenuItem?
@@ -321,7 +324,13 @@ final class PondsideAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
             command("file.migrateScore"),
             command("file.revert"),
             .separator(),
-            command("file.exportPDF"),
+            nested("Export", [
+                command("file.exportPDF"),
+                .separator(),
+                command("file.exportMockupMP3"),
+                command("file.exportMixWAV"),
+                command("file.exportMixMP3"),
+            ]),
             command("file.reveal"),
             .separator(),
             center.menuItem("file.close", action: #selector(NSWindow.performClose(_:))),
