@@ -32,6 +32,9 @@ public enum PerformanceDeployment {
         public var repository: String
         public var assetName: String
         public var tag: String
+        /// The SuperCollider extension packages copied into the app
+        /// (`SC3plugins/JoshUGens`); nil for builds from before they were.
+        public var extensions: [String]?
         public var downloadURL: String { "https://github.com/\(repository)/releases/latest/download/\(assetName)" }
     }
     private struct Receipt: Codable {
@@ -122,7 +125,8 @@ public enum PerformanceDeployment {
     }
     /// Copy only patch sources/data, raster-free system PDFs and the exact
     /// no-Qt runtime supplied to Pondside. Sounds become separate release assets.
-    public static func prepare(project: URL, patch: URL, manifest: Manifest, systems: [String: Data], playerSource: URL, headlessApp: URL, destination: URL, swift: String, playerExecutable: URL? = nil) throws -> Prepared {
+    public static func prepare(project: URL, patch: URL, manifest: Manifest, systems: [String: Data], playerSource: URL, headlessApp: URL, destination: URL, swift: String, playerExecutable: URL? = nil,
+                               extensionRoots: [URL] = PerformanceExtensions.roots()) throws -> Prepared {
         let project = project.resolvingSymlinksInPath().standardizedFileURL
         let patch = patch.resolvingSymlinksInPath().standardizedFileURL
         let destination = destination.resolvingSymlinksInPath().standardizedFileURL
@@ -192,6 +196,13 @@ public enum PerformanceDeployment {
             try data.write(to: file)
         }
         try fm.copyItem(at: headlessApp, to: resources.appendingPathComponent("SuperCollider.app"))
+        // The extensions the patch's classes come from, with their plugins:
+        // the player compiles and loads these, never the performer's own.
+        let extensions = PerformanceExtensions.packages(for: [patch] + dependencies, roots: extensionRoots,
+                                                        core: headlessApp.appendingPathComponent("Contents/Resources/SCClassLibrary"))
+        if !extensions.isEmpty {
+            try PerformanceExtensions.copy(extensions, to: resources.appendingPathComponent("Extensions"))
+        }
         let licenses = headlessApp.deletingLastPathComponent()
         for file in (try? fm.contentsOfDirectory(at: licenses, includingPropertiesForKeys: nil)) ?? [] where file.lastPathComponent.lowercased().contains("license") || file.lastPathComponent.lowercased().contains("copying") {
             try fm.copyItem(at: file, to: resources.appendingPathComponent(file.lastPathComponent))
@@ -254,7 +265,8 @@ public enum PerformanceDeployment {
         for file in try fm.contentsOfDirectory(at: resources, includingPropertiesForKeys: nil) where file.lastPathComponent != "SuperCollider.app" {
             try fm.copyItem(at: file, to: destination.appendingPathComponent("PlayerResources").appendingPathComponent(file.lastPathComponent))
         }
-        let prepared = Prepared(folder: destination, app: app, repository: manifest.repository, assetName: assetName, tag: tag)
+        let prepared = Prepared(folder: destination, app: app, repository: manifest.repository, assetName: assetName, tag: tag,
+                                extensions: extensions.map(\.name))
         try save(prepared, project: project)
         return prepared
     }

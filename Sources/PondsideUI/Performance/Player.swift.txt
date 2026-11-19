@@ -59,6 +59,8 @@ struct Manifest: Codable {
 @MainActor final class Player: NSObject, NSApplicationDelegate {
     let resources: URL
     let applicationSupport: URL
+    /// The SuperCollider extensions the patch needs, when it needs any.
+    var extensions: URL { resources.appendingPathComponent("Extensions") }
     init(resources: URL = Bundle.main.resourceURL!, applicationSupport: URL? = nil) {
         self.resources = resources
         self.applicationSupport = applicationSupport ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -176,8 +178,13 @@ struct Manifest: Codable {
         let executable = resources.appendingPathComponent("SuperCollider.app/Contents/MacOS/sclang")
         let scResources = executable.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources")
         let config = work.appendingPathComponent("sclang_conf.yaml")
-        let path = scResources.appendingPathComponent("SCClassLibrary").path.replacingOccurrences(of: "'", with: "''")
-        try "includePaths:\n    - '\(path)'\nexcludePaths: []\nexcludeDefaultPaths: true\n".write(to: config, atomically: true, encoding: .utf8)
+        func quoted(_ url: URL) -> String { "'" + url.path.replacingOccurrences(of: "'", with: "''") + "'" }
+        // The SuperCollider extensions the patch needs travel in the app
+        // (Pondside's deployment copies them); the performer's own are never compiled.
+        var includes = [scResources.appendingPathComponent("SCClassLibrary")]
+        if FileManager.default.fileExists(atPath: extensions.path) { includes.append(extensions) }
+        try ("includePaths:\n" + includes.map { "    - \(quoted($0))\n" }.joined() + "excludePaths: []\nexcludeDefaultPaths: true\n")
+            .write(to: config, atomically: true, encoding: .utf8)
         let p = Process(), stdin = Pipe(), stdout = Pipe()
         p.executableURL = executable; p.arguments = ["-l", config.path, "-i", "pondside-performance"]
         p.currentDirectoryURL = work
@@ -207,7 +214,14 @@ struct Manifest: Codable {
             initialized = true
             let patch = work.appendingPathComponent(manifest.patch).path
             let literal = patch.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-            send("s = Server(\\pondsidePerformance, NetAddr(\"127.0.0.1\", \(serverPort))); Server.default = s; ~pondsideMode = \\live; \"\(literal)\".load;")
+            // With extensions in the app, scsynth loads its own plugins and theirs only.
+            var plugins = ""
+            if FileManager.default.fileExists(atPath: extensions.path) {
+                let builtIn = resources.appendingPathComponent("SuperCollider.app/Contents/Resources/plugins")
+                func sc(_ url: URL) -> String { "\"" + url.path.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\"" }
+                plugins = " s.options.ugenPluginsPath = [\(sc(builtIn)), \(sc(extensions))];"
+            }
+            send("s = Server(\\pondsidePerformance, NetAddr(\"127.0.0.1\", \(serverPort))); Server.default = s;\(plugins) ~pondsideMode = \\live; \"\(literal)\".load;")
         }
         if output.contains("PONDSIDE_PREPARED") {
             ready = true; view.message = "Space / → next cue     ← previous cue"

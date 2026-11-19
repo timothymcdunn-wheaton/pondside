@@ -2806,7 +2806,9 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
             return
         }
         if optionGridHeld, window?.firstResponder === canvas, !canvas.legendArranging, !noteInput.isBuffering {
-            var gridHints = [Hint("⌥↑ ↓", "▦ 1/\(gridDenominator)")]
+            // The cursor's step as a note value (StatusBarView draws it in Bravura).
+            let note = StatusBarView.noteValue(denominator: gridDenominator).map { $0 + " " } ?? ""
+            var gridHints = [Hint("⌥↑ ↓", "\(note)1/\(gridDenominator) step")]
             if canvas.collectionAnchor != nil { gridHints.append(Hint("⌥←┆→", "")) }
             statusBar.setHints(gridHints)
             return
@@ -2917,6 +2919,63 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
             let alert = NSAlert(error: error)
             if let window { _ = await alert.beginSheetModal(for: window) }
         }
+    }
+
+    /// A copy of `renders/<name>.wav`, where the composer chooses.
+    private func exportMockup() {
+        guard let window else { return }
+        guard let source = mockupURL else {
+            statusBar.flash(score.isRenderingMockup ? "The mockup is still rendering: export it when it is ready"
+                                                    : "No mockup yet: it renders after each engraving (MuseScore or fluidsynth needed)")
+            NSSound.beep()
+            return
+        }
+        let stale = score.isRenderingMockup
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.wav]
+        panel.nameFieldStringValue = score.url.deletingPathExtension().lastPathComponent + ".wav"
+        panel.directoryURL = score.url.deletingLastPathComponent()
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard let self, response == .OK, let dest = panel.url else { return }
+            do {
+                // The panel asked before replacing a file.
+                if FileManager.default.fileExists(atPath: dest.path) { try FileManager.default.removeItem(at: dest) }
+                try FileManager.default.copyItem(at: source, to: dest)
+                self.statusBar.flash("Exported \(dest.lastPathComponent)"
+                                     + (stale ? " — the previous mockup: the newest is still rendering" : ""))
+            } catch {
+                NSAlert(error: error).beginSheetModal(for: window)
+            }
+        }
+    }
+
+    // MARK: Score annotations
+
+    static let collectionIndexesKey = "Pondside.showCollectionIndexes"
+    static let cueTimesKey = "Pondside.showCueTimes"
+
+    /// Both settings are the app's, like Lights Out: every open score follows.
+    private func toggleAnnotation(_ key: String, shown: String, hidden: String) {
+        let on = !UserDefaults.standard.bool(forKey: key)
+        UserDefaults.standard.set(on, forKey: key)
+        for case let controller as DocumentWindowController in NSApp.windows.map(\.windowController) {
+            controller.refreshScoreAnnotations()
+        }
+        statusBar.flash(on ? shown : hidden)
+    }
+
+    /// The labels over this engraving, from the latest timing (the
+    /// mockup's once it has rendered, so cue times match the audio).
+    func refreshScoreAnnotations() {
+        let defaults = UserDefaults.standard
+        let indexes = defaults.bool(forKey: Self.collectionIndexesKey), times = defaults.bool(forKey: Self.cueTimesKey)
+        guard let log = score.timingLog, indexes || times else {
+            canvas.setScoreAnnotations(collections: [], cueTimes: [])
+            return
+        }
+        let pages = canvas.pages.map(\.page)
+        canvas.setScoreAnnotations(collections: indexes ? ScoreAnnotations.collections(log: log, pages: pages) : [],
+                                   cueTimes: times ? ScoreAnnotations.cueTimes(log: log, pages: pages) : [])
     }
 
     @objc func revealInFinder(_ sender: Any?) {
@@ -3402,6 +3461,7 @@ extension DocumentWindowController: ScoreDocumentDelegate {
 
     func documentDidUpdatePlayback(_ document: ScoreDocument) {
         cueInspector.show(score.cueSheet, scoreFolder: score.url.deletingLastPathComponent())
+        refreshScoreAnnotations()
         // Cue times (and the notes the head follows) are this compile's now.
         if player?.isPlaying == true {
             rebuildPlayheadTrack()
@@ -3425,6 +3485,7 @@ extension DocumentWindowController: ScoreDocumentDelegate {
     }
     func documentDidLoadCachedRender(_ document: ScoreDocument) {
         canvas.setPages(score.pages)
+        refreshScoreAnnotations()
         prepareMomentMap()
         canvas.fitWidth()
         rebuildEngravingMap()
@@ -3435,6 +3496,7 @@ extension DocumentWindowController: ScoreDocumentDelegate {
     func documentDidEngrave(_ document: ScoreDocument) {
         let first = canvas.pages.isEmpty
         canvas.setPages(score.pages)
+        refreshScoreAnnotations()
         prepareMomentMap()
         canvas.setOverflows(score.overflows)
         announceOverflows(score.overflows)
@@ -3485,6 +3547,8 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
     /// are no checkpoints, and an enabled item would promise a safety net
     /// that isn't there. The tool tip says why.
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.commandID == "view.collectionIndexes" { item.state = UserDefaults.standard.bool(forKey: Self.collectionIndexesKey) ? .on : .off }
+        if item.commandID == "view.cueTimes" { item.state = UserDefaults.standard.bool(forKey: Self.cueTimesKey) ? .on : .off }
         guard item.commandID == "file.revert", let spec = CommandCenter.shared.spec("file.revert") else { return true }
         let kept = ScoreDocument.checkpointGit != nil
         item.toolTip = kept ? CommandCenter.shared.tip(for: spec) : Self.noCheckpointsMessage
@@ -3524,6 +3588,9 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         let editor = ScoreEditor(tree)
         switch id.rawValue {
         case "file.exportPDF": exportPDF(nil)
+        case "file.exportMockup": exportMockup()
+        case "view.collectionIndexes": toggleAnnotation(Self.collectionIndexesKey, shown: "Collection indexes shown: ec[i] is ~ec[i] in the patch", hidden: "Collection indexes hidden")
+        case "view.cueTimes": toggleAnnotation(Self.cueTimesKey, shown: "Cue times shown, as in the mockup", hidden: "Cue times hidden")
         case "file.reveal": revealInFinder(nil)
         case "file.migratePatch": offerPatchMigration(asked: true)
         case "file.migrateScore": runScoreMigration()
@@ -7748,7 +7815,9 @@ extension DocumentWindowController {
         let name = prepared.repository.split(separator: "/").last.map(String.init) ?? prepared.repository
         let alert = NSAlert()
         alert.messageText = published == nil ? "Review performance app: " + name : "Performance app published"
-        alert.informativeText = "Test this saved build, or publish the app, score and required sounds to a new public GitHub repository. Return through Deploy Patch to publish this same version later.\n\nNo installer is needed. Downloaded copies of this locally signed build may require approval in macOS Privacy & Security."
+        let extensions = (prepared.extensions ?? []).isEmpty ? ""
+            : "\n\nSuperCollider extensions in the app: " + (prepared.extensions ?? []).joined(separator: ", ") + "."
+        alert.informativeText = "Test this saved build, or publish the app, score and required sounds to a new public GitHub repository. Return through Deploy Patch to publish this same version later.\n\nNo installer is needed. Downloaded copies of this locally signed build may require approval in macOS Privacy & Security." + extensions
         let reveal = NSButton(title: "Show Saved Build in Finder", target: self, action: #selector(revealPreparedBuild(_:)))
         reveal.bezelStyle = .rounded
         reveal.identifier = NSUserInterfaceItemIdentifier(prepared.folder.path)

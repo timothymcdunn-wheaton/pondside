@@ -151,6 +151,15 @@ final class ScoreCanvasView: NSView {
         relayout()
     }
 
+    /// The collection-index and cue-time labels (View › Show/Hide…), each on
+    /// its page. Display only: they are never engraved or exported.
+    func setScoreAnnotations(collections: [ScoreAnnotation], cueTimes: [ScoreAnnotation]) {
+        for (n, v) in pageViews.enumerated() {
+            v.annotations = collections.filter { $0.page == n }.map { .init(bounds: $0.bounds, text: $0.text, kind: .collection) }
+                + cueTimes.filter { $0.page == n }.map { .init(bounds: $0.bounds, text: $0.text, kind: .cueTime) }
+        }
+    }
+
     /// The skips' markers for each page (`SkipMarkers`), for the pages shown.
     func setSkipMarkers(_ markers: [[Graphic]]) {
         for (v, m) in zip(pageViews, markers) { v.setSkipMarkers(m) }
@@ -1029,6 +1038,14 @@ private final class PageView: NSView {
     /// Glyphs the provisional deletion has taken out of the page.
     var removed: Set<Graphic> = [] { didSet { if removed != oldValue { needsDisplay = true } } }
     var badges: [(Rect, String)] = [] { didSet { needsDisplay = true } }
+    struct Annotation: Equatable {
+        enum Kind { case collection, cueTime }
+        var bounds: Rect
+        var text: String
+        var kind: Kind
+    }
+    /// Collection indexes (below the notes) and cue times (above the cue).
+    var annotations: [Annotation] = [] { didSet { if annotations != oldValue { needsDisplay = true } } }
     var removedCues: [String: Set<Graphic>] = [:] { didSet { if removedCues != oldValue { needsDisplay = true } } }
     var visibleCueAppearances = Set<CueStaves.Appearance>() {
         didSet { if visibleCueAppearances != oldValue { needsDisplay = true } }
@@ -1319,6 +1336,31 @@ private final class PageView: NSView {
         return Point(vb.x + p.x / scale, vb.y + p.y / scale)
     }
 
+    /// Quiet labels in the chrome's colours, apart from the accent badges
+    /// of provisional edits: indexes under each collection, cue times over
+    /// each cue box.
+    private func drawAnnotations(in ctx: CGContext) {
+        guard !annotations.isEmpty else { return }
+        let font = NSFont.monospacedSystemFont(ofSize: max(10, Theme.secondarySize - 1), weight: .medium)
+        for a in annotations {
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: font,
+                .foregroundColor: a.kind == .collection ? Theme.syntaxScheme : Theme.syntaxString,
+            ]
+            let label = NSAttributedString(string: a.text, attributes: attrs)
+            let size = label.size()
+            let v = viewRect(for: a.bounds)
+            let y = a.kind == .collection ? v.maxY + 3 : v.minY - size.height - 5
+            let pill = NSRect(x: v.midX - size.width / 2 - 3, y: y, width: size.width + 6, height: size.height + 1)
+            ctx.setFillColor(Theme.chrome.withAlphaComponent(0.88).cgColor)
+            ctx.addPath(CGPath(roundedRect: pill, cornerWidth: 3, cornerHeight: 3, transform: nil))
+            ctx.fillPath()
+            NSGraphicsContext.saveGraphicsState()
+            label.draw(at: NSPoint(x: pill.minX + 3, y: pill.minY + 0.5))
+            NSGraphicsContext.restoreGraphicsState()
+        }
+    }
+
     func viewRect(for r: Rect) -> NSRect {
         let vb = rendered?.page.viewBox ?? Rect(x: 0, y: 0, width: 1, height: 1)
         return NSRect(x: (r.x - vb.x) * scale, y: (r.y - vb.y) * scale, width: r.width * scale, height: r.height * scale)
@@ -1406,6 +1448,8 @@ private final class PageView: NSView {
             label.draw(at: NSPoint(x: badge.minX + 4, y: badge.minY + 1))
             NSGraphicsContext.restoreGraphicsState()
         }
+
+        drawAnnotations(in: ctx)
 
         // The ⌥-drag section: one box per system, the whole staff tall.
         if !sectionBoxes.isEmpty {

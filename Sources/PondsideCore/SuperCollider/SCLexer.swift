@@ -40,8 +40,8 @@ public enum SCLexer {
             case 0x20, 0x09, 0x0A, 0x0D:
                 while i < n, [0x20, 0x09, 0x0A, 0x0D].contains(u[i]) { i += 1 }
                 out.append(SCToken(.whitespace, start..<i))
-            case 0x2F where at(i + 1) == 0x2F: // //
-                while i < n, u[i] != 0x0A { i += 1 }
+            case 0x2F where at(i + 1) == 0x2F: // // up to the line's end; old class files end lines with CR alone
+                while i < n, u[i] != 0x0A, u[i] != 0x0D { i += 1 }
                 out.append(SCToken(.comment, start..<i))
             case 0x2F where at(i + 1) == 0x2A: // /* nests in sclang
                 var depth = 0

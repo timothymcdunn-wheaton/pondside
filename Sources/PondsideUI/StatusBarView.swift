@@ -1,5 +1,6 @@
 import AppKit
 import PondsideCore
+import SheetMusicLayoutApple
 
 /// The single always-on line of help and state at the bottom of the window:
 /// compile indicator, the 2–3 most relevant actions, zoom and toolchain.
@@ -367,9 +368,51 @@ final class StatusBarView: NSView {
         for (i, h) in list.enumerated() {
             if i > 0 { s.append(NSAttributedString(string: keyLayer == nil ? "   ·   " : "    ", attributes: labelAttrs)) }
             s.append(NSAttributedString(string: h.keys, attributes: Self.keyAttrs))
-            if !h.label.isEmpty { s.append(NSAttributedString(string: " " + h.label, attributes: labelAttrs)) }
+            if !h.label.isEmpty { s.append(Self.withMusic(" " + h.label, attributes: labelAttrs)) }
+        }
+        // A note glyph must not make the line taller than the text's.
+        if Self.bravura != nil {
+            let font = Theme.secondaryFont
+            let style = NSMutableParagraphStyle()
+            style.lineBreakMode = .byTruncatingTail
+            style.minimumLineHeight = ceil(font.ascender - font.descender + font.leading)
+            style.maximumLineHeight = style.minimumLineHeight
+            s.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: s.length))
         }
         hintsLabel.attributedStringValue = s
+    }
+
+    /// SMuFL's metronome note (stem up) for a 1/`denominator` step, from a
+    /// whole to a 128th, after a thin space (the glyph has no side bearing);
+    /// nil for other values, or without Bravura (it is
+    /// registered on macOS 15 and later), so no box stands in for it.
+    static func noteValue(denominator: Int) -> String? {
+        guard Self.bravura != nil else { return nil }
+        let points: [Int: UInt32] = [1: 0xECA2, 2: 0xECA3, 4: 0xECA5, 8: 0xECA7, 16: 0xECA9, 32: 0xECAB, 64: 0xECAD, 128: 0xECAF]
+        return points[denominator].flatMap(Unicode.Scalar.init).map { "\u{2009}" + String(Character($0)) }
+    }
+
+    private static let bravura: NSFont? = {
+        guard #available(macOS 15, *), BravuraFont.register else { return nil }
+        // A metronome note fills about a staff's height: a little larger
+        // than the text so its head matches a lowercase letter.
+        return NSFont(name: "Bravura", size: Theme.secondarySize * 1.5)
+    }()
+
+    /// `text` in `attributes`, with SMuFL's private-use characters in Bravura.
+    static func withMusic(_ text: String, attributes: [NSAttributedString.Key: Any]) -> NSAttributedString {
+        let s = NSMutableAttributedString(string: text, attributes: attributes)
+        guard let bravura else { return s }
+        let ns = text as NSString
+        var i = 0
+        while i < ns.length {
+            let r = ns.rangeOfComposedCharacterSequence(at: i)
+            if let scalar = ns.substring(with: r).unicodeScalars.first, (0xE000...0xF8FF).contains(scalar.value) {
+                s.addAttribute(.font, value: bravura, range: r)
+            }
+            i = r.upperBound
+        }
+        return s
     }
 
     /// The chord hint bar: what was typed, and every key that can follow

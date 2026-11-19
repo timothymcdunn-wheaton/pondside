@@ -71,14 +71,16 @@ final class CodexAgentTests: XCTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let executable = folder.appendingPathComponent("codex")
+        // POSIX sh, not Python: CI's Swift container has no python3. Each run
+        // writes its arguments, NUL-separated, to the next free run-N file.
         let script = #"""
-        #!/usr/bin/env python3
-        import json, sys
-        with open("arguments.jsonl", "a") as log:
-            log.write(json.dumps(sys.argv[1:]) + "\n")
-        print(json.dumps({"type":"thread.started","thread_id":"11111111-2222-4333-8444-555555555555"}))
-        print(json.dumps({"type":"item.completed","item":{"type":"agent_message","text":"Updated the cue."}}))
-        print(json.dumps({"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":2}}))
+        #!/bin/sh
+        n=0
+        while [ -e "run-$n" ]; do n=$((n + 1)); done
+        printf '%s\0' "$@" > "run-$n"
+        echo '{"type":"thread.started","thread_id":"11111111-2222-4333-8444-555555555555"}'
+        echo '{"type":"item.completed","item":{"type":"agent_message","text":"Updated the cue."}}'
+        echo '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":2}}'
         """#
         try script.write(to: executable, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
@@ -92,8 +94,12 @@ final class CodexAgentTests: XCTestCase {
         session.reset()
         let third = await session.send("fresh request")
         XCTAssertFalse(third.failed)
-        let lines = try String(contentsOf: folder.appendingPathComponent("arguments.jsonl"), encoding: .utf8).split(separator: "\n")
-        let runs = try lines.map { try JSONDecoder().decode([String].self, from: Data($0.utf8)) }
+        let runs = try (0..<3).map { n in
+            try Data(contentsOf: folder.appendingPathComponent("run-\(n)"))
+                .split(separator: 0, omittingEmptySubsequences: false).dropLast()
+                .map { String(decoding: $0, as: UTF8.self) }
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent("run-3").path))
         XCTAssertEqual(runs.count, 3)
         XCTAssertFalse(runs[0].contains("resume"))
         XCTAssertEqual(Array(runs[1].prefix(2)), ["exec", "resume"])

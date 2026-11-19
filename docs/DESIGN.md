@@ -93,7 +93,7 @@ Enforcement:
   and their packages (SwiftTerm, swift-sheet-music) only under
   `#if os(macOS)`.
 - **Linux CI:** builds and tests every portable module, against LilyPond
-  2.24.3 and 2.26.0.
+  2.26.0 (2.24 is no longer supported).
 - **`scripts/check-seam.sh`:** rejects Apple-only imports below the seam,
   and any Foundation import in Core.
 
@@ -379,7 +379,7 @@ Instant editing is solved. What stands:
   - It is robust: a stuck or dead job falls back to a cold compile, and the
     daemon restarts every 150 jobs. Export never uses it.
   - On 2.26, `include-settings` is append-only and the backend must be set
-    at start; both are handled, and CI runs 2.24.3 and 2.26.0.
+    at start; both are handled. CI now runs 2.26.0 only.
 - **Fast SVG.** On large scores the SVG backend, not engraving, dominated:
   `output-svg.scm` searched the whole SVG font with a regular expression
   for every glyph. `SessionSettings.fastSVG` replaces that with a per-font
@@ -643,7 +643,7 @@ agent writing an original entry, or extending the kit, from scratch:
 - **The entry folder:** `entry.toml`, `README.md` (when to use it,
   pitfalls), `impl.ily`, `examples/preview.ly`, and the checks to pass:
   - `pondside lexicon check`;
-  - a preview compile on 2.24 and 2.26;
+  - a preview compile on 2.26;
   - two compiles giving identical output.
 
 The low-level skill is long and loaded only when needed. The high-level
@@ -1839,6 +1839,16 @@ reading allowed); `Collections.find` still reads older logs' groups.
 every staff's, each an Event; `~collectionsOn['staff']`) and the engine
 loads it after the cue list. A collection edit changes the playback
 signature (it is custom music), so the file follows every edit.
+
+**Labels on the page** (View › Show/Hide Collection Indexes ⌘⌥I, Show/Hide
+Cue Times ⌘⌥T; app-wide, display only). `ScoreAnnotations` (Engrave) puts
+`ec[i]` under each collection, `i` counting that staff's collections in
+score order (`~collectionsOn[staff][i]`, so `~ec[i]` for the patch's
+`~ec`; with collections on several staves, a staff other than `elecUp` is
+named, `elecDown[2]`), and each cue's mockup time (`1:04.9`) over its box.
+Both hang on the glyphs linked to the `cnote`/cue rows' source positions,
+from the latest timing (the mockup's, once rendered). File › Export Mockup
+as WAV… (⌘⌥E) copies `renders/<name>.wav`.
 
 ### Not built
 

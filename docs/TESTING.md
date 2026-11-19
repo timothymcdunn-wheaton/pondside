@@ -10,8 +10,8 @@ coverage and intent.
 |---|---|---|---|
 | Seam check (`scripts/check-seam.sh`) | CI, every push | Apple-only imports below `PondsideUI`; `Foundation` in `PondsideCore` | nothing |
 | Unit tests (`swift test`) | CI on macOS and Linux | logic in the portable modules | a full Xcode toolchain on macOS (XCTest) |
-| Engraving tests | CI against LilyPond 2.24.3 and 2.26.0 | the driver, warm daemon, SVG, timing, Lexicon entries | LilyPond; they `XCTSkip` without it |
-| Corpus round-trip / fuzz | CI with `PONDSIDE_CORPUS` | parser losslessness on LilyPond's own regression suite and snippets | the LilyPond sources |
+| Engraving tests | Linux CI against LilyPond 2.26.0 (the macOS job has no LilyPond, so they skip there) | the driver, warm daemon, SVG, timing, Lexicon entries | LilyPond; they `XCTSkip` without it |
+| Corpus round-trip / fuzz | CI with `PONDSIDE_CORPUS` | parser losslessness on LilyPond's own regression suite and snippets (v2.24.3 sources; see Gaps for 2.26.0) | the LilyPond sources |
 | UI | by hand | layout, focus, HIG behaviour | the running app (`.claude/skills/pondside-ui`) |
 | Agent smoke test (planned) | by hand | breaks in Claude Code, opencode or Codex | the agents installed and logged in |
 
@@ -137,6 +137,17 @@ Roughly in order of value.
 6. **Captured transcripts as fixtures**: keep a few real event streams per
    agent version in `Tests/PondsideBridgeTests/Fixtures`, so a format
    change shows up as a diff when they are refreshed.
+
+7. **The 2.26.0 corpus.** It parses losslessly with no recovered syntax,
+   but its fuzz finds two editor bugs, so CI still feeds the parser the
+   2.24.3 sources. (a) A markup command that takes only Scheme arguments,
+   unbraced, swallows the next bare note as markup text: in
+   `c^\markup \woodwind-diagram #'piccolo #'(…) d`, `d` is not an event
+   (graphical-and-text-woodwind-diagrams.ly). The parser needs to know
+   which markup commands take no markup argument. (b) In
+   accidental-glyphs-test.ily, deleting a note after
+   `\markup \accidental #alteration r2` inside `#{ … #}` changes other
+   notes' pitches. Fix both, then move CI's corpus to v2.26.0.
 
 UI code (`PondsideUI`) stays compile-checked only; keep logic out of it
 (the Agent Log's formatting lives in `AgentLogPresenter` for this reason).

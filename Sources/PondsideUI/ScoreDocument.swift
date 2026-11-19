@@ -156,6 +156,9 @@ final class ScoreDocument {
         didSet { if mockupRunning != oldValue { delegate?.documentStatusDidChange(self) } }
     }
 
+    /// A mockup is rendering: the one on disk is the previous engraving's.
+    var isRenderingMockup: Bool { mockupRunning }
+
     /// What runs in the background besides engraving, for the status bar.
     var activities: [String] {
         (mockupRunning ? ["Preparing playback…"] : []) + (mixRunning ? ["Rendering the mix..."] : [])

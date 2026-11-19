@@ -322,6 +322,7 @@ final class PondsideAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
             command("file.revert"),
             .separator(),
             command("file.exportPDF"),
+            command("file.exportMockup"),
             command("file.reveal"),
             .separator(),
             center.menuItem("file.close", action: #selector(NSWindow.performClose(_:))),

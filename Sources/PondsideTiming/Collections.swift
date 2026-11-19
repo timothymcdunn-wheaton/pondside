@@ -17,6 +17,9 @@ public enum Collections {
         public var staff: String = ""
         /// Where in its bar, in whole notes, when the dump knows it.
         public var measurePosition: Rational?
+        /// Where each note was written (Pondside's dump), for finding the
+        /// collection on the engraved page.
+        public var origins: [TimingLog.Row.Origin] = []
 
         public var pitchClasses: [Int] { Set(midi.map { (($0 % 12) + 12) % 12 }).sorted() }
     }
@@ -38,6 +41,7 @@ public enum Collections {
             guard case .collectionNote(let s, let midi, let index) = r.kind, s == staff else { continue }
             if index == 0 || marked.last?.moment != r.moment { marked.append(make(r)) }
             marked[marked.count - 1].midi.append(midi)
+            if let o = r.origin { marked[marked.count - 1].origins.append(o) }
         }
         if !marked.isEmpty { return marked.sorted { $0.moment < $1.moment } }
 

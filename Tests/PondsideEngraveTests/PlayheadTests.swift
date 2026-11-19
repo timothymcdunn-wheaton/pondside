@@ -73,6 +73,18 @@ final class PlayheadTests: XCTestCase {
         XCTAssertEqual(track.position(at: 2)?.bottom, 16)
     }
 
+    /// A high note's head, ledger lines above its staff, is nearer the
+    /// system above than its own staff's top: its staff decides.
+    func testAHighNoteBelongsToItsStaffsSystem() {
+        let systems: [ClosedRange<Double>] = [47...73, 83...108]
+        let staff = Staff(lineYs: [83, 84, 85, 86, 87], minX: 0, maxX: 100)
+        XCTAssertEqual(PlayheadTrack.system(of: staff, y: 78.5, among: systems, space: 1), 83...108)
+        // Without a staff: the nearest system, within six spaces.
+        XCTAssertEqual(PlayheadTrack.system(of: nil, y: 78.5, among: systems, space: 1), 83...108)
+        XCTAssertEqual(PlayheadTrack.system(of: nil, y: 75, among: systems, space: 1), 47...73)
+        XCTAssertNil(PlayheadTrack.system(of: nil, y: 130, among: systems, space: 1))
+    }
+
     func testStartingFromABarWaitsOnItsFirstNote() {
         let page = page(noteheads: [(20, 4, 5, "/score.ly"), (60, 4, 9, "/score.ly")])
         let track = PlayheadTrack(log: log([(.zero, 4, 5), (Rational(1, 4), 4, 9)]), pages: [page])

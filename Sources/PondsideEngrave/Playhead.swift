@@ -98,14 +98,25 @@ public struct PlayheadTrack: Sendable {
             let head = staff.flatMap { EngravedPage.notehead(among: graphics, space: $0.space) }
             let x = head?.bounds.midX ?? bounds.midX
             let y = head?.bounds.midY ?? centre.y
-            let band = info[index].systems.first {
-                ($0.lowerBound - 6 * space)...($0.upperBound + 6 * space) ~= y
-            }
+            let band = Self.system(of: staff, y: y, among: info[index].systems, space: space)
             let top = (band?.lowerBound ?? (staff?.top ?? y)) - 2 * space
             let bottom = (band?.upperBound ?? (staff?.bottom ?? y)) + 2 * space
             return (index, PlayheadPosition(page: index, x: x, top: top, bottom: bottom))
         }
         return nil
+    }
+
+    /// The system a note plays in: its staff's. A high note's head sits
+    /// ledger lines above its staff, within reach of the system above; the
+    /// first band "near" it took the head there and back between two notes
+    /// (as-the-wind3's fanned flute runs). Without a staff, the nearest
+    /// band within six spaces.
+    static func system(of staff: Staff?, y: Double, among systems: [ClosedRange<Double>], space: Double) -> ClosedRange<Double>? {
+        if let staff, let own = systems.first(where: { $0.contains((staff.top + staff.bottom) / 2) }) { return own }
+        func distance(_ band: ClosedRange<Double>) -> Double {
+            band.contains(y) ? 0 : min(abs(band.lowerBound - y), abs(band.upperBound - y))
+        }
+        return systems.filter { distance($0) <= 6 * space }.min { distance($0) < distance($1) }
     }
 
     /// LilyPond may report a relative path in the timing and an absolute one

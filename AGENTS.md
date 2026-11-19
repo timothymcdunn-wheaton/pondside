@@ -104,15 +104,18 @@ it stays portable and testable.
   run may have tested nothing about engraving. Check skipped tests before
   claiming success.
 - `PONDSIDE_CORPUS=/path/to/lilypond/sources` enables the corpus
-  round-trip/fuzz test (CI uses the 2.24.3 regression suite and snippets);
+  round-trip/fuzz test (CI uses the 2.24.3 regression suite and snippets
+  as parser input; the 2.26.0 ones hit two known editor bugs);
   it skips locally by default.
 - `PONDSIDE_ORACLE_SEED` seeds the engraving oracle fuzz test; the default
   is deterministic.
 - `Tests/Scores` is shared by path relative to `#filePath`, not through a
   test bundle. `Tests/PondsideEngraveTests/Fixtures` is copied via
   `.copy("Fixtures")` in `Package.swift`.
-- CI runs against LilyPond 2.24.3 and 2.26.0; daemon/settings/SVG behavior
-  differs between them, so don't assume one version.
+- Pondside supports LilyPond 2.26 only (the installer bundles 2.26.0) and
+  Linux CI engraves with 2.26.0. The graphics kit, front matter and
+  playback scores don't compile on 2.24; some code still handles 2.24's
+  daemon/settings/SVG differences, but nothing tests it.
 - There are no UI tests; `PondsideUI` is only compile-checked on macOS.
 
 ## Manual testing reference

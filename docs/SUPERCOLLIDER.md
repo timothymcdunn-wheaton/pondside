@@ -648,6 +648,22 @@ precompiled player so preparing a deployment from the packaged editor also
 requires no compiler. Each player uses an independent audio-server port so
 local testing does not reboot the editor's server.
 
+SuperCollider extensions travel inside the app (`PerformanceExtensions`).
+Preparation finds the package defining each class the patch and its
+dependencies use, in the user's and the system's Extensions and the
+include paths of the user's `sclang_conf.yaml` (quarks), skipping classes
+the bundled class library defines. It follows what those packages use in
+turn: sclang won't compile a class library with a missing class, so
+JoshUGens (for `PV_Freeze`) brings RMEQSuiteUGens (`RegaliaMitraEQ : RMEQ`).
+A package is the folder holding a `classes` folder, else a class file's
+own folder (`SC3plugins/DEINDUGens`). Classes, plugins and licences are
+copied to the app's `Extensions` (not help, examples or supernova builds),
+so they are in the published sources too. The player compiles only its
+class library and these, and starts scsynth with `ugenPluginsPath` set to
+its built-in plugins and these: the tested versions always run, and the
+performer's own extensions can't clash. A class reached only by name at
+run time (`\JPverb.asClass`) is not found; mention the class in the patch.
+
 On every launch, the player checks its bundled sound inventory against
 project resources in its writable Application Support project and shared
 sounds under SuperCollider's Application Support `sounds`. Existing regular
