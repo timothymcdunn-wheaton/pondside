@@ -75,7 +75,8 @@ Lexicon with its graphics kit and agent workflow are built. CI builds and tests 
   point-and-click disabled, then checks the output for local filesystem
   paths. The mockup exports as WAV or MP3, and the mix with electronics as
   WAV or MP3 (`⌥⌘E`), each the latest render in `renders/`; MP3 needs
-  `lame` or `ffmpeg`.
+  `lame` or `ffmpeg`. The save panel opens in the folder of the last export
+  (remembered by the app, not in the project), else beside the score.
 - **Mockup audio.** After each good engraving the app renders `score.wav`
   beside it in a separate process (`pondside mockup`: MuseScore with Muse
   Sounds when installed, else fluidsynth), for in-app audition and the

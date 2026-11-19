@@ -2898,14 +2898,34 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
 
     @objc func switchPane(_ sender: Any?) { run("pane.focusNext") }
 
+    static let exportDirectoryKey = "Pondside.lastExportDirectory"
+
+    /// Where the export panels open: the folder of the last export from any
+    /// score (an app setting, never written into the project), else the
+    /// score's folder.
+    private var exportDirectory: URL {
+        if let path = UserDefaults.standard.string(forKey: Self.exportDirectoryKey) {
+            var isDirectory: ObjCBool = false
+            if FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue {
+                return URL(fileURLWithPath: path, isDirectory: true)
+            }
+        }
+        return score.url.deletingLastPathComponent()
+    }
+
+    private static func rememberExportDirectory(of destination: URL) {
+        UserDefaults.standard.set(destination.deletingLastPathComponent().path, forKey: exportDirectoryKey)
+    }
+
     @objc func exportPDF(_ sender: Any?) {
         guard let window else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.pdf]
         panel.nameFieldStringValue = score.url.deletingPathExtension().lastPathComponent + ".pdf"
-        panel.directoryURL = score.url.deletingLastPathComponent()
+        panel.directoryURL = exportDirectory
         panel.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .OK, let dest = panel.url else { return }
+            Self.rememberExportDirectory(of: dest)
             Task { @MainActor in await self.runExport(to: dest) }
         }
     }
@@ -2945,11 +2965,12 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [format == .mp3 ? .mp3 : .wav]
         panel.nameFieldStringValue = name + "." + format.fileExtension
-        panel.directoryURL = score.url.deletingLastPathComponent()
+        panel.directoryURL = exportDirectory
         let stale = electronics ? score.mixProblem
             : score.isRenderingMockup ? "the newest is still rendering" : nil
         panel.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .OK, let dest = panel.url else { return }
+            Self.rememberExportDirectory(of: dest)
             Task { @MainActor in
                 self.statusBar.flash("Exporting \(dest.lastPathComponent)…")
                 do {
