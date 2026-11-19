@@ -2921,30 +2921,47 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
-    /// A copy of `renders/<name>.wav`, where the composer chooses.
-    private func exportMockup() {
+    /// Saves the mockup, or with `electronics` the mix, as `format`.
+    private func exportAudio(electronics: Bool, as format: AudioExport.Format) {
         guard let window else { return }
-        guard let source = mockupURL else {
-            statusBar.flash(score.isRenderingMockup ? "The mockup is still rendering: export it when it is ready"
-                                                    : "No mockup yet: it renders after each engraving (MuseScore or fluidsynth needed)")
+        guard let source = electronics ? mixURL : mockupURL else {
+            if !electronics {
+                statusBar.flash(score.isRenderingMockup ? "The mockup is still rendering: export it when it is ready"
+                                                        : "No mockup yet: it renders after each engraving (MuseScore or fluidsynth needed)")
+            } else if score.patchURL == nil {
+                statusBar.flash("No mix yet: the score has no Pondside patch (open the SuperCollider pane to start one)")
+            } else {
+                statusBar.flash("No mix yet" + (score.mixProblem.map { ": \($0)" } ?? ": it renders after each mockup (SuperCollider needed)"))
+            }
             NSSound.beep()
             return
         }
-        let stale = score.isRenderingMockup
+        if format == .mp3, AudioExport.findMP3Encoder() == nil {
+            statusBar.flash("MP3 export needs LAME or ffmpeg: brew install lame")
+            NSSound.beep()
+            return
+        }
+        let name = score.url.deletingPathExtension().lastPathComponent + (electronics ? " (with electronics)" : " (mockup)")
         let panel = NSSavePanel()
-        panel.allowedContentTypes = [.wav]
-        panel.nameFieldStringValue = score.url.deletingPathExtension().lastPathComponent + ".wav"
+        panel.allowedContentTypes = [format == .mp3 ? .mp3 : .wav]
+        panel.nameFieldStringValue = name + "." + format.fileExtension
         panel.directoryURL = score.url.deletingLastPathComponent()
+        let stale = electronics ? score.mixProblem
+            : score.isRenderingMockup ? "the newest is still rendering" : nil
         panel.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .OK, let dest = panel.url else { return }
-            do {
-                // The panel asked before replacing a file.
-                if FileManager.default.fileExists(atPath: dest.path) { try FileManager.default.removeItem(at: dest) }
-                try FileManager.default.copyItem(at: source, to: dest)
-                self.statusBar.flash("Exported \(dest.lastPathComponent)"
-                                     + (stale ? " — the previous mockup: the newest is still rendering" : ""))
-            } catch {
-                NSAlert(error: error).beginSheetModal(for: window)
+            Task { @MainActor in
+                self.statusBar.flash("Exporting \(dest.lastPathComponent)…")
+                do {
+                    try await AudioExport.export(source, to: dest, format: format)
+                    self.statusBar.flash("Exported \(dest.lastPathComponent)"
+                        + (stale.map { " — from the last \(electronics ? "mix" : "mockup") that rendered (\($0))" } ?? ""))
+                } catch {
+                    let alert = NSAlert()
+                    alert.messageText = "Couldn't export \(dest.lastPathComponent)"
+                    alert.informativeText = "\(error)"
+                    _ = await alert.beginSheetModal(for: window)
+                }
             }
         }
     }
@@ -3588,9 +3605,12 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         let editor = ScoreEditor(tree)
         switch id.rawValue {
         case "file.exportPDF": exportPDF(nil)
-        case "file.exportMockup": exportMockup()
+        case "file.exportMockup": exportAudio(electronics: false, as: .wav)
         case "view.collectionIndexes": toggleAnnotation(Self.collectionIndexesKey, shown: "Collection indexes shown: ec[i] is ~ec[i] in the patch", hidden: "Collection indexes hidden")
         case "view.cueTimes": toggleAnnotation(Self.cueTimesKey, shown: "Cue times shown, as in the mockup", hidden: "Cue times hidden")
+        case "file.exportMockupMP3": exportAudio(electronics: false, as: .mp3)
+        case "file.exportMixWAV": exportAudio(electronics: true, as: .wav)
+        case "file.exportMixMP3": exportAudio(electronics: true, as: .mp3)
         case "file.reveal": revealInFinder(nil)
         case "file.migratePatch": offerPatchMigration(asked: true)
         case "file.migrateScore": runScoreMigration()

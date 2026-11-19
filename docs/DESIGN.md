@@ -1847,7 +1847,7 @@ score order (`~collectionsOn[staff][i]`, so `~ec[i]` for the patch's
 `~ec`; with collections on several staves, a staff other than `elecUp` is
 named, `elecDown[2]`), and each cue's mockup time (`1:04.9`) over its box.
 Both hang on the glyphs linked to the `cnote`/cue rows' source positions,
-from the latest timing (the mockup's, once rendered). File › Export Mockup
+from the latest timing (the mockup's, once rendered). File › Export › Export Mockup
 as WAV… (⌘⌥E) copies `renders/<name>.wav`.
 
 ### Not built
