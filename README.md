@@ -73,8 +73,9 @@ Lexicon with its graphics kit and agent workflow are built. CI builds and tests 
   terminal pane finds the server with no setup. See [docs/API.md](docs/API.md).
 - **Export.** File ▸ Export holds every export. `⌘E` exports a PDF with
   point-and-click disabled, then checks the output for local filesystem
-  paths. The mockup exports as WAV (`⌥⌘E`) or MP3, and the mix with electronics as WAV or
-  MP3 (each the latest render in `renders/`; MP3 needs `lame` or `ffmpeg`).
+  paths. The mockup exports as WAV or MP3, and the mix with electronics as
+  WAV or MP3 (`⌥⌘E`), each the latest render in `renders/`; MP3 needs
+  `lame` or `ffmpeg`.
 - **Mockup audio.** After each good engraving the app renders `score.wav`
   beside it in a separate process (`pondside mockup`: MuseScore with Muse
   Sounds when installed, else fluidsynth), for in-app audition and the

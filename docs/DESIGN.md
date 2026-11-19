@@ -1848,7 +1848,7 @@ score order (`~collectionsOn[staff][i]`, so `~ec[i]` for the patch's
 named, `elecDown[2]`), and each cue's mockup time (`1:04.9`) over its box.
 Both hang on the glyphs linked to the `cnote`/cue rows' source positions,
 from the latest timing (the mockup's, once rendered). File › Export › Export Mockup
-as WAV… (⌘⌥E) copies `renders/<name>.wav`.
+as WAV… (chord `fv`) copies `renders/<name>.wav`.
 
 ### Not built
 
