@@ -301,6 +301,26 @@
                                          (ly:grob-relative-coordinate h col X)))
                       heads)))))
 
+% Each answer above depends on its grob alone and is asked for many times
+% (every head of a row measures the heads before it; the stem's extent draws
+% every head), so it is worked out once per grob. Interpreted Scheme makes
+% the repetition expensive: about a third of a collection-heavy score's layout.
+#(define pondside-collection-unset (list 'unset))
+#(define-macro (pondside-collection-once! name)
+   `(let ((compute ,name) (known (make-weak-key-hash-table)))
+      (set! ,name
+            (lambda (grob)
+              (let ((v (hashq-ref known grob pondside-collection-unset)))
+                (if (eq? v pondside-collection-unset)
+                    (let ((v (compute grob))) (hashq-set! known grob v) v)
+                    v))))))
+#(pondside-collection-once! pondside-collection-accidental)
+#(pondside-collection-once! pondside-collection-plain-head)
+#(pondside-collection-once! pondside-collection-heads-of)
+#(pondside-collection-once! pondside-collection-start)
+#(pondside-collection-once! pondside-collection-head-x)
+#(pondside-collection-once! pondside-collection-head-stencil)
+
 pondsideCollectionVoice = \with {
   nullAccidentals = ##t
   \override NoteColumn.ignore-collision = ##t
