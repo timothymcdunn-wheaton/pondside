@@ -46,6 +46,39 @@ final class MarkKeyTests: XCTestCase {
         XCTAssertEqual(try cycle("add.tremolo", "{ c'4. d' }", events: [1]).0, "{ c'4. d':32 }")
     }
 
+    func testNoteheadKeyCyclesThroughContemporaryHeadsThenNormal() throws {
+        var text = "{ c'4 d'4 }"
+        var styles: [String] = []
+        for _ in 0..<NotationMarks.noteheads.count {
+            text = try cycle("add.notehead", text).0
+            styles.append(text)
+        }
+        XCTAssertEqual(styles.first, "{ \\tweak NoteHead.style #'cross c'4 d'4 }")
+        XCTAssertEqual(styles[5], "{ \\tweak NoteHead.style #'do \\tweak NoteHead.rotation #'(180 0 0) c'4 d'4 }")
+        XCTAssertEqual(styles.last, "{ \\tweak NoteHead.style #'la c'4 d'4 }")
+        let (normal, variant) = try cycle("add.notehead", text)
+        XCTAssertEqual(normal, "{ c'4 d'4 }")
+        XCTAssertNil(variant)
+        // Every member of a chord, and a style typed by hand is replaced.
+        XCTAssertEqual(try cycle("add.notehead", "{ <c' e'>2 \\tweak NoteHead.style #'diamond g'4 }", events: [0, 1]).0,
+                       "{ <\\tweak NoteHead.style #'cross c' \\tweak NoteHead.style #'cross e'>2 \\tweak NoteHead.style #'cross g'4 }")
+        // The tweak leaves relative octaves alone, and rests take no head.
+        let tree = SyntaxTree("\\relative { c'4 \\tweak NoteHead.style #'cross g'4 }")
+        XCTAssertEqual(tree.notes.last?.absolute.octave, SyntaxTree("\\relative { c'4 g'4 }").notes.last?.absolute.octave)
+        XCTAssertNil(ScoreEditor(SyntaxTree("{ r4 }")).cycle(NotationMarks.mark("add.notehead")!, events: [0]))
+    }
+
+    func testNoteheadsReachTheLens() throws {
+        let text = "{ \\tweak NoteHead.style #'cross c'4 <c' \\tweak NoteHead.style #'harmonic f'>4 \\tweak NoteHead.style #'do \\tweak NoteHead.rotation #'(180 0 0) d'2 }"
+        let xml = try XCTUnwrap(LensScoreBuilder.build(tree: SyntaxTree(text), selection: 32..<33)).xml
+        XCTAssertTrue(xml.contains("<notehead>x</notehead>"), xml)
+        XCTAssertTrue(xml.contains("<notehead filled=\"no\">diamond</notehead>"), xml)
+        XCTAssertTrue(xml.contains("<notehead>inverted triangle</notehead>"), xml)
+        let mark = try XCTUnwrap(NotationMarks.mark("add.notehead"))
+        XCTAssertEqual(mark.ghost(4, durationLog: 1)?.glyph, "\u{E0BD}", "a half note's triangle is hollow")
+        XCTAssertEqual(mark.ghost(nil, durationLog: 2)?.placement, .head)
+    }
+
     func testCaesuraAndSyncLineToggle() throws {
         let (added, _) = try cycle("add.caesura", "{ c'4 d'4 }")
         XCTAssertEqual(added, "{ c'4 \\caesura d'4 }")

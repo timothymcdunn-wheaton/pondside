@@ -271,6 +271,7 @@ struct MusicXMLLensWriter {
             out += "<voice>\(voice + 1)</voice>\(event.isCollection && !timed ? "<type>quarter</type>" : common.type)"
             if let accidental { out += "<accidental>\(accidental)</accidental>" }
             out += event.isCollection ? "<stem>none</stem>" : common.modification
+            if !event.isCollection, let head = notehead(noteIndex) { out += head }
             var tied = ""
             if tiedIn { tied += "<tied type=\"stop\"/>" }
             if tieStarts { tied += "<tied type=\"start\"/>" }
@@ -284,6 +285,26 @@ struct MusicXMLLensWriter {
         }
         state.ties = nextTies
         return out
+    }
+
+    /// A notehead the `x` key (or a hand-typed `NoteHead.style` tweak) set.
+    private func notehead(_ noteIndex: Int) -> String? {
+        guard let found = ScoreEditor(tree).noteheadTweak(beforeNote: noteIndex, texts: NotationMarks.noteheads.map(\.text))
+        else { return nil }
+        let text = tree.string(found.range)
+        guard let word = text.split(separator: " ").first(where: { $0.hasPrefix("#'") }) else { return nil }
+        let style = word.dropFirst(2).prefix { $0.isLetter || $0 == "-" }
+        switch style {
+        case "cross": return "<notehead>x</notehead>"
+        case "xcircle": return "<notehead>circle-x</notehead>"
+        case "harmonic", "diamond": return "<notehead filled=\"no\">diamond</notehead>"
+        case "harmonic-black": return "<notehead filled=\"yes\">diamond</notehead>"
+        case "harmonic-mixed": return "<notehead>diamond</notehead>"
+        case "do", "triangle": return text.split(separator: " ").contains("NoteHead.rotation") ? "<notehead>inverted triangle</notehead>" : "<notehead>triangle</notehead>"
+        case "slash": return "<notehead>slash</notehead>"
+        case "la": return "<notehead>square</notehead>"
+        default: return nil
+        }
     }
 
     /// The duration, type and tuplet ratio every note and rest of an event shares.

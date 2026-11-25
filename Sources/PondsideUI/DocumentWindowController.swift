@@ -2592,14 +2592,21 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         var marked = Set(events).filter { tree.events[$0].isPitched || (mark.onRests && tree.events[$0].acceptsNoteEntry) }.sorted()
         if mark.kind == .caesura { marked = Array(marked.suffix(1)) }
         let notes = marked.map { engravedPositions(tree.events[$0].range) }
+        let logs = marked.map { tree.events[$0].effectiveDuration.log }
         let gone = removedPositions(result.edit)
         let path = activeFile.url.path, before = activeFile.text
         // A caesura takes no time: it never grows an unmetered bar.
         apply(result.edit, collection: mark.kind == .caesura)
         if activeFile.text != before {
             canvas.provisionalHide(gone, path: path)
-            let ghost = result.variant.flatMap { mark.ghost($0) }
-            for positions in notes { canvas.provisionalMark(positions, path: path, ghost: ghost) }
+            for (log, positions) in zip(logs, notes) {
+                // A notehead's ghost follows the note value (hollow on long
+                // notes), and the normal head stands in when the family ends.
+                let ghost = mark.kind == .notehead
+                    ? mark.ghost(result.variant, durationLog: log)
+                    : result.variant.flatMap { mark.ghost($0) }
+                canvas.provisionalMark(positions, path: path, ghost: ghost)
+            }
         }
         let key = ScoreKeys.label(mark.key)
         let names = mark.variants.map(\.name)

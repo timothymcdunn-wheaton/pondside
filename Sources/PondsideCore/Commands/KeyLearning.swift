@@ -103,7 +103,7 @@ public enum ScoreHints {
                     Hint("'", "staccato", "add.staccato"), Hint("v", "accent", "add.accent"), Hint("\\", "dynamic", "add.dynamic"),
                     Hint("u", "fermata", "add.fermata"), Hint("/", "caesura", "add.caesura"), Hint("\"", "tenuto", "add.tenuto"),
                     Hint("o", "harmonic", "add.harmonic"), Hint("n", "bowing", "add.bowing"), Hint("w", "trill", "add.ornament"),
-                    Hint("z", "tremolo", "add.tremolo"), Hint("⇧G", "glissando", "add.glissando"), Hint("⇧S", "sync line", "add.syncLine")]
+                    Hint("z", "tremolo", "add.tremolo"), Hint("x", "notehead", "add.notehead"), Hint("⇧G", "glissando", "add.glissando"), Hint("⇧S", "sync line", "add.syncLine")]
         case .rest:
             return [Hint("a–g", "add after", "add.note"), Hint("1 2 4 8", "duration", "edit.duration"), Hint("u", "fermata", "add.fermata"),
                     Hint("/", "caesura", "add.caesura"), Hint("⌫", "delete", "edit.delete")]

@@ -106,7 +106,7 @@ public enum ScoreKeys {
 /// | `<` `>` | crescendo / decrescendo hairpin over the selection |
 /// | `\mf dolce⏎` | expression: dynamics (any p's or f's, mp, mf, sfz…) and words, space separated; ⇥ completes a phrase |
 /// | `\trill⏎` | any post-event command, typed as in LilyPond |
-/// | `' " v u / o + n w z l ⇧G ⇧W` | marks; again cycles the family's variants, then removes it (`NotationMarks`) |
+/// | `' " v u / o + n w z x l ⇧G ⇧W` | marks; again cycles the family's variants, then removes it (`NotationMarks`) |
 /// | `t` `⇧C` `⇧M` `⇧K` `⇧T` `⇧X` `⇧D` `⇧B` `⇧A` `⇧F` `⇧S` `⇧N` `⇧E` `⇧H` | catalog commands (`ScoreKeys`) |
 /// | `⌘←` `⌘→` | first / last note |
 /// | `⌫` | delete · `⎋` cancel / deselect / disarm · `⏎` system break |

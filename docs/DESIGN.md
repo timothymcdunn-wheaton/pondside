@@ -2298,6 +2298,7 @@ short fermata"):
 | `n` | down-bow → up-bow |
 | `w` | trill → mordent → prall → turn |
 | `z` | tremolo, 3 → 2 → 1 strokes (`:N` from the note value) |
+| `x` | notehead: × → circled × → white diamond → black diamond → triangle (highest note) → inverted triangle (lowest) → slash → square → normal |
 | `l` | l.v. · `⇧G` glissando · `⇧W` arpeggio |
 
 **Score keys** (`ScoreKeys`). `t` tuplet. The ⇧ layer opens what its letter
@@ -2334,7 +2335,8 @@ before LilyPond answers:
   Each mark is its SMuFL glyph in Bravura (`MarkGhost`), or its words
   (l.v., gliss.): above the note, on the stem for tremolo strokes, after
   the note for caesuras and breath marks. Pressing the key again swaps the
-  ghost. Whatever the edit takes out of the source leaves the page at
+  ghost. A notehead's ghost replaces the engraved head, hollow on half and
+  whole notes as LilyPond draws it. Whatever the edit takes out of the source leaves the page at
   once (`provisionalHide`). ⇧B, ⇧A, ⇧F and ⇧S draw a ghost box, arrow,
   time-field bracket and dotted sync line from the selected notes' glyphs.
   A mark typed as LilyPond after `\` (`\fermata⏎`, `^.`) gets the same
@@ -2345,6 +2347,18 @@ before LilyPond answers:
   trills, mordents, turns or single-note tremolos, and the graphics are
   Lexicon entries it cannot draw. For those, the page ghost is the
   preview.
+
+**Noteheads (2026-11-25).** `x` is one more mark family, for the heads
+of extended techniques. Each head is LilyPond's own style, written as
+`\tweak NoteHead.style #'cross` straight before the note's name: it
+changes that note alone (a tie's second note keeps its head), a chord can
+mix shapes (a touched harmonic's diamond over the stopped note), and
+nothing is included, so the project still engraves without Pondside (§0).
+The inverted triangle is the triangle (`#'do`) with a second tweak,
+`NoteHead.rotation #'(180 0 0)`. The key also replaces a `NoteHead.style`
+tweak typed by hand, and the lens writes each head as MusicXML's
+`<notehead>`. Passages of one head (`\override NoteHead.style`) stay
+LilyPond typed in the source; the legend does not list `\tweak`s yet.
 
 ## 17. Discontiguous selection
 
