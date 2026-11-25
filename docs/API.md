@@ -263,6 +263,12 @@ appears in the status bar. Restore the contract in the buffer to resume saving.
 
 Ordinary note entry checks explicit measure durations;
 function-generated timing is checked by normal background engraving.
+A bar whose only unreadable commands are music functions without a music
+argument (`\playTempo 120`, `#(define-music-function (bpm) (number?) …)`;
+`TimelessCommands.musicFree`) is still checked from its written notes: such
+a call can add time but can't shorten or absorb the notes around it, so
+notes that already exceed the meter are refused, and notes that exactly fill
+it make the bar full.
 At the end of a full metered measure, entry starts the next measure of the
 same voice when available, and checks that destination measure. Overflow
 and too-short meters are blocked with feedback in the lens,

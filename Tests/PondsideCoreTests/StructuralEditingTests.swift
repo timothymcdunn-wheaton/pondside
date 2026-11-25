@@ -214,6 +214,42 @@ final class StructuralEditingTests: XCTestCase {
         XCTAssertEqual(StructuralEditing.nextMeasureForEntry(after: rest, in: rests[1].tree, root: rests[0].tree)?.name, "pondsideBarB")
     }
 
+    /// A bar with `\playTempo` (a function that takes no music) is still
+    /// checked from its written notes: a note past a full bar goes to the
+    /// next one, and an edit that overfills it is refused.
+    func testBarsWithMusicFreeFunctionsAreCheckedFromTheirWrittenNotes() throws {
+        let defs = SyntaxTree(#"""
+        playTempo =
+        #(define-music-function (bpm) (number?) #{ \tempo 4 = #bpm #})
+        feather =
+        #(define-music-function (n music) (number? ly:music?) music)
+        """#)
+        let musicFree = TimelessCommands.musicFree(in: [defs])
+        let timeless = TimelessCommands.names(in: [defs])
+        var files = try managed("flute = { c'1 | s1 }\nelectronics = { s1 | s1 }")
+        let first = StructuralEditing.measures(in: files[1].tree)[0]
+        files[1].tree = SyntaxTree([TextEdit(first.body, #"\playTempo 60 c'2 \playTempo #45/2 \absolute { d'2 }"#)].apply(to: files[1].tree.text))
+        let before = files[1].tree
+        let last = try XCTUnwrap(before.events.indices.last { before.events[$0].kind == .note })
+        XCTAssertTrue(StructuralEditing.needsInterpreter(in: before, body: StructuralEditing.measures(in: before)[0].body, timeless: timeless))
+        XCTAssertNil(StructuralEditing.nextMeasureForEntry(after: last, in: before, root: files[0].tree, timeless: timeless))
+        let next = try XCTUnwrap(StructuralEditing.nextMeasureForEntry(after: last, in: before, root: files[0].tree,
+                                                                      timeless: timeless, musicFree: musicFree))
+        XCTAssertEqual(next.name, "pondsideBarB")
+        let inside = try XCTUnwrap(ScoreEditor(before).insert(step: 2, after: last, duration: .quarter))
+        let overflow = SyntaxTree(inside.edits.apply(to: before.text))
+        XCTAssertThrowsError(try StructuralEditing.verifyContentEdit(in: "part.ily", before: before, proposed: overflow, root: files[0].tree,
+                                                                     timeless: timeless, musicFree: musicFree))
+        let onward = try XCTUnwrap(ScoreEditor(before).insert(step: 2, after: last, duration: .quarter, insertionAt: next.body.lowerBound))
+        try StructuralEditing.verifyContentEdit(in: "part.ily", before: before, proposed: SyntaxTree(onward.edits.apply(to: before.text)),
+                                                root: files[0].tree, timeless: timeless, musicFree: musicFree)
+        // A function with a music argument may change its notes' length:
+        // that bar is left to LilyPond, as before.
+        let wrapped = SyntaxTree([TextEdit(StructuralEditing.measures(in: before)[0].body, #"\feather 2 { c'1 d'1 }"#)].apply(to: before.text))
+        try StructuralEditing.verifyContentEdit(in: "part.ily", before: before, proposed: wrapped, root: files[0].tree,
+                                                timeless: timeless, musicFree: musicFree)
+    }
+
     func testLocalNoteCheckIgnoresUneditedMeasuresAndBlocksOverflow() throws {
         let files = try managed()
         let original = files[1].tree

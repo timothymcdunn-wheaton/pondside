@@ -1276,7 +1276,11 @@ Note entry does not invoke migration or a blocking interpreter compile. Opaque t
 during normal background engraving. Custom commands the score defines as
 taking no time, and Scheme that only sets values, are not opaque
 (`TimelessCommands`, docs/API.md); the window caches that set per parse of
-the score's files. Unmetered changes update the shared
+the score's files. Nor are music functions without a music argument
+(`\playTempo 120`) for the overflow check: the written notes are a lower
+bound on such a bar's length (`StructuralEditing.writtenLowerBound`), so
+an entry that pushes them past the meter is refused, and a bar they fill
+sends entry on to the next one, at the cost of the same one-bar scan. Unmetered changes update the shared
 length and preserve enough room for other voices' music. At a completed
 metered bar's final event, entry continues at the next wrapper in that voice.
 A meter shortened in a bar whose music comes from functions (`\showStaff`,
