@@ -342,6 +342,27 @@ final class LegendScanTests: XCTestCase {
         XCTAssert(found.first { $0.id == "startBox" }!.example.hasPrefix("\\null %"))
     }
 
+    /// The heads the `x` key writes are legend rows: one per shape, however
+    /// many the score uses, with the note they are on as the example.
+    func testNoteheadsAreLegendSymbols() throws {
+        let heads = ["cross", "xcircle", "harmonic", "harmonic-black", "do", "slash", "la"]
+        var music = heads.map { "\\tweak NoteHead.style #'\($0) d''4" }.joined(separator: " ")
+        music += " <c' \\tweak NoteHead.style #'cross g'>2 \\tweak NoteHead.style #'do \\tweak NoteHead.rotation #'(180 0 0) c4"
+        music += " \\override NoteHead.style = #'cross e'4 \\revert NoteHead.style d'4 -\\tweak style #'dashed-line \\startTextSpan"
+        let root = "\\score { \\new Staff \\with { instrumentName = \"Violin\" } { \(music) } }"
+        let found = LegendScan.candidates(files: [root])
+        XCTAssertEqual(found.map(\.id), heads.map { "notehead-" + $0 } + ["notehead-do-inverted"])
+        let cross = try XCTUnwrap(found.first)
+        XCTAssertEqual(cross.uses, 3)
+        XCTAssertEqual(cross.title, "X notehead")
+        XCTAssertEqual(cross.invocation, "\\tweak NoteHead.style #'cross")
+        XCTAssert(cross.example.contains("\\cadenzaOn \\tweak NoteHead.style #'cross d''4 }"), cross.example)
+        let low = try XCTUnwrap(found.last)
+        XCTAssertEqual(low.title, "Inverted triangle notehead")
+        XCTAssertEqual(low.text, "The lowest note possible.")
+        XCTAssert(low.example.contains("#'(180 0 0) c4 }"), low.example)
+    }
+
     func testPredicates() {
         XCTAssertEqual(Definitions.predicates("(define-event-function (text duration) (markup? markup?) #{ #})"), ["markup?", "markup?"])
         XCTAssertEqual(Definitions.predicates("(define-music-function (n music)\n (index? ly:music?) music)"), ["index?", "ly:music?"])
