@@ -3161,7 +3161,8 @@ extension DocumentWindowController: ScoreCanvasDelegate {
                     return
                 }
                 if let mark = scoreEditor.mark(at: offset) {
-                    selectMark(mark.range, event: mark.event, name: mark.name, toggling: toggling && mark.kind == .dynamic)
+                    selectMark(mark.range, event: mark.event, name: mark.name, toggling: toggling && mark.kind == .dynamic,
+                               editsText: mark.kind == .dynamic || mark.kind == .text)
                     window?.makeFirstResponder(canvas)
                     return
                 }
@@ -3275,7 +3276,7 @@ extension DocumentWindowController: ScoreCanvasDelegate {
     }
 
     /// Selects one mark by its source; the page outlines its grob.
-    private func selectMark(_ range: Range<Int>, event: Int?, name: String, toggling: Bool = false) {
+    private func selectMark(_ range: Range<Int>, event: Int?, name: String, toggling: Bool = false, editsText: Bool = false) {
         enteringNotes = false
         if toggling { toggleSelection(range) } else { setSelection(utf8: range) }
         if let event { lensSelectionAnchor = event }
@@ -3284,8 +3285,19 @@ extension DocumentWindowController: ScoreCanvasDelegate {
             let count = selectedDynamics().count
             statusBar.flash(count == 0 ? "Dynamic deselected" : "\(count) dynamic\(count == 1 ? "" : "s") selected · ⌫ deletes")
         } else {
-            statusBar.flash("\(name) selected · ⌫ deletes it")
+            statusBar.flash("\(name) selected · ⌫ deletes it\(editsText ? " · double-click edits its words" : "")")
         }
+    }
+
+    func canvas(_ canvas: ScoreCanvasView, didDoubleClick link: PointAndClickLocation) {
+        if hasPendingNoteInput {
+            afterNoteInput { [weak self] in self?.canvas(canvas, didDoubleClick: link) }
+            return
+        }
+        guard !isGraphicLink(link), let file = score.file(for: link.path), file === activeFile,
+              let offset = currentOffset(of: link), let mark = ScoreEditor(tree).mark(at: offset),
+              mark.kind == .dynamic || mark.kind == .text else { return }
+        editMarkText(mark)
     }
 
     func canvas(_ canvas: ScoreCanvasView, didClickGraphic link: PointAndClickLocation) {
@@ -6443,6 +6455,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
     /// A picker of presets that also takes what was typed, when `custom`
     /// can make a value of it ("7/8", "4 = 96", any words).
     private func showEntryPicker(placeholder: String, presets: [(title: String, value: String, detail: String?)],
+                                 text: String = "",
                                  custom: @escaping (String) -> String?, choose: @escaping (String) -> Void) {
         guard let window else { return }
         let values = Box<[String]>([])
@@ -6468,7 +6481,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
             guard values.value.indices.contains(i) else { return }
             choose(values.value[i])
         })
-        panel.present(over: window)
+        panel.present(over: window, text: text)
     }
 
     private func applyCommand(_ command: String, events: [Int], name: String) {
@@ -7130,6 +7143,31 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         setSelections(made.map(\.command))
         window?.makeFirstResponder(canvas)
         statusBar.flash("Pasted cues " + placed.labels.joined(separator: ", ") + (placed.snapped ? " · placed at note endings" : ""))
+    }
+
+    /// A double-clicked dynamic, expression or text: its words in the
+    /// entry field, written back in place of the mark's own (a text keeps
+    /// its markup commands; a dynamic is rewritten as `\\` typing writes it).
+    private func editMarkText(_ mark: ScoreEditor.Mark) {
+        guard let words = ScoreEditor(tree).editableText(of: mark) else {
+            statusBar.flash("\(mark.name): its words are formatted in pieces · ⇧E edits it in the source")
+            return
+        }
+        let dynamic = mark.kind == .dynamic
+        let presets = (dynamic ? Self.dynamics + Expression.vocabulary : Expression.vocabulary)
+            .map { (title: $0, value: $0, detail: nil as String?) }
+        let placeholder = dynamic ? "Expression — dynamics and words: mf, pppp, mf dolce, poco f · empty deletes it"
+            : "Text — any words · empty deletes it"
+        let before = activeFile.text
+        showEntryPicker(placeholder: placeholder, presets: presets, text: words,
+                        custom: { dynamic && Expression.postEvent($0) == nil ? nil : $0 }) { [weak self] typed in
+            guard let self, self.activeFile.text == before else {
+                self?.statusBar.flash("The score changed while editing · double-click the mark again")
+                return
+            }
+            guard let edit = ScoreEditor(self.tree).replaceText(of: mark, with: typed) else { return }
+            self.apply(edit)
+        }
     }
 
     /// The menu's way to the `\\mf dolce⏎` expression typed in the score.

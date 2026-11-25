@@ -525,6 +525,133 @@ public struct ScoreEditor: Sendable {
             selectionAnchors: anchorsAfter(edits, events: marks.map(\.event).sorted()))
     }
 
+    // MARK: Editing a mark's words
+
+    /// The words a dynamic, expression or text mark shows, as they would
+    /// be typed to change them (`mf dolce`, `sul pont.`), for a double
+    /// click on it; nil for any other mark, or for a text whose words are
+    /// interleaved with markup commands.
+    public func editableText(of mark: Mark) -> String? {
+        switch mark.kind {
+        case .dynamic:
+            let c = core(of: mark.range)
+            if let elements = Expression.elements(of: c) { return Expression.display(elements) }
+            return Self.dynamics.contains(c) ? String(c.dropFirst()) : nil
+        case .text:
+            return markupWords(in: mark.range)?.text
+        default:
+            return nil
+        }
+    }
+
+    /// The mark with its words replaced by `typed`: a dynamic or expression
+    /// is written again as `\` typing writes it (keeping its `^`/`_`); a
+    /// text keeps its markup commands around the new words. Empty words
+    /// delete the mark. Nil when nothing changes or the mark is not
+    /// editable as text.
+    public func replaceText(of mark: Mark, with typed: String) -> ScoreEdit? {
+        let words = typed.split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "\n" }).joined(separator: " ")
+        guard let old = editableText(of: mark) else { return nil }
+        if words.isEmpty { return removeMark(at: mark.range.lowerBound) }
+        guard words != old else { return nil }
+        let edit: TextEdit
+        switch mark.kind {
+        case .dynamic:
+            let first = tree.bytes[mark.range.lowerBound]
+            let direction: Character? = first == UInt8(ascii: "^") ? "^" : first == UInt8(ascii: "_") ? "_" : nil
+            guard let text = Expression.postEvent(words, direction: direction) else { return nil }
+            let separate = isWordByte(text.utf8.last) && isWordByte(at: mark.range.upperBound)
+            edit = TextEdit(mark.range, separate ? text + " " : text)
+        case .text:
+            guard let run = markupWords(in: mark.range) else { return nil }
+            edit = TextEdit(run.range, Expression.quoted(words))
+        default:
+            return nil
+        }
+        let name = mark.kind == .dynamic ? "Edit Expression" : "Edit Text"
+        return ScoreEdit(name: name, edits: [edit], selectionAnchors: anchorsAfter([edit], events: [mark.event]))
+    }
+
+    /// The words of a text mark (`^"dolce"`, `^\markup \italic "sul pont."`,
+    /// `-\markup { \bold molto espr. }`): one run of strings and bare words,
+    /// after any commands and braces, and its byte range. Nil when a
+    /// command, Scheme argument or brace opens after the first word (the
+    /// words are formatted piecemeal: `\markup { a \flat }`).
+    func markupWords(in r: Range<Int>) -> (range: Range<Int>, text: String)? {
+        let b = tree.bytes
+        let end = min(r.upperBound, b.count)
+        var i = r.lowerBound
+        if i < end, [UInt8(ascii: "-"), UInt8(ascii: "^"), UInt8(ascii: "_")].contains(b[i]) { i += 1 }
+        let markup = Array("\\markup".utf8)
+        if i + markup.count <= end, Array(b[i..<i + markup.count]) == markup {
+            i += markup.count
+            // `\markuplist` and the like are not plain text.
+            if i < end, Lexer.isLetter(b[i]) { return nil }
+        } else if i >= end || b[i] != UInt8(ascii: "\"") {
+            return nil
+        }
+        func isSpace(_ c: UInt8) -> Bool { c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D }
+        /// Past a string starting at `j` (its `"`), and its contents unescaped.
+        func string(from j: Int) -> (end: Int, value: [UInt8])? {
+            var k = j + 1
+            var value: [UInt8] = []
+            while k < end, b[k] != UInt8(ascii: "\"") {
+                if b[k] == UInt8(ascii: "\\"), k + 1 < end { k += 1 }
+                value.append(b[k]); k += 1
+            }
+            return k < end ? (k + 1, value) : nil
+        }
+        var words: [(range: Range<Int>, value: [UInt8])] = []
+        while i < end {
+            let c = b[i]
+            if isSpace(c) { i += 1; continue }
+            if c == UInt8(ascii: "}") { i += 1; continue }
+            if c == UInt8(ascii: "{") {
+                guard words.isEmpty else { return nil }
+                i += 1; continue
+            }
+            if c == UInt8(ascii: "\\") {
+                guard words.isEmpty else { return nil }
+                i += 1
+                while i < end, Lexer.isLetter(b[i]) || b[i] == UInt8(ascii: "-") { i += 1 }
+                continue
+            }
+            if c == UInt8(ascii: "#") {
+                guard words.isEmpty else { return nil }
+                i += 1
+                while i < end, b[i] == UInt8(ascii: "'") || b[i] == UInt8(ascii: "`") { i += 1 }
+                if i < end, b[i] == UInt8(ascii: "(") {
+                    var depth = 0
+                    while i < end {
+                        if b[i] == UInt8(ascii: "\"") { guard let s = string(from: i) else { return nil }; i = s.end; continue }
+                        if b[i] == UInt8(ascii: "(") { depth += 1 }
+                        if b[i] == UInt8(ascii: ")") { depth -= 1; if depth == 0 { i += 1; break } }
+                        i += 1
+                    }
+                } else if i < end, b[i] == UInt8(ascii: "\"") {
+                    guard let s = string(from: i) else { return nil }
+                    i = s.end
+                } else {
+                    while i < end, !isSpace(b[i]), b[i] != UInt8(ascii: "{"), b[i] != UInt8(ascii: "}") { i += 1 }
+                }
+                continue
+            }
+            if c == UInt8(ascii: "\"") {
+                guard let s = string(from: i) else { return nil }
+                words.append((i..<s.end, s.value))
+                i = s.end
+                continue
+            }
+            let start = i
+            while i < end, !isSpace(b[i]), ![UInt8(ascii: "{"), UInt8(ascii: "}"), UInt8(ascii: "\\"),
+                                             UInt8(ascii: "#"), UInt8(ascii: "\"")].contains(b[i]) { i += 1 }
+            words.append((start..<i, Array(b[start..<i])))
+        }
+        guard let first = words.first, let last = words.last else { return nil }
+        let text = words.map { String(decoding: $0.value, as: UTF8.self) }.joined(separator: " ")
+        return (first.range.lowerBound..<last.range.upperBound, text)
+    }
+
     /// The removal of one post-event, leaving neither a double space nor
     /// two tokens fused (`c4~8` must not become `c48`).
     func markRemoval(_ r: Range<Int>) -> TextEdit {
