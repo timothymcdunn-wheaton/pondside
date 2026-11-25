@@ -74,7 +74,8 @@ public enum LegendScan {
         let counts = Dictionary(grouping: result, by: \.command).mapValues(\.count)
         var merged: [String: Int] = [:]
         result = result.compactMap { c in
-            guard (counts[c.command] ?? 0) > LegendScan.maximumVariants else { return c }
+            // Each notehead is a symbol of its own, however many the score uses.
+            guard (counts[c.command] ?? 0) > LegendScan.maximumVariants, !c.id.hasPrefix("notehead-") else { return c }
             if let i = merged[c.command] {
                 _ = i
                 return nil
@@ -89,6 +90,19 @@ public enum LegendScan {
         }
         return result
     }
+
+    /// What each notehead of the `x` key (`NotationMarks.noteheads`) usually
+    /// asks, by its style; the user rewrites it for the piece.
+    static let noteheadMeanings: [String: String] = [
+        "cross": "Unpitched or percussive sound at about this pitch: key clicks, tongue or string noise, spoken.",
+        "xcircle": "A second unpitched sound, distinct from the X notehead.",
+        "harmonic": "Harmonic: touch the string lightly at this pitch; on winds, half pressure or an airy tone.",
+        "harmonic-black": "As the white diamond, on short notes, or a second kind of pressure (half-valve, muted).",
+        "do": "The highest note possible.",
+        "do-inverted": "The lowest note possible.",
+        "slash": "Improvise in the written rhythm.",
+        "la": "A special sound, as described in the performance notes.",
+    ]
 
     /// More values than this and a command's arguments are a parameter, not kinds of symbol.
     public static let maximumVariants = 4
@@ -337,11 +351,66 @@ struct Walker {
                 default:
                     break
                 }
+            } else if name == "tweak" || name == "override", let head = notehead(s, at: k) {
+                recordNotehead(file: f, at: k, head)
             } else if LegendScan.builtinSymbols.contains(name) {
                 record(file: f, at: k, name: name, definition: nil, arguments: [], argumentText: "", after: k + 1)
             }
             k += 1
         }
+    }
+
+    /// A notehead the `x` key writes (`\tweak NoteHead.style #'cross`, the
+    /// inverted triangle's two tweaks), or a passage of one typed as
+    /// `\override NoteHead.style = #'cross`: its style, the text as
+    /// written, and where the music after it starts.
+    func notehead(_ s: SetupScan, at k: Int) -> (style: String, text: String, end: Int)? {
+        let b = s.tree.bytes
+        let start = s.leaves[k].range.lowerBound
+        func starts(_ text: String) -> Bool {
+            let t = Array(text.utf8)
+            return start + t.count <= b.count && Array(b[start..<(start + t.count)]) == t
+        }
+        for v in NotationMarks.noteheads.sorted(by: { $0.text.utf8.count > $1.text.utf8.count }) where starts(v.text) {
+            let end = start + v.text.utf8.count
+            guard end >= b.count || !(Lexer.isLetter(b[end]) || b[end] == UInt8(ascii: "-")) else { continue }
+            var style = String(v.text.split(separator: " ")[2].dropFirst(2))
+            if v.text.contains("rotation") { style += "-inverted" }
+            return (style, v.text, end)
+        }
+        // Not a bare `\tweak style`: that is also a spanner's line style.
+        for prefix in ["\\tweak NoteHead.style #'", "\\override NoteHead.style = #'"] where starts(prefix) {
+            var end = start + prefix.utf8.count
+            while end < b.count, Lexer.isLetter(b[end]) || b[end] == UInt8(ascii: "-") { end += 1 }
+            let style = String(decoding: b[(start + prefix.utf8.count)..<end], as: UTF8.self)
+            guard !style.isEmpty, style != "default" else { return nil }
+            return (style, String(decoding: b[start..<end], as: UTF8.self), end)
+        }
+        return nil
+    }
+
+    /// One legend row per notehead style, its example the note it is on.
+    mutating func recordNotehead(file f: Int, at k: Int, _ head: (style: String, text: String, end: Int)) {
+        let id = "notehead-" + head.style
+        if let i = found.firstIndex(where: { $0.id == id }) {
+            found[i].uses += 1
+            return
+        }
+        let s = scans[f]
+        let offset = s.leaves[k].range.lowerBound
+        let words = head.text.split(separator: " ").map(String.init)
+        let known = NotationMarks.noteheads.first { $0.text == head.text }
+        let tweak = head.text.hasPrefix("\\override")
+            ? "\\tweak NoteHead.style #'\(head.style.hasSuffix("-inverted") ? "do" : head.style)" : head.text
+        let note = notes(s, from: head.end, count: 1).first ?? "c''4"
+        let styleTitle = Self.title(head.style, []) + " notehead"
+        // `#'triangle` typed by hand is not the key's triangle (`#'do`).
+        let title = known?.name ?? (NotationMarks.noteheads.contains { $0.name == styleTitle } ? "\(styleTitle) (\(head.style))" : styleTitle)
+        let score = "\\score { \\new Staff \\with { \\remove Time_signature_engraver } { \\cadenzaOn \(tweak) \(note) } "
+            + "\\layout { indent = 0 ragged-right = ##t line-width = 40\\mm } }"
+        found.append(LegendCandidate(id: id, command: String(words[0].dropFirst()), variant: Array(words.dropFirst()), title: title,
+                                     text: LegendScan.noteheadMeanings[head.style] ?? "", example: score, uses: 1, file: f,
+                                     line: s.line(of: offset), staff: staff, printed: true))
     }
 
     /// `slapOff` ends `slapOn`, `stopBox` ends `startBox`: the start's name.

@@ -2358,7 +2358,11 @@ The inverted triangle is the triangle (`#'do`) with a second tweak,
 `NoteHead.rotation #'(180 0 0)`. The key also replaces a `NoteHead.style`
 tweak typed by hand, and the lens writes each head as MusicXML's
 `<notehead>`. Passages of one head (`\override NoteHead.style`) stay
-LilyPond typed in the source; the legend does not list `\tweak`s yet.
+LilyPond typed in the source. Score Setup's legend candidates list each
+head the instrumental music uses, tweaked or overridden, as a row of its
+own (`notehead-cross`, `notehead-do-inverted`), however many shapes the
+score mixes: the key's name as its title, the usual meaning as its text
+for the user to rewrite, and the note it is on as its example.
 
 ## 17. Discontiguous selection
 
