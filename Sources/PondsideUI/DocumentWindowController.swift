@@ -171,16 +171,23 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         statusBar.flash("Unmetered entry · next measure")
     }
 
-    private var timelessCache: (keys: [ObjectIdentifier], names: Set<String>)?
+    private var timelessCache: (keys: [ObjectIdentifier], names: Set<String>, musicFree: Set<String>)?
 
     /// The score's commands that take no time (`TimelessCommands`), cached
     /// until a file is reparsed.
-    private var timelessCommands: Set<String> {
+    private var timelessCommands: Set<String> { commandTiming.names }
+
+    /// The score's functions that take no music argument
+    /// (`TimelessCommands.musicFree`): bars using them are still checked.
+    private var musicFreeCommands: Set<String> { commandTiming.musicFree }
+
+    private var commandTiming: (names: Set<String>, musicFree: Set<String>) {
         let keys = score.files.map { ObjectIdentifier($0.tree.root) }
-        if let cache = timelessCache, cache.keys == keys { return cache.names }
-        let names = TimelessCommands.names(in: score.files.map(\.tree))
-        timelessCache = (keys, names)
-        return names
+        if let cache = timelessCache, cache.keys == keys { return (cache.names, cache.musicFree) }
+        let trees = score.files.map(\.tree)
+        let names = TimelessCommands.names(in: trees), musicFree = TimelessCommands.musicFree(in: trees)
+        timelessCache = (keys, names, musicFree)
+        return (names, musicFree)
     }
 
     private func toggleUnmetered() {
@@ -1257,7 +1264,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
             if StructuralEditing.isManaged(score.root.tree) {
                 do {
                     try StructuralEditing.verifyContentEdit(in: activeFile.url.path, before: tree,
-                        proposed: proposed, root: score.root.tree, timeless: timelessCommands)
+                        proposed: proposed, root: score.root.tree, timeless: timelessCommands, musicFree: musicFreeCommands)
                 } catch let overflow as StructuralEditing.Overflow {
                     showLens(closesOnRender: false)
                     lens?.showFeedback("Doesn’t fit in \(overflow.meter.beats)/\(overflow.meter.beatType) · ⌥U for unmetered entry")
@@ -1467,7 +1474,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
             statusBar.flash("Select notes to repeat")
             return
         }
-        let next = unmeteredStart == nil ? StructuralEditing.nextMeasureForEntry(after: anchor, in: tree, root: score.root.tree, timeless: timelessCommands) : nil
+        let next = unmeteredStart == nil ? StructuralEditing.nextMeasureForEntry(after: anchor, in: tree, root: score.root.tree, timeless: timelessCommands,
+                                                                                         musicFree: musicFreeCommands) : nil
         guard let edit = ScoreEditor(tree).repeatNotation(events: events, insertionAt: next?.body.lowerBound, parsing: structuralFile(activeFile).parse) else {
             statusBar.flash("Select notes or rests in one voice to repeat")
             NSSound.beep()
@@ -2640,7 +2648,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         let emptyMeasureAnchor = tree.events[anchor].kind == .spacer && tree.string(tree.events[anchor].range) == "s1*0"
         let entryDuration = noteInput.armedDuration ?? (emptyMeasureAnchor ? DurationValue.quarter : nil)
         let next = unmeteredStart == nil && tree.collection(containingEvent: anchor) == nil
-            ? StructuralEditing.nextMeasureForEntry(after: anchor, in: tree, root: score.root.tree, timeless: timelessCommands) : nil
+            ? StructuralEditing.nextMeasureForEntry(after: anchor, in: tree, root: score.root.tree, timeless: timelessCommands,
+                                                                                         musicFree: musicFreeCommands) : nil
         let edit = ScoreEditor(tree).insert(step: step, after: anchor, duration: entryDuration,
                                             octave: step != nil ? mouse?.octave : nil, accidental: noteInput.armedAccidental,
                                             insertionAt: next?.body.lowerBound)

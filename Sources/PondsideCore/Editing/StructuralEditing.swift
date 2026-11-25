@@ -705,11 +705,16 @@ public enum StructuralEditing {
         try validate(files, root: root)
         guard let source = files.first(where: { $0.id == root }) else { throw Failure("The root score is missing.") }
         let timeless = TimelessCommands.names(in: files.map(\.tree))
+        let musicFree = TimelessCommands.musicFree(in: files.map(\.tree))
         for file in files {
             for measure in measures(in: file.tree) {
                 guard let meter = time(in: source.tree, name: measure.name) else { throw Failure("The shared meter is missing.") }
                 let context = LensContextScanner.scan(file.tree, block: measure.body, timeless: timeless)
-                if isInterpreted(source.tree), needsInterpreter(in: file.tree, body: measure.body, timeless: timeless) { continue }
+                if isInterpreted(source.tree), needsInterpreter(in: file.tree, body: measure.body, timeless: timeless) {
+                    if let floor = writtenLowerBound(in: file.tree, body: measure.body, timeless: timeless, musicFree: musicFree),
+                       floor > meter.wholeNotes { throw Overflow(file: file.id, measure: measure.name, meter: meter) }
+                    continue
+                }
                 guard contentLength(file.tree, body: measure.body, context: context) <= meter.wholeNotes else {
                     throw Overflow(file: file.id, measure: measure.name, meter: meter)
                 }
@@ -731,16 +736,21 @@ public enum StructuralEditing {
 
     /// Keystroke validation trusts the migrated wrapper structure and checks
     /// only bodies changed by this edit. Opaque functions are checked by the
-    /// normal background engraving, never by a synchronous preflight.
+    /// normal background engraving, never by a synchronous preflight; when
+    /// they are all `musicFree`, the written notes alone must still fit.
     public static func verifyContentEdit(in file: String, before: SyntaxTree, proposed: SyntaxTree, root: SyntaxTree,
-                                         timeless: Set<String> = []) throws {
+                                         timeless: Set<String> = [], musicFree: Set<String> = []) throws {
         let old = measures(in: before), new = measures(in: proposed)
         guard old.count == new.count, zip(old, new).allSatisfy({ $0.name == $1.name }) else {
             throw Failure("A note edit cannot add, delete or reorder shared measures.")
         }
         for (previous, measure) in zip(old, new) where before.string(previous.body) != proposed.string(measure.body) {
             guard let meter = time(in: root, name: measure.name) else { throw Failure("The shared meter is missing.") }
-            if needsInterpreter(in: proposed, body: measure.body, timeless: timeless) { continue }
+            if needsInterpreter(in: proposed, body: measure.body, timeless: timeless) {
+                if let floor = writtenLowerBound(in: proposed, body: measure.body, timeless: timeless, musicFree: musicFree),
+                   floor > meter.wholeNotes { throw Overflow(file: file, measure: measure.name, meter: meter) }
+                continue
+            }
             let context = LensContextScanner.scan(proposed, block: measure.body, timeless: timeless)
             if contentLength(proposed, body: measure.body, context: context) > meter.wholeNotes {
                 throw Overflow(file: file, measure: measure.name, meter: meter)
@@ -836,17 +846,21 @@ public enum StructuralEditing {
 
     /// At the end of a complete metered bar, entry continues in the next
     /// wrapper of the same voice. Never borrow a measure from another voice.
+    /// A bar with `musicFree` functions is complete when its written notes
+    /// fill it: the functions can only add time to a bar that already fits.
     public static func nextMeasureForEntry(after event: Int, in tree: SyntaxTree, root: SyntaxTree,
-                                           timeless: Set<String> = []) -> Measure? {
+                                           timeless: Set<String> = [], musicFree: Set<String> = []) -> Measure? {
         guard tree.events.indices.contains(event),
               let current = measure(in: tree, at: tree.events[event].range.lowerBound),
-              !needsInterpreter(in: tree, body: current.body, timeless: timeless),
               let meter = time(in: root, name: current.name),
               let block = LensBlockFinder.block(in: tree, at: tree.events[event].range.lowerBound) else { return nil }
         let context = LensContextScanner.scan(tree, block: current.body, timeless: timeless)
         let members = tree.events.filter { current.body.contains($0.range.lowerBound) }
         let fullRest = members.count == 1 && members[0].kind == .multiMeasureRest && members[0].postEvents.isEmpty
-        guard (fullRest || contentLength(tree, body: current.body, context: context) == meter.wholeNotes),
+        let length = needsInterpreter(in: tree, body: current.body, timeless: timeless)
+            ? writtenLowerBound(in: tree, body: current.body, timeless: timeless, musicFree: musicFree)
+            : contentLength(tree, body: current.body, context: context)
+        guard let length, (fullRest || length == meter.wholeNotes),
               tree.events.indices.last(where: {
                   current.body.contains(tree.events[$0].range.lowerBound)
                       && duration(tree.events[$0], in: tree, context: context) > .zero
@@ -947,6 +961,21 @@ public enum StructuralEditing {
                              previous: removed, unverified: unverified, knownFits: knownFits)
         plan.measures = run
         return plan
+    }
+
+    /// A floor for the length of a bar only LilyPond can measure: its written
+    /// notes, when the only commands whose length the source can't show are
+    /// `musicFree` (`TimelessCommands.musicFree`). Such a call adds time of
+    /// its own (at least none) and leaves the notes around it as written, so
+    /// a bar whose written notes exceed its meter fails in LilyPond too. Nil
+    /// when anything else (generated or simultaneous music, a function with a
+    /// music argument, `\repeat`, a music variable) could change the sum.
+    static func writtenLowerBound(in tree: SyntaxTree, body: Range<Int>, timeless: Set<String>,
+                                  musicFree: Set<String>) -> LensFraction? {
+        guard !musicFree.isEmpty, !generatesMusic(tree, body: body) else { return nil }
+        let context = LensContextScanner.scan(tree, block: body, timeless: timeless)
+        guard context.unsupported.allSatisfy({ $0 == "markup" }), context.custom.allSatisfy(musicFree.contains) else { return nil }
+        return contentLength(tree, body: body, context: context)
     }
 
     private static func contentLength(_ tree: SyntaxTree, body: Range<Int>, context: LensContext) -> LensFraction {

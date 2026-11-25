@@ -10,6 +10,7 @@ public actor LensNotePreparation {
     }
     private var roots: [ObjectIdentifier] = []
     private var timeless: Set<String> = []
+    private var musicFree: Set<String> = []
     public init() {}
 
     public func prepare(_ action: InputAction, file: StructuralEditing.File, structure: SyntaxTree,
@@ -41,9 +42,9 @@ public actor LensNotePreparation {
         }
         if changesLength, StructuralEditing.isManaged(structure) {
             let keys = files.map { ObjectIdentifier($0.root) }
-            if keys != roots { roots = keys; timeless = TimelessCommands.names(in: files) }
+            if keys != roots { roots = keys; timeless = TimelessCommands.names(in: files); musicFree = TimelessCommands.musicFree(in: files) }
             try StructuralEditing.verifyContentEdit(in: file.id, before: source, proposed: proposed,
-                                                     root: structure, timeless: timeless)
+                                                     root: structure, timeless: timeless, musicFree: musicFree)
         }
         try Task.checkCancellation()
         let selected = edit.selectionAnchors.compactMap { proposed.eventIndex(at: $0) }

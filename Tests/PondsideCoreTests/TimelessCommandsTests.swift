@@ -107,4 +107,27 @@ final class TimelessCommandsTests: XCTestCase {
         let (tree, body) = measure(#"c4^\markup \concat { "on D" \hspace #0.15 \raise #0.4 \fontsize #-3 \flat } d4^\markup \fontsize #-3 \flat e2"#)
         XCTAssertFalse(StructuralEditing.needsInterpreter(in: tree, body: body))
     }
+
+    func testMusicFreeFunctionsAreReadFromTheirSignatures() {
+        let defs = SyntaxTree(#"""
+        playTempo =
+        #(define-music-function (bpm) (number?)
+           #{ \once \omit Score.MetronomeMark \tempo 4 = #bpm #})
+        playAccel =
+        #(define-music-function (from to beats) (number? number? integer?)
+           (make-sequential-music (list #{ s16 #})))
+        legacy =
+        #(define-music-function (parser location n label) ((number? 3) string?) #{ #})
+        feather =
+        #(define-music-function (n music) (number? ly:music?) music)
+        grace =
+        #(define-music-function (p) (ly:pitch?) #{ #})
+        anything =
+        #(define-scheme-function (x) (number?) x)
+        twice =
+        #(define-music-function (bpm) (number?) #{ #})
+        twice = { c'4 }
+        """#)
+        XCTAssertEqual(TimelessCommands.musicFree(in: [defs]), ["playTempo", "playAccel", "legacy"])
+    }
 }

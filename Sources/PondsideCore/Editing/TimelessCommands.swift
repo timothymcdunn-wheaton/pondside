@@ -141,6 +141,86 @@ public enum TimelessCommands {
         return false
     }
 
+    /// Argument types that can't hold music, or anything the parser would
+    /// read as a note (a pitch argument, `\foo c'`, is parsed as one).
+    private static let musicFreePredicates: Set<String> = [
+        "number?", "integer?", "index?", "rational?", "real?", "exact-rational?", "exact-integer?",
+        "positive?", "non-negative-integer?", "string?", "markup?", "cheap-markup?", "markup-list?",
+        "boolean?", "symbol?", "symbol-list?", "symbol-list-or-symbol?",
+        "number-pair?", "number-list?", "number-or-string?", "number-or-pair?", "list?", "pair?",
+        "color?", "char?", "ly:dir?", "ly:moment?", "ly:duration?", "boolean-or-symbol?",
+    ]
+
+    /// The score's music functions whose arguments can't be music
+    /// (`\playTempo 120`, `#(define-music-function (bpm) (number?) …)`).
+    /// Their length can't be read from source, but they can neither shorten
+    /// nor absorb the notes written around them: a bar's written notes are a
+    /// lower bound on its length (`StructuralEditing.writtenLowerBound`).
+    /// A name defined more than once counts only if every definition does.
+    public static func musicFree(in trees: [SyntaxTree]) -> Set<String> {
+        var verdicts: [String: Bool] = [:]
+        for tree in trees {
+            let children = tree.root.children
+            for (i, node) in children.enumerated() {
+                guard node.kind == .assignment, let nameNode = node.children.first(where: { !$0.kind.isTrivia }),
+                      nameNode.kind == .word else { continue }
+                let name = tree.string(nameNode.range)
+                let value = children[(i + 1)...].first { !$0.kind.isTrivia }
+                let free = value.map { $0.kind == .scheme && hasMusicFreeSignature(tree.string($0.range)) } ?? false
+                verdicts[name] = (verdicts[name] ?? true) && free
+            }
+        }
+        return Set(verdicts.filter(\.value).keys)
+    }
+
+    /// `#(define-music-function (args…) (predicates…) …)` (or a void
+    /// function) whose every predicate is in `musicFreePredicates`.
+    static func hasMusicFreeSignature(_ text: String) -> Bool {
+        var rest = Substring(text.dropFirst()).drop(while: \.isWhitespace)
+        guard rest.hasPrefix("(") else { return false }
+        rest = rest.dropFirst().drop(while: \.isWhitespace)
+        guard let head = ["define-music-function", "define-void-function"].first(where: { rest.hasPrefix($0) }) else { return false }
+        rest = rest.dropFirst(head.count)
+        guard rest.first?.isWhitespace == true else { return false }
+        /// The balanced parenthesised group at the start of `rest`, without its outer parentheses.
+        func group() -> Substring? {
+            rest = rest.drop(while: \.isWhitespace)
+            guard rest.first == "(" else { return nil }
+            var depth = 0
+            for index in rest.indices {
+                if rest[index] == "(" { depth += 1 }
+                if rest[index] == ")" { depth -= 1 }
+                if depth == 0 {
+                    let inner = rest[rest.index(after: rest.startIndex)..<index]
+                    rest = rest[rest.index(after: index)...]
+                    return inner
+                }
+            }
+            return nil
+        }
+        guard group() != nil, let predicates = group() else { return false }
+        // Each predicate is a name, or `(name default)` for an optional
+        // argument: a token at depth 0, or the first one in a group.
+        var names: [String] = []
+        var depth = 0, token = "", firstInGroup = false
+        func endToken() {
+            if !token.isEmpty, depth == 0 || firstInGroup { names.append(token) }
+            if !token.isEmpty { firstInGroup = false }
+            token = ""
+        }
+        for c in predicates {
+            if c == "(" || c == ")" || c.isWhitespace {
+                endToken()
+                if c == "(" { depth += 1; firstInGroup = depth == 1 }
+                if c == ")" { depth -= 1 }
+            } else {
+                token.append(c)
+            }
+        }
+        endToken()
+        return depth == 0 && names.allSatisfy(musicFreePredicates.contains)
+    }
+
     private static func schemeForm(_ text: String) -> Form {
         let body = text.dropFirst().drop { $0 == " " || $0 == "\n" || $0 == "\t" }
         if body.hasPrefix("(make-dynamic-script") { return .timeless }
