@@ -96,13 +96,19 @@ final class PalettePanel: NSPanel, NSTextFieldDelegate, NSTableViewDataSource, N
 
     override var canBecomeKey: Bool { true }
 
-    /// Shows the palette near the top of `parent`, centred.
-    func present(over parent: NSWindow) {
+    /// Shows the palette near the top of `parent`, centred, with `text`
+    /// already typed (selected, so typing replaces it).
+    func present(over parent: NSWindow, text: String = "") {
         let f = parent.frame
         setFrameTopLeftPoint(NSPoint(x: f.midX - Self.width / 2, y: f.maxY - 90))
+        if !text.isEmpty {
+            field.stringValue = text
+            refresh()
+        }
         parent.addChildWindow(self, ordered: .above)
         makeKeyAndOrderFront(nil)
         makeFirstResponder(field)
+        if !text.isEmpty { field.currentEditor()?.selectAll(nil) }
     }
 
     private func refresh() {

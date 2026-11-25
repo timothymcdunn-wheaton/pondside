@@ -2372,6 +2372,13 @@ new selection in that file. Cue Delete removes all selected cues in one edit.
 Note edits and undo/redo preserve separate ranges, including through the
 unmetered input worker. The notation lens highlights only selected events.
 
+Double-clicking a dynamic, expression or text on the page opens its words in
+the entry field, selected. ⏎ writes them back in place of the mark's own: a
+dynamic or expression as `\` typing writes it (keeping its `^`/`_`), a text
+inside its existing markup commands (`ScoreEditor.replaceText`); empty words
+delete the mark. A markup whose words are formatted in pieces
+(`\markup { a \flat }`) is left to the source.
+
 Agent requests carry explicit selected source ranges. Note requests include
 only selected event text, while patch requests for multiple cues include each
 cue's complete patch context in `selected_cues` (handler, time and dependencies).

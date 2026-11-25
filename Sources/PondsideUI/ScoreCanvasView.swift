@@ -8,6 +8,9 @@ protocol ScoreCanvasDelegate: AnyObject {
     /// The user clicked a linked glyph (or empty paper: nil), at a page point.
     func canvas(_ canvas: ScoreCanvasView, didClick link: PointAndClickLocation?,
                 at page: Int?, point: Point?, extending: Bool, toggling: Bool)
+    /// The second click of a double click on a linked glyph, after the
+    /// first selected it: a dynamic or text opens its words for editing.
+    func canvas(_ canvas: ScoreCanvasView, didDoubleClick link: PointAndClickLocation)
     /// The user clicked a graphic with ⌥ held (no drag): show its source.
     func canvas(_ canvas: ScoreCanvasView, didClickGraphic link: PointAndClickLocation)
     /// Whether a link is a graphic's `\\start…` command (for ⌥ selection).
@@ -663,6 +666,7 @@ final class ScoreCanvasView: NSView {
             }
         }
         delegate?.canvas(self, didClick: link, at: pageViews.firstIndex { $0 === v }, point: p, extending: extending, toggling: toggling)
+        if event.clickCount == 2, !extending, !toggling, let link { delegate?.canvas(self, didDoubleClick: link) }
     }
 
     /// Provisional rendering: ghost noteheads where the given notes are

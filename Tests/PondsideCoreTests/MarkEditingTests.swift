@@ -30,6 +30,49 @@ final class MarkEditingTests: XCTestCase {
         XCTAssertEqual(removing("{ c'4~ c'8 }", "~"), "{ c'4 c'8 }")
     }
 
+    private func text(_ src: String, _ mark: String) -> String? {
+        let tree = SyntaxTree(src)
+        let editor = ScoreEditor(tree)
+        return offset(src, mark).flatMap(editor.mark(at:)).flatMap(editor.editableText(of:))
+    }
+
+    private func retyping(_ src: String, _ mark: String, _ typed: String) -> String? {
+        let tree = SyntaxTree(src)
+        let editor = ScoreEditor(tree)
+        guard let m = offset(src, mark).flatMap(editor.mark(at:)), let edit = editor.replaceText(of: m, with: typed) else { return nil }
+        let out = edit.edits.apply(to: src)
+        XCTAssertEqual(edit.edits.inverse(original: tree.bytes).apply(to: out), src)
+        XCTAssertEqual(SyntaxTree(out).reconstructed, out)
+        return out
+    }
+
+    func testEditableTextOfDynamicsAndTexts() {
+        XCTAssertEqual(text("{ c'4\\mf d' }", "\\mf"), "mf")
+        XCTAssertEqual(text("{ c'4-#(make-dynamic-script (markup #:dynamic \"mf\" #:normal-text #:italic \"dolce\")) d' }", "-#"), "mf dolce")
+        XCTAssertEqual(text("{ c'4^\\markup \\italic \"sul pont.\" d' }", "^\\markup"), "sul pont.")
+        XCTAssertEqual(text("{ c'4^\"dolce\" d' }", "^\""), "dolce")
+        XCTAssertEqual(text("{ c'4_\\markup { \\bold molto espr. } d' }", "_\\markup"), "molto espr.")
+        XCTAssertEqual(text("{ c'4^\\markup \\override #'(font-size . 2) { \\italic dolce } d' }", "^\\markup"), "dolce")
+        XCTAssertEqual(text("{ c'4^\\markup \\fontsize #-2 \"più\" d' }", "^\\markup"), "più")
+        // Words formatted piecemeal are left to the source.
+        XCTAssertNil(text("{ c'4^\\markup { a \\flat } d' }", "^\\markup"))
+        XCTAssertNil(text("{ c'4-. d' }", "-."))
+    }
+
+    func testRetypingDynamicsAndTexts() {
+        XCTAssertEqual(retyping("{ c'4\\mf d' }", "\\mf", "pp"), "{ c'4\\pp d' }")
+        XCTAssertEqual(retyping("{ c'4\\mf d' }", "\\mf", "mf dolce"),
+                       "{ c'4-#(make-dynamic-script (markup #:dynamic \"mf\" #:normal-text #:italic \"dolce\")) d' }")
+        XCTAssertEqual(retyping("{ c'4^\\f d' }", "^\\f", "ff"), "{ c'4^\\ff d' }")
+        XCTAssertEqual(retyping("{ c'4\\mf\\< d' }", "\\mf", "p"), "{ c'4\\p\\< d' }")
+        XCTAssertEqual(retyping("{ c'4^\\markup \\italic \"dolce\" d' }", "^\\markup", "sul tasto"),
+                       "{ c'4^\\markup \\italic \"sul tasto\" d' }")
+        XCTAssertEqual(retyping("{ c'4_\\markup { \\bold molto espr. } d' }", "_\\markup", "say \"hi\""),
+                       "{ c'4_\\markup { \\bold \"say \\\"hi\\\"\" } d' }")
+        XCTAssertEqual(retyping("{ c'4^\"dolce\" d' }", "^\"", "  "), "{ c'4 d' }")
+        XCTAssertNil(retyping("{ c'4\\mf d' }", "\\mf", "mf"))
+    }
+
     func testNames() {
         let src = "{ c'4-. d'->\\mf e'\\< f'\\! }"
         let tree = SyntaxTree(src)
