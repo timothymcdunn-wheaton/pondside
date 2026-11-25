@@ -79,7 +79,7 @@ extension StructuralEditing {
     }
 
     /// The `#'( … )` Scheme node of a layout block.
-    private static func anchorList(_ tree: SyntaxTree, _ region: LayoutRegion) -> Range<Int>? {
+    static func anchorList(_ tree: SyntaxTree, _ region: LayoutRegion) -> Range<Int>? {
         var found: Range<Int>?
         tree.root.forEachNode { node in
             guard found == nil, node.kind == .scheme, node.range.lowerBound >= region.invocation.lowerBound,

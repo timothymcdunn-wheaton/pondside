@@ -2423,6 +2423,28 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
                 removeTimeSignature(at: time)
                 return
             }
+            if let command = selectedMusicCommand() {
+                let gone = highlighted
+                let edit = scoreEditor.removeMusicCommand(at: command.lowerBound)
+                // A key, clef or breath mark takes no time.
+                apply(edit, collection: true)
+                if edit != nil {
+                    canvas.provisionalDelete(gone, path: activeFile.url.path)
+                    refreshHighlight(reveal: false)
+                }
+                return
+            }
+            if let graphic = selectedGraphic() {
+                let gone = highlighted
+                let edit = scoreEditor.removeGraphic(at: graphic.lowerBound)
+                // A graphic's start and stop take no time.
+                apply(edit, collection: true)
+                if edit != nil {
+                    canvas.provisionalDelete(gone, path: activeFile.url.path)
+                    refreshHighlight(reveal: false)
+                }
+                return
+            }
             if let tempo = selectedTempo() {
                 let gone = highlighted
                 let edit = scoreEditor.removeTempo(at: tempo.lowerBound)
@@ -2849,7 +2871,8 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         guard hasSelection else { return .none }
         if !selectedCues().isEmpty { return .cue }
         if selectedCollection() != nil { return .collection }
-        if selectedSlurMark() != nil || selectedMark() != nil || selectedTempo() != nil || selectedTimeSignature() != nil { return .mark }
+        if selectedSlurMark() != nil || selectedMark() != nil || selectedTempo() != nil || selectedTimeSignature() != nil
+            || selectedMusicCommand() != nil || selectedGraphic() != nil { return .mark }
         let events = Set(targets().events)
         if events.count > 1 { return .notes }
         if let e = events.first, tree.events.indices.contains(e), !tree.events[e].isPitched { return .rest }
@@ -3151,6 +3174,12 @@ extension DocumentWindowController: ScoreCanvasDelegate {
                     window?.makeFirstResponder(canvas)
                     return
                 }
+                // A key signature or breath mark links to its command.
+                if let command = scoreEditor.musicCommand(at: offset) {
+                    selectMark(command.range, event: nil, name: command.name)
+                    window?.makeFirstResponder(canvas)
+                    return
+                }
                 if let mark = scoreEditor.mark(at: offset) {
                     selectMark(mark.range, event: mark.event, name: mark.name, toggling: toggling && mark.kind == .dynamic)
                     window?.makeFirstResponder(canvas)
@@ -3265,6 +3294,22 @@ extension DocumentWindowController: ScoreCanvasDelegate {
         return time
     }
 
+    /// The key signature, clef or breath mark the selection is, exactly.
+    private func selectedMusicCommand() -> Range<Int>? {
+        guard selectionRangesUTF8().count == 1 else { return nil }
+        let r = selectionUTF8()
+        guard !r.isEmpty, let command = ScoreEditor(tree).musicCommand(at: r.lowerBound), command.range == r else { return nil }
+        return command.range
+    }
+
+    /// The graphic the selection is: exactly its start command and arguments.
+    private func selectedGraphic() -> Range<Int>? {
+        guard selectionRangesUTF8().count == 1 else { return nil }
+        let r = selectionUTF8()
+        guard !r.isEmpty, let graphic = ScoreEditor(tree).graphic(at: r.lowerBound), graphic.start == r else { return nil }
+        return graphic.start
+    }
+
     /// Selects one mark by its source; the page outlines its grob.
     private func selectMark(_ range: Range<Int>, event: Int?, name: String, toggling: Bool = false) {
         enteringNotes = false
@@ -3288,6 +3333,17 @@ extension DocumentWindowController: ScoreCanvasDelegate {
         if file !== activeFile { showFile(file) }
         guard let offset = currentOffset(of: link),
               let command = ScoreGraphic.commandRange(at: offset, in: editor.text) else { return }
+        // The graphic itself is selected (its start with its arguments),
+        // so ⌫ deletes it with its stop; the source shows it, and ⇧E
+        // edits it there.
+        if let graphic = ScoreEditor(tree).graphic(at: command.lowerBound) {
+            enteringNotes = false
+            setSelection(utf8: graphic.start)
+            window?.makeFirstResponder(canvas)
+            updateHints()
+            statusBar.flash("Graphic selected · ⌫ deletes it · ⇧E edits its source · ⌥drag marks a range to change")
+            return
+        }
         setSelection(utf8: command)
         window?.makeFirstResponder(editor.textView)
         statusBar.flash("Source for this graphic — ⌥drag across the staff to mark a range to change")
@@ -3657,6 +3713,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         case "add.barline": finishUnmeteredBar()
         case "add.bar": addBars(1, events: selected)
         case "add.bars": showBarCountPicker(events: selected)
+        case "edit.deleteBar": deleteBars(events: selected)
         case "add.systemBreak": toggleStructuralBreak(before: selected.min())
         case "add.slur": perform(.toggleSlur)
         case "add.beam": apply(editor.toggleSpan(open: "[", close: "]", events: pitched, name: "Beam"))
@@ -6462,6 +6519,23 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         panel.present(over: window)
     }
 
+    /// A picker's first row when `keyword` stands before the selection:
+    /// choosing it (an empty value) deletes that command. A clef links to
+    /// nothing LilyPond prints, so this is how one is deleted.
+    private func removalPreset(_ keyword: String, events: [Int], title: String, detail: String) -> [(String, String, String?)] {
+        guard let first = events.min(), ScoreEditor(tree).commandStanding(keyword, before: first) != nil else { return [] }
+        return [(title, "", detail)]
+    }
+
+    private func removeCommand(_ keyword: String, events: [Int]) {
+        guard let first = events.min(), let edit = ScoreEditor(tree).removeCommand(keyword, before: first) else {
+            NSSound.beep()
+            return
+        }
+        // It takes no time: it never shrinks an unmetered bar.
+        apply(edit, collection: true)
+    }
+
     private func applyCommand(_ command: String, events: [Int], name: String) {
         guard let first = events.min(), let edit = ScoreEditor(tree).insertCommand(command, before: first, name: name) else {
             NSSound.beep()
@@ -6504,8 +6578,10 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
             ("bass_8", "Bass 8vb (double bass)"), ("soprano", "Soprano"), ("mezzosoprano", "Mezzo-soprano"),
             ("baritone", "Baritone"), ("percussion", "Percussion"),
         ]
-        showEntryPicker(placeholder: "Clef", presets: clefs.map { ($0.1, $0.0, "\\clef \($0.0)") },
+        let removal = removalPreset("\\clef", events: events, title: "No Clef Change", detail: "Delete the clef before the selection")
+        showEntryPicker(placeholder: "Clef", presets: removal + clefs.map { ($0.1, $0.0, "\\clef \($0.0)") },
                         custom: { LensClef.named($0) != nil ? $0 : nil }) { [weak self] name in
+            if name.isEmpty { self?.removeCommand("\\clef", events: events); return }
             let spelled = name.contains("_") || name.contains("^") ? "\"\(name)\"" : name
             self?.applyCommand("\\clef \(spelled)", events: events, name: "Clef")
         }
@@ -6872,6 +6948,49 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         selectEvents([first])
     }
 
+    /// ⌥⌫: the bars from the selection's first to its last (or the grid
+    /// cursor's), in every staff. Entry continues in the bar that followed.
+    private func deleteBars(events: [Int]) {
+        guard StructuralEditing.isManaged(score.root.tree) else {
+            structuralError(StructuralEditing.Failure("Enable shared measures in File → Make Score Pondside-Ready… before deleting bars from the score."))
+            return
+        }
+        let root = score.root.tree
+        let bar = { (e: Int) in StructuralEditing.measure(in: self.tree, at: self.tree.events[e].range.lowerBound)?.name }
+        let names: [String]
+        if let cursor = gridBar {
+            names = [cursor]
+        } else if let first = events.min().flatMap(bar), let last = events.max().flatMap(bar) {
+            names = StructuralEditing.names(from: first, through: last, in: root)
+        } else {
+            statusBar.flash("Select a note in the bar to delete · ⌥⌫ deletes its bar")
+            NSSound.beep()
+            return
+        }
+        guard !names.isEmpty else { NSSound.beep(); return }
+        let order = StructuralEditing.names(in: root)
+        let survivors = order.filter { !names.contains($0) }
+        // Where the selection goes: the bar after, else the one before.
+        let lastIndex = names.compactMap { order.firstIndex(of: $0) }.max() ?? 0
+        let next = order[(lastIndex + 1)...].first { !names.contains($0) } ?? survivors.last
+        let origin = events.min().map { tree.events[$0].range.lowerBound }
+        let changes: [StructuralEditing.Change]
+        do {
+            changes = try StructuralEditing.deleteMeasures(names, files: structuralFiles, root: score.root.url.path,
+                                                           validatingContract: !score.contractAudited)
+        } catch { structuralError(error); return }
+        let gone = highlighted
+        let path = activeFile.url.path
+        guard applyStructural(changes, name: names.count == 1 ? "Delete Bar" : "Delete \(names.count) Bars") else { return }
+        canvas.provisionalDelete(gone, path: path)
+        refreshHighlight(reveal: false)
+        guard let next, let origin else { return }
+        let candidates = StructuralEditing.measures(in: tree).filter { $0.name == next }
+        guard let target = candidates.min(by: { abs($0.invocation.lowerBound - origin) < abs($1.invocation.lowerBound - origin) }),
+              let first = tree.events.indices.first(where: { target.body.contains(tree.events[$0].range.lowerBound) }) else { return }
+        selectEvents([first])
+    }
+
     private func showKeyPicker(events: [Int]) {
         let language = activeFile.entryLanguage
         // Circle of fifths: tonic step and alteration (quarter tones), major then minor.
@@ -6885,7 +7004,9 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         }
         let presets = majors.map { (label($0.0, $0.1, "major"), language.spell(step: $0.0, alteration: $0.1) + " \\major", nil as String?) }
             + minors.map { (label($0.0, $0.1, "minor"), language.spell(step: $0.0, alteration: $0.1) + " \\minor", nil as String?) }
-        showEntryPicker(placeholder: "Key signature", presets: presets, custom: { _ in nil }) { [weak self] key in
+        let removal = removalPreset("\\key", events: events, title: "No Key Change", detail: "Delete the key signature before the selection")
+        showEntryPicker(placeholder: "Key signature", presets: removal + presets, custom: { _ in nil }) { [weak self] key in
+            if key.isEmpty { self?.removeCommand("\\key", events: events); return }
             self?.applyCommand("\\key \(key)", events: events, name: "Key Signature")
         }
     }

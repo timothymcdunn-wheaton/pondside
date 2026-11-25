@@ -428,7 +428,7 @@ public enum StructuralEditing {
         return suffix.reduce(0) { $0 * 26 + Int($1.value) - 64 } - 1
     }
 
-    private static func definition(name: String, time: LensTime, breakCommand: String?) -> String {
+    static func definition(name: String, time: LensTime, breakCommand: String?) -> String {
         "\(name) = { \\time \(time.beats)/\(time.beatType) s1*\(time.beats)/\(time.beatType)\(breakCommand.map { " " + $0 } ?? "") }"
     }
 
@@ -1113,7 +1113,7 @@ public enum StructuralEditing {
         return changes
     }
 
-    private static func trailingBars(in tree: SyntaxTree, body: Range<Int>) -> [(range: Range<Int>, text: String)] {
+    static func trailingBars(in tree: SyntaxTree, body: Range<Int>) -> [(range: Range<Int>, text: String)] {
         let last = tree.events.last(where: { body.contains($0.range.lowerBound) })?.range.upperBound ?? body.lowerBound
         var leaves: [SyntaxNode] = []
         tree.root.forEachLeaf { if body.contains($0.range.lowerBound), !$0.kind.isTrivia { leaves.append($0) } }
