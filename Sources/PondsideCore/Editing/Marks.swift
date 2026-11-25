@@ -11,6 +11,9 @@ public struct NotationMark: Hashable, Sendable {
         /// A single-note tremolo (`c4:32`) on each selected note; variants
         /// are stroke counts.
         case tremolo
+        /// A notehead shape (`\tweak NoteHead.style #'cross`) written
+        /// before each note of the selection, chord members included.
+        case notehead
     }
 
     public struct Variant: Hashable, Sendable {
@@ -59,9 +62,24 @@ public enum NotationMarks {
         NotationMark("add.tremolo", key: "z", kind: .tremolo, [
             .init("Tremolo, 3 strokes", "3"), .init("Tremolo, 2 strokes", "2"), .init("Tremolo, 1 stroke", "1"),
         ]),
+        NotationMark("add.notehead", key: "x", kind: .notehead, NotationMarks.noteheads),
         NotationMark("add.laissezVibrer", key: "l", [.init("Let ring (l.v.)", "\\laissezVibrer")]),
         NotationMark("add.glissando", key: "G", [.init("Glissando", "\\glissando")]),
         NotationMark("add.arpeggio", key: "W", [.init("Arpeggio", "\\arpeggio")]),
+    ]
+
+    /// Noteheads for extended techniques, most used first. Each is a
+    /// `\tweak` before the note, so it changes that note's head alone and
+    /// a chord can mix shapes; LilyPond's own styles, nothing to include.
+    public static let noteheads: [NotationMark.Variant] = [
+        .init("X notehead", "\\tweak NoteHead.style #'cross"),
+        .init("Circled X notehead", "\\tweak NoteHead.style #'xcircle"),
+        .init("Diamond notehead", "\\tweak NoteHead.style #'harmonic"),
+        .init("Black diamond notehead", "\\tweak NoteHead.style #'harmonic-black"),
+        .init("Triangle notehead", "\\tweak NoteHead.style #'do"),
+        .init("Inverted triangle notehead", "\\tweak NoteHead.style #'do \\tweak NoteHead.rotation #'(180 0 0)"),
+        .init("Slash notehead", "\\tweak NoteHead.style #'slash"),
+        .init("Square notehead", "\\tweak NoteHead.style #'la"),
     ]
 
     public static func mark(forKey c: Character) -> NotationMark? { all.first { $0.key == c } }
@@ -113,7 +131,60 @@ extension ScoreEditor {
             return MarkResult(edit: edit, variant: edit.name.hasPrefix("Remove") ? nil : 0)
         case .tremolo:
             return cycleTremolo(mark, events: eligible.filter { tree.events[$0].isPitched })
+        case .notehead:
+            return cycleNotehead(mark, events: eligible)
         }
+    }
+
+    /// The notehead `\tweak` written straight before a note's name: one of
+    /// the family's, or any other `NoteHead.style` tweak (so the key can
+    /// replace a style typed by hand). The range runs up to the name.
+    public func noteheadTweak(beforeNote n: Int, texts: [String]) -> (range: Range<Int>, variant: Int?)? {
+        let b = tree.bytes
+        let start = tree.notes[n].name.lowerBound
+        var j = start
+        while j > 0, [0x20, 0x09, 0x0A, 0x0D].contains(b[j - 1]) { j -= 1 }
+        func ends(_ text: String, at end: Int) -> Int? {
+            let t = Array(text.utf8)
+            guard end >= t.count, Array(b[(end - t.count)..<end]) == t else { return nil }
+            return end - t.count
+        }
+        // Longest first: the inverted triangle ends with another tweak.
+        for (i, text) in texts.enumerated().sorted(by: { $0.element.utf8.count > $1.element.utf8.count }) {
+            if let s = ends(text, at: j) { return (s..<start, i) }
+        }
+        var w = j
+        while w > 0, Lexer.isLetter(b[w - 1]) || b[w - 1] == UInt8(ascii: "-") { w -= 1 }
+        guard w < j else { return nil }
+        for prefix in ["\\tweak NoteHead.style #'", "\\tweak style #'"] {
+            if let s = ends(prefix, at: w) { return (s..<start, nil) }
+        }
+        return nil
+    }
+
+    /// Steps each selected note's head through the family, then back to
+    /// the normal head. The first note decides; chord members follow it.
+    func cycleNotehead(_ mark: NotationMark, events eligible: [Int]) -> MarkResult? {
+        let notes = eligible.flatMap { tree.events[$0].notes }
+        guard let first = notes.first else { return nil }
+        let texts = mark.variants.map(\.text)
+        let found = noteheadTweak(beforeNote: first, texts: texts)
+        let next: Int? = found.map { f in f.variant.map { $0 + 1 < texts.count ? $0 + 1 : nil } ?? 0 } ?? 0
+        var edits: [TextEdit] = []
+        for n in notes {
+            let start = tree.notes[n].name.lowerBound
+            let replacement = next.map { texts[$0] + " " } ?? ""
+            if let f = noteheadTweak(beforeNote: n, texts: texts) {
+                if tree.string(f.range) != replacement { edits.append(TextEdit(f.range, replacement)) }
+            } else if !replacement.isEmpty {
+                edits.append(.insert(replacement, at: start))
+            }
+        }
+        guard !edits.isEmpty else { return nil }
+        let name = next.map { mark.variants[$0].name } ?? "Normal notehead"
+        // On the note's name, past the tweak in front of it.
+        let anchors = eligible.map { e in edits.mapOffset(tree.events[e].range.lowerBound + 1) - 1 }
+        return MarkResult(edit: ScoreEdit(name: name, edits: edits, selectionAnchors: anchors), variant: next)
     }
 
     /// `\caesura` after an event, or none: LilyPond's railroad tracks.
@@ -198,6 +269,8 @@ public struct MarkGhost: Hashable, Sendable {
         case stem
         /// After the note, at the top of the staff (caesura, breath mark).
         case after
+        /// In place of the notehead, which the ghost covers (noteheads).
+        case head
     }
     /// SMuFL character, or nil to draw `text`.
     public var glyph: Character?
@@ -213,10 +286,35 @@ public struct MarkGhost: Hashable, Sendable {
 
 extension NotationMark {
     /// The ghost of variant `index`.
-    public func ghost(_ index: Int) -> MarkGhost? {
-        guard variants.indices.contains(index) else { return nil }
+    public func ghost(_ index: Int) -> MarkGhost? { ghost(index, durationLog: 2) }
+
+    /// The ghost of variant `index` on a note of that value (0 whole, 1
+    /// half, 2 quarter…): noteheads are hollow on long notes. For a
+    /// notehead, nil `index` is the normal head the family returns to.
+    public func ghost(_ index: Int?, durationLog log: Int) -> MarkGhost? {
+        if kind == .notehead {
+            let hollow = log < 2
+            let head: Character
+            switch index.map({ variants[$0].text.split(separator: " ").dropFirst(2).first.map(String.init) ?? "" }) {
+            case nil: head = log <= 0 ? "\u{E0A2}" : (log == 1 ? "\u{E0A3}" : "\u{E0A4}")
+            case "#'cross": head = "\u{E0A9}"
+            case "#'xcircle": head = "\u{E0B3}"
+            case "#'harmonic": head = "\u{E0DD}"
+            case "#'harmonic-black": head = "\u{E0DB}"
+            case "#'do":
+                let inverted = variants[index!].text.contains("rotation")
+                head = inverted ? (hollow ? "\u{E0C6}" : "\u{E0C7}") : (hollow ? "\u{E0BD}" : "\u{E0BE}")
+            case "#'slash": head = hollow ? "\u{E103}" : "\u{E101}"
+            case "#'la": head = hollow ? "\u{E0B8}" : "\u{E0B9}"
+            default: return nil
+            }
+            return MarkGhost(glyph: head, text: index.map { variants[$0].name } ?? "Normal notehead", placement: .head)
+        }
+        guard let index, variants.indices.contains(index) else { return nil }
         let v = variants[index]
         switch kind {
+        case .notehead:
+            return nil
         case .tremolo:
             let strokes: [String: Character] = ["1": "\u{E220}", "2": "\u{E221}", "3": "\u{E222}"]
             return MarkGhost(glyph: strokes[v.text], text: v.name, placement: .stem)

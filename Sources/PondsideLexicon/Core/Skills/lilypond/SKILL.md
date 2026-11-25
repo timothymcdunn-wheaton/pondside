@@ -91,6 +91,7 @@ When a change does not show up: the PDF may not have been rewritten (compile err
 - **Feathered beams:** `\once \override Beam.grow-direction = #RIGHT` (accel.) / `#LEFT`.
 - **Playback-only tempo:** `\once \omit Score.MetronomeMark \tempo 4 = 60` -- shapes MIDI timing (fermata holds, caesuras) without printing. Never put one at the same moment as a printed `\tempo` (it would hide the printed one).
 - **Text at a fixed height** (labels that should line up across a system): `-\tweak outside-staff-priority ##f -\tweak Y-offset #-5.6 _\markup ...`.
+- **Noteheads for extended techniques** (key clicks, harmonics, highest/lowest note, slashes): in Pondside the `x` key writes them, and an agent should write the same so the key can step on from them: `\tweak NoteHead.style #'cross c'4` straight before each note (in a chord, before each member it applies to). The family: `cross`, `xcircle`, `harmonic` (white diamond), `harmonic-black`, `do` (triangle, highest note), `do` with `\tweak NoteHead.rotation #'(180 0 0)` after it (inverted triangle, lowest), `slash`, `la` (square). Use `\override NoteHead.style` only for a long passage the user asks for.
 - **Moving something up/away from a collision:** the outside-staff grob's `padding` (distance to what is below it) usually works; `staff-padding` does not apply to Score-level grobs such as MetronomeMark. `extra-offset` moves after layout -- nothing makes room for it.
 
 ## Staves, cover page and notes in Pondside

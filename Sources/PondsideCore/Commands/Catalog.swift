@@ -149,7 +149,7 @@ public enum CommandCatalog {
     static let markTitles: [CommandID: String] = [
         "add.staccato": "Staccato", "add.tenuto": "Tenuto", "add.accent": "Accent", "add.fermata": "Fermata",
         "add.harmonic": "Harmonic", "add.stopped": "Stopped", "add.bowing": "Bowing", "add.ornament": "Trill and Ornaments",
-        "add.tremolo": "Tremolo",
+        "add.tremolo": "Tremolo", "add.notehead": "Noteheads",
     ]
 
     static let edit: [CommandSpec] = [

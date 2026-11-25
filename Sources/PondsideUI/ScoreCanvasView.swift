@@ -816,6 +816,10 @@ final class ScoreCanvasView: NSView {
                 case .stem: at = Point(head.midX + (head.midY > (staff.top + staff.bottom) / 2 ? 0.55 : -0.55) * space,
                                        head.midY + (head.midY > (staff.top + staff.bottom) / 2 ? -2.2 : 2.2) * space)
                 case .after: at = Point(head.maxX + 1.3 * space, staff.top - 0.2 * space)
+                case .head:
+                    // The new head covers the engraved one, which leaves the page.
+                    at = Point(head.midX, head.midY)
+                    if let engraved = EngravedPage.notehead(among: graphics, space: space) { v.removed.insert(engraved) }
                 }
                 ghosts.removeAll { $0.slot(near: at, space: space, placement: placement) }
                 if let ghost { ghosts.append(.mark(ghost, at: at, space: space)) }
