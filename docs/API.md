@@ -160,7 +160,10 @@ flute = {
 These definitions are the authority, and their order is the score's
 order. Bar names are identities, not positions: a bar added mid-score
 (Add Bar ⌥B, Add Bars… ⌥⇧B) takes the next unused name, so no existing bar,
-layout anchor or `\pondsideSpace` reference is ever renamed. A meter belongs to the beginning of
+layout anchor or `\pondsideSpace` reference is ever renamed. Delete Bar (⌥⌫
+in the score) removes a bar's definition and its `\pondsideMeasure` in every
+voice; its name is not reused, layout anchors naming it move to its barline,
+and `pondsideTimeline` drops it (DESIGN.md §18). A meter belongs to the beginning of
 its measure, even when the selected note is inside a tuplet or tremolo.
 A break before the selected measure belongs to the preceding definition's
 end. Do not add competing local `\time`, `\break` or `\pageBreak`

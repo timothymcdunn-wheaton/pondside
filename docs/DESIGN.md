@@ -2494,3 +2494,76 @@ sheets (HIG Sheets); selection requests remain transient popovers or inline
 cards (HIG Popovers). Native buttons, choice results, agent selection and input
 shortcuts retain their existing behavior. Shared GlassView chrome responds to
 Reduce Transparency and Increase Contrast without adding presentation motion.
+
+## 18. Deleting: bars, and everything the score selects (2026-11-25)
+
+Everything the score lets you select, ⌫ deletes, as one minimal edit and
+one undo step; what LilyPond prints but links to nothing has a picker row
+instead. The audit:
+
+| Object | How it is selected | How it is deleted |
+| --- | --- | --- |
+| Note, rest, chord member | click, arrows, rectangle | ⌫ (`ScoreEditor.delete`) |
+| Slur, phrasing slur | click | ⌫, both ends (§15) |
+| Articulation, dynamic, hairpin, fermata, tie, beam, text | click | ⌫ (`removeMark`) |
+| Tempo mark | click | ⌫ (`removeTempo`) |
+| Time signature | click | ⌫ (`planMeterRemoval`, §10) |
+| Key signature, breath mark | click (linked to `\key`, `\breathe`) | ⌫ (`removeMusicCommand`) |
+| Clef | not linked by LilyPond | Add Clef… (⇧C): "No Clef Change" |
+| Key, by the same route | ⇧K | "No Key Change" |
+| Graphic (box, arrow, time field, a score's own `\start…`) | ⌥-click | ⌫, its start (with its arguments) and stop (`removeGraphic`) |
+| Cue | click | ⌫ (§14) |
+| Collection | click | ⌫ (§13) |
+| System or page break, sync line, breath mark | ↩, ⇧↩, ⇧S, `,` | the same key again |
+| Bar | any note in it, or the grid cursor | ⌥⌫ Delete Bar |
+| Staff | — | Score Setup (§11): adding and removing staves is not built |
+
+An ⌥-click on a graphic used to put the caret on its source; it now
+selects the graphic and keeps the score focused, so ⌫ works, and ⇧E edits
+its source as before (an ⌥-drag still marks a range for the agent).
+
+### Delete Bar
+
+Edit › Delete Bar (⌥⌫ with the score focused; ⌥⌫ in the source still
+deletes a word) takes out the bars from the selection's first to its last,
+or the grid cursor's, in every staff, with their music
+(`StructuralEditing.deleteMeasures`). It needs shared measures, as Add Bar
+does. Like a note deletion, it keeps everything else as it sounds:
+
+- **Every other note keeps its pitch and duration.** The bars' events go
+  through `ScoreEditor.delete`, which respells the next note of a
+  `\relative` chain and writes out a duration inherited from the bar;
+  the edits inside the bars are dropped in favour of removing each
+  `\pondsideMeasure \pondsideBarX { … }` with its bar check (its line, when it
+  stands alone on one).
+- **What a deleted bar set still holds after it.** Its last `\clef` and
+  `\key` move to the start of the voice's next bar, unless that bar sets
+  its own. A break that ended it now ends the bar before (the stronger of
+  the two), so the bar after still starts its system or page; a final
+  `\bar "|."` moves to the new last bar of its voice. `\barNumberCheck #N`
+  after it counts down.
+- **No half graphics.** A graphic with one end in a deleted bar loses the
+  other too: what was left would start or stop another one.
+- **Layout voices** (`\pondsideLayout`, §10) keep their skips, since the
+  anchors count them; anchors naming a deleted bar move to its barline
+  (`(previous . 1)`, or `(next . 0)` at the start), so its slots take no
+  time and slots across it shrink by its length. What happens in the bar
+  goes: post-events on its skips, the `<>` that carry dynamics, cues, the
+  graphics that start there and end there or at its barline, and tempos,
+  except the last when nothing else sets a tempo where the next bar
+  starts. The skips pair with anchors from the front and back by kind and
+  written length (as `reanchor` does), so a function making skips of its
+  own (`\playAccel`) leaves only its neighbourhood untouched.
+- **Refused:** the score's last bar, and a `\pondsideSpace` outside the
+  bar that measures it.
+
+Bar names are identities (§10): a deleted bar's name is not reused, and an
+Add Bar right after leaves the score as it was. The plan takes about 40 ms
+on the 4,000-line test score (release); the 450 ms contract check is
+skipped at an audited revision, as for Add Bar. The selection moves to the
+first note of the bar that followed.
+
+Not handled: other state a deleted bar's layout voice sets in a score's own
+commands (a `\hideStaff`) collapses to its barline and still takes effect
+there, which is what keeps later bars as they were.
+

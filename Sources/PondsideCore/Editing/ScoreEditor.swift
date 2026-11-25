@@ -34,7 +34,7 @@ public struct ScoreEditor: Sendable {
     }
 
     private var notes: [NoteInfo] { tree.notes }
-    private var events: [MusicEvent] { tree.events }
+    var events: [MusicEvent] { tree.events }
 
     // MARK: Pitch
 

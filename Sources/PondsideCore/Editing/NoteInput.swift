@@ -217,6 +217,8 @@ public struct NoteInput: Sendable {
             return [.select(step: input.key == .right ? 1 : -1, extend: input.shift)]
         case .delete:
             if !digits.isEmpty { digits = ""; return [.buffer("")] }
+            // ⌥⌫ deletes the bar (`edit.deleteBar`), not just the note.
+            if input.option && !input.shift { return [.run("edit.deleteBar")] }
             return [.delete]
         case .escape:
             if !digits.isEmpty { digits = ""; return [.buffer("")] }

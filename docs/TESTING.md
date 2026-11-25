@@ -81,6 +81,14 @@ ordinary overflow, timed spacer content, shared timing in the lens,
 converter-only default choices, grouped layout skips, finite skip repeats,
 automatic layout policies, spacing sections, helper upgrades and exclusion
 of Scheme/front-matter templates.
+`MeasureDeletionTests` covers Delete Bar (⌥⌫): every voice and the shared
+definition, relative pitches and inherited durations after the bar, breaks
+and the final barline moving, clefs and keys carrying over, bar number
+checks, graphics cut in two, and an evaluated layout voice losing the bar's
+cues, graphics, dynamics and tempos while its anchors move to the barline;
+and ⌫ on key signatures, breath marks, clefs and graphics. Delete Bar was
+also checked by engraving a copy of a real 4,000-line score with bars
+deleted at its start, middle, a break and its end.
 Local note-entry tests cover overflow in only the changed measure,
 cross-measure continuation (including full-measure rests), preservation of
 relative pitches and inherited durations, and unmetered shortening that

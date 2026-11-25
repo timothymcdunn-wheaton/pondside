@@ -349,6 +349,7 @@ final class PondsideAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
                 .tagged(Int(NSFindPanelAction.showFindPanel.rawValue)),
             .separator(),
             command("edit.delete"),
+            command("edit.deleteBar"),
             command("edit.source"),
             command("edit.hide"),
             command("edit.invert"),
