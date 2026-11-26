@@ -4224,7 +4224,8 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
     ///
     /// What is selected is taken here, on the main thread; the context is
     /// built from that snapshot in the background (on a large score it takes
-    /// over a second: DESIGN.md §0, nothing on the way to a frame may hang).
+    /// a fifth of a second or more: DESIGN.md §0, nothing on the way to a
+    /// frame may hang).
     /// A marked section shares the graphics request's task, so the score's
     /// and the patch's tabs build it once between them.
     func rpcContextTask() -> Task<JSONValue, Never> {
@@ -5914,8 +5915,8 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
             return
         }
         let agent = Self.agent(UserDefaults.standard.string(forKey: Self.agentKey))
-        // The context (the cue at the point, its handler, timing) takes from
-        // a fifth of a second to over a second on a real score: the popover
+        // The context (the cue at the point, its handler, timing) takes a
+        // fifth of a second or more on a real score: the popover
         // opens at once with what the selection alone says, and the cue and
         // time fill in when the background build lands (DESIGN.md §0).
         guard let task = patchContextTask(cue: nil) else { return }

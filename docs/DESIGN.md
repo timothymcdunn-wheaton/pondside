@@ -52,8 +52,8 @@ graphic notation on a shared Scheme kit with the agent workflow around it
   cue and time…"); it never waits for the real text. When the result
   arrives the view checks that the selection and score are still the ones
   it was built for, and drops it otherwise. Example: the lens's graphics
-  and SuperCollider tabs open at once; their context (over a second with
-  a marked section on a large score) and the help text it refines come
+  and SuperCollider tabs open at once; their context (a fifth of a
+  second or more on a large score) and the help text it refines come
   after, and the same background build is reused when the request is sent.
 - **Portable core, disposable shell.** Everything below `PondsideUI` builds
   and tests on Linux. The AppKit front end is a client of the portable

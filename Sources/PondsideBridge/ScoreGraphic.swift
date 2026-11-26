@@ -39,7 +39,9 @@ public enum ScoreGraphic {
         func relative(_ path: String) -> String { !base.isEmpty && path.hasPrefix(base) ? String(path.dropFirst(base.count)) : path }
         guard let r = commandRange(at: offset, in: text) else { return nil }
         let name = String(decoding: Array(text.utf8)[(r.lowerBound + 1)..<r.upperBound], as: UTF8.self)
-        guard name.hasPrefix("start"), name != "startGraphic", let def = definition(of: name, in: files) else { return nil }
+        guard name.hasPrefix("start"), name != "startGraphic" else { return nil }
+        let index = Definitions(files)
+        guard let def = index.definition(of: name) else { return nil }
         let (sl, sc) = ScoreContext.lineAndCharacter(of: r.lowerBound, in: text)
         var out: [String: JSONValue] = [
             "command": .string("\\" + name),
@@ -57,12 +59,12 @@ public enum ScoreGraphic {
         // wrappers such as a `graphic-span` every command calls.
         let named = identifiers(in: def.text)
         let uses = Dictionary(uniqueKeysWithValues: named.map { id in (id, files.reduce(0) { $0 + $1.text.components(separatedBy: id).count - 1 }) })
-        let drawings = named.sorted { uses[$0]! < uses[$1]! }.compactMap { procedure($0, in: files) }.prefix(2)
-        return drawingContext(name: name, drawings: Array(drawings), fields: out, files: files)
+        let drawings = named.sorted { uses[$0]! < uses[$1]! }.compactMap { index.procedure($0) }.prefix(2)
+        return drawingContext(name: name, drawings: Array(drawings), fields: out, files: files, index: index)
     }
 
     private static func drawingContext(name: String, drawings: [Found], fields: [String: JSONValue],
-                                       files: [File], includeFullDependencies: Bool = false) -> JSONValue {
+                                       files: [File], index: Definitions, includeFullDependencies: Bool = false) -> JSONValue {
         var out = fields
         let base = files.first?.path.lastIndex(of: "/").map { String(files[0].path[...$0]) } ?? ""
         func relative(_ path: String) -> String { !base.isEmpty && path.hasPrefix(base) ? String(path.dropFirst(base.count)) : path }
@@ -78,12 +80,12 @@ public enum ScoreGraphic {
         func add(_ id: String, full: Bool) {
             guard !seen.contains(id) else { return }
             seen.insert(id)
-            if full, let found = procedure(id, in: files) ?? definition(of: id, in: files),
+            if full, let found = index.procedure(id) ?? index.definition(of: id),
                found.endLine - found.line < 60, found.endLine - found.line < budget {
                 budget -= found.endLine - found.line + 1
                 helpers.append(found.json(relative))
                 second += identifiers(in: found.text)
-            } else if let found = definitionLine(of: id, in: files) {
+            } else if let found = index.definitionLine(of: id) {
                 helpers.append(.string("\(id) \(relative(found.path)):\(found.line): \(found.text)"))
             }
         }
@@ -92,7 +94,7 @@ public enum ScoreGraphic {
         }
         for id in second where helpers.count < 40 { add(id, full: includeFullDependencies) }
         if !helpers.isEmpty { out["uses"] = .array(helpers) }
-        out["section_support"] = sectionSupport(files: files, fallback: drawings.first, relative: relative)
+        out["section_support"] = sectionSupport(index: index, fallback: drawings.first, relative: relative)
         let notes = comments(mentioning: "\\" + name, in: files)
         if !notes.isEmpty { out["notes"] = .string(notes) }
         return .object(out)
@@ -105,13 +107,18 @@ public enum ScoreGraphic {
         let pattern = #"\\override\s+(?:Staff\.)?StaffSymbol\.stencil\s*=\s*#([A-Za-z][A-Za-z0-9?!-]*)"#
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
         var result: [JSONValue] = []
-        for file in files {
-            let tree = SyntaxTree(file.text)
+        // Every lookup below goes through one index of the files' lines
+        // (each file split once), not a fresh scan of every file per name.
+        let index = Definitions(files)
+        for (n, file) in files.enumerated() {
+            var parsed: SyntaxTree?
             for match in regex.matches(in: file.text, range: NSRange(file.text.startIndex..., in: file.text)) {
                 guard let range = Range(match.range, in: file.text),
                       let nameRange = Range(match.range(at: 1), in: file.text) else { continue }
                 let name = String(file.text[nameRange])
-                guard let drawing = procedure(name, in: files) else { continue }
+                guard let drawing = index.procedure(name) else { continue }
+                let tree = parsed ?? SyntaxTree(file.text)
+                parsed = tree
                 let offset = file.text[..<range.lowerBound].utf8.count
                 let block = LensBlockFinder.block(in: tree, at: offset)
                 var context: [String: JSONValue] = [:]
@@ -121,8 +128,9 @@ public enum ScoreGraphic {
                 context["source"] = ["file": .string(file.path), "line": .number(Double(position.line)),
                                      "character": .number(Double(position.character))]
                 context["staff_music"] = block?.label.map(JSONValue.string) ?? .null
-                result.append(drawingContext(name: name, drawings: [drawing], fields: context,
-                    files: [file] + files.filter { $0.path != file.path }, includeFullDependencies: true))
+                let ordered = [file] + files.filter { $0.path != file.path }
+                result.append(drawingContext(name: name, drawings: [drawing], fields: context, files: ordered,
+                    index: index.reordered(first: n, keeping: { $0.path != file.path }), includeFullDependencies: true))
             }
         }
         return result
@@ -144,11 +152,11 @@ public enum ScoreGraphic {
     /// helper that takes a drawing to its system's staff ends (the skill's
     /// "Reach the system's ends"), separate from `ready`, which is about the
     /// window recipe alone. Insert after `g-span`, or after `fallback`.
-    static func sectionSupport(files: [File], fallback: Found? = nil, relative: (String) -> String) -> JSONValue {
+    static func sectionSupport(index: Definitions, fallback: Found? = nil, relative: (String) -> String) -> JSONValue {
         var present: [JSONValue] = [], missing: [JSONValue] = []
         var span: Found?
         for id in ["g-span", "smoothstep", "system-moments", "section-window"] {
-            if let found = procedure(id, in: files) ?? definition(of: id, in: files) {
+            if let found = index.procedure(id) ?? index.definition(of: id) {
                 present.append(.string(id))
                 if id == "g-span" { span = found }
             } else {
@@ -157,7 +165,7 @@ public enum ScoreGraphic {
         }
         var support: [String: JSONValue] = ["present": .array(present), "missing": .array(missing),
                                             "ready": .bool(missing.isEmpty)]
-        support["staff_span"] = .bool(procedure("staff-span", in: files) ?? definition(of: "staff-span", in: files) != nil)
+        support["staff_span"] = .bool(index.procedure("staff-span") ?? index.definition(of: "staff-span") != nil)
         if let anchor = span ?? fallback {
             support["file"] = .string(relative(anchor.path))
             support["insert_after_line"] = .number(Double(anchor.endLine))
@@ -229,6 +237,80 @@ public enum ScoreGraphic {
             }
         }
         return nil
+    }
+
+    /// The files' lines, split once, and the names each line defines, so a
+    /// context that looks up dozens of helpers doesn't split every file
+    /// again for each (`procedure`, `definition`, `definitionLine` scan).
+    /// Lookups answer exactly as those scans do: the first file, then the
+    /// first line, that matches. A name the keys can't stand for (empty, or
+    /// with a space, `)` or `=` in it) falls back to the scan.
+    struct Definitions {
+        struct Indexed {
+            var file: File
+            var lines: [Substring]
+            /// Name → first line (0-based) where `defines(line, name)`.
+            var procedures: [Substring: Int]
+            /// Name → first line where `name = …` starts it.
+            var values: [Substring: Int]
+        }
+        var files: [Indexed]
+
+        init(_ files: [File]) {
+            self.files = files.map { f in
+                let lines = f.text.split(separator: "\n", omittingEmptySubsequences: false)
+                var procedures: [Substring: Int] = [:], values: [Substring: Int] = [:]
+                for (i, l) in lines.enumerated() {
+                    for head in ["#(define (", "#(define* (", "#(define "] where l.hasPrefix(head) {
+                        // The only name without a space or `)` that `defines`
+                        // accepts: the rest up to the first of them.
+                        let rest = l.dropFirst(head.count)
+                        let name = rest.prefix { $0 != " " && $0 != ")" }
+                        if !name.isEmpty, procedures[name] == nil { procedures[name] = i }
+                    }
+                    // `name =`: the line up to its first space or `=`, then
+                    // spaces, then `=`.
+                    let name = l.prefix { $0 != " " && $0 != "=" }
+                    if !name.isEmpty, values[name] == nil,
+                       l.dropFirst(name.count).drop(while: { $0 == " " }).first == "=" { values[name] = i }
+                }
+                return Indexed(file: f, lines: lines, procedures: procedures, values: values)
+            }
+        }
+
+        private init(indexed: [Indexed]) { files = indexed }
+
+        /// The files with the `first`th in front and the others, in order,
+        /// that `keeping` accepts, as `[file] + files.filter(…)` orders them.
+        func reordered(first: Int, keeping: (File) -> Bool) -> Definitions {
+            Definitions(indexed: [files[first]] + files.filter { keeping($0.file) })
+        }
+
+        static func indexable(_ name: String) -> Bool {
+            !name.isEmpty && !name.contains { $0 == " " || $0 == ")" || $0 == "=" }
+        }
+
+        func procedure(_ name: String) -> Found? {
+            guard Self.indexable(name) else { return ScoreGraphic.procedure(name, in: files.map(\.file)) }
+            for f in files { if let i = f.procedures[Substring(name)] { return block(f.lines, from: i, name: name, path: f.file.path) } }
+            return nil
+        }
+
+        func definition(of name: String) -> Found? {
+            guard Self.indexable(name) else { return ScoreGraphic.definition(of: name, in: files.map(\.file)) }
+            for f in files { if let i = f.values[Substring(name)] { return block(f.lines, from: i, name: name, path: f.file.path) } }
+            return nil
+        }
+
+        func definitionLine(of name: String) -> (path: String, line: Int, text: String)? {
+            guard Self.indexable(name) else { return ScoreGraphic.definitionLine(of: name, in: files.map(\.file)) }
+            let key = Substring(name)
+            for f in files {
+                let first = [f.procedures[key], f.values[key]].compactMap { $0 }.min()
+                if let i = first { return (f.file.path, i + 1, String(f.lines[i].prefix(120))) }
+            }
+            return nil
+        }
     }
 
     /// From `start` to the line before the next one at column 0 (the
