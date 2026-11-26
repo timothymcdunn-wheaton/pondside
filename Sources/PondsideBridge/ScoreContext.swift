@@ -65,9 +65,10 @@ public enum ScoreContext {
                 // A score that draws its own graphics: whether its helpers
                 // (staff-span among them) exist, even away from a drawing, so a
                 // score-wide graphics request doesn't search for them.
-                if ScoreGraphic.procedure("g-span", in: all) ?? ScoreGraphic.definition(of: "g-span", in: all) != nil {
+                let index = ScoreGraphic.Definitions(all)
+                if index.procedure("g-span") ?? index.definition(of: "g-span") != nil {
                     let base = file.lastIndex(of: "/").map { String(file[...$0]) } ?? ""
-                    out["section_support"] = ScoreGraphic.sectionSupport(files: all) { path in
+                    out["section_support"] = ScoreGraphic.sectionSupport(index: index) { path in
                         !base.isEmpty && path.hasPrefix(base) ? String(path.dropFirst(base.count)) : path
                     }
                 }
