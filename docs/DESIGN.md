@@ -41,6 +41,20 @@ graphic notation on a shared Scheme kit with the agent workflow around it
   before assuming it is cheap. Examples (§10, Engraving Settings): meter
   changes verified by `MeterProbe`, settings toggles, system-break
   progress, the autosave contract audit.
+- **Nothing on the way to a frame may hang the GUI.** Whatever runs
+  between an interaction and the frame that shows it (opening a popover,
+  panel or tab, drawing a view, laying out its text) does only what the
+  view itself needs: reading the selection and copying what is on screen.
+  Anything derived (an agent's context, a help text that names the cue and
+  its time, a scan of the project's files, a parse, a disk read) is built
+  from that snapshot off the main thread and fills in when it lands. Until
+  then the view shows a placeholder that says what is coming ("finding its
+  cue and time…"); it never waits for the real text. When the result
+  arrives the view checks that the selection and score are still the ones
+  it was built for, and drops it otherwise. Example: the lens's graphics
+  and SuperCollider tabs open at once; their context (over a second with
+  a marked section on a large score) and the help text it refines come
+  after, and the same background build is reused when the request is sent.
 - **Portable core, disposable shell.** Everything below `PondsideUI` builds
   and tests on Linux. The AppKit front end is a client of the portable
   modules.

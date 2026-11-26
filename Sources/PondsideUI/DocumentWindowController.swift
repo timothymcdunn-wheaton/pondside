@@ -4221,35 +4221,34 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
     /// (ScoreContext), plus what only the engraving knows, the system the
     /// selection is on: its first and last events in this staff's music,
     /// and the first event of the next system.
-    var rpcContext: JSONValue {
-        let r = selectionUTF8()
-        let section = canvas.graphicSectionSelection
+    ///
+    /// What is selected is taken here, on the main thread; the context is
+    /// built from that snapshot in the background (on a large score it takes
+    /// over a second: DESIGN.md §0, nothing on the way to a frame may hang).
+    /// A marked section shares the graphics request's task, so the score's
+    /// and the patch's tabs build it once between them.
+    func rpcContextTask() -> Task<JSONValue, Never> {
         // A marked section starts at its own edge, wherever the caret is now.
         // The clicked graphic is the context when there is one; else the
         // music nearest the leading edge.
-        let base = section.flatMap { s in (s.link ?? sectionAnchor(s.from)?.link).flatMap { linkPoint($0) } }
-        let text = base?.text ?? editor.text
-        let baseFile = base?.file ?? activeFile
-        let start = base?.position
-            ?? SourceText(text).position(of: text.utf8.index(text.utf8.startIndex, offsetBy: min(r.lowerBound, text.utf8.count)))
-        let files = score.files.map { (path: $0.url.path, text: $0 === baseFile ? text : $0.text) }
-        var context = ScoreContext.describe(text: text, file: baseFile.url.path, line: start.line, character: start.character,
-                                            files: files, cues: score.cueSheet,
-                                            root: (path: score.root.url.path, text: score.root.text))
-        guard case var .object(o) = context else { return context }
-        if let section {
-            let timing = score.timingLog.map {
-                SectionTimeMap(log: $0, pages: canvas.pages.map(\.page))
-            }
-            o["selection"] = sectionSelection(section, timing: timing, staffName: o["staff"]?.string)
+        if let snapshot = captureGraphicsContext() { return prepareGraphicsContext(snapshot) }
+        let r = selectionUTF8()
+        let text = editor.text
+        let path = activeFile.url.path
+        let start = SourceText(text).position(of: text.utf8.index(text.utf8.startIndex, offsetBy: min(r.lowerBound, text.utf8.count)))
+        let files = score.files.map { (path: $0.url.path, text: $0 === activeFile ? text : $0.text) }
+        let cues = score.cueSheet
+        let root = (path: score.root.url.path, text: score.root.text)
+        let selection = rpcSelection
+        let system = systemOfSelection(text: text)
+        return Task.detached(priority: .userInitiated) {
+            let context = ScoreContext.describe(text: text, file: path, line: start.line, character: start.character,
+                                                files: files, cues: cues, root: root)
+            guard case var .object(o) = context else { return context }
+            o["selection"] = selection
+            if let system { o["system"] = system }
+            return .object(o)
         }
-        if section == nil {
-            o["selection"] = rpcSelection
-            if let system = systemOfSelection(text: text) { o["system"] = system }
-        }
-        context = .object(o)
-        if section != nil { context = ScoreGraphic.addingStaffDrawings(to: context, files: files) }
-        return context
     }
 
     /// Where a point-and-click link is in the current text, and which file.
@@ -5915,20 +5914,31 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
             return
         }
         let agent = Self.agent(UserDefaults.standard.string(forKey: Self.agentKey))
-        let context = rpcPatchContext(cue: nil)
-        let cue = context["cue"]?["name"]?.string
+        // The context (the cue at the point, its handler, timing) takes from
+        // a fifth of a second to over a second on a real score: the popover
+        // opens at once with what the selection alone says, and the cue and
+        // time fill in when the background build lands (DESIGN.md §0).
+        guard let task = patchContextTask(cue: nil) else { return }
+        let key = patchContextKey
         let selectedLabels = selectedCues().map(\.label)
-        let title = selectedLabels.count > 1 ? "\(selectedLabels.count) cues in \(patch.lastPathComponent)"
-            : cue.map { "cue \($0) in \(patch.lastPathComponent)" } ?? patch.lastPathComponent
+        let name = patch.lastPathComponent
+        func title(cue: String?) -> String {
+            selectedLabels.count > 1 ? "\(selectedLabels.count) cues in \(name)" : cue.map { "cue \($0) in \(name)" } ?? name
+        }
+        let examples = "\nTry: more reverb here · a grain cloud on this chord, denser over 20 s · fade the delay out by cue 14"
+        func detail(_ context: JSONValue) -> String {
+            if selectedLabels.count > 1 {
+                return "The patch agent changes the handlers for cues " + selectedLabels.joined(separator: ", ") + "."
+            }
+            let cue = context["cue"]?["name"]?.string
+            let at = context["point"]?["seconds"]?.number.map { String(format: " at %.2f s", $0) } ?? ""
+            let after = context["cue"]?["point_after_cue"]?.number.map { $0 > PatchContext.waitThreshold ? String(format: ", %.2f s after it", $0) : "" } ?? ""
+            return "The patch agent changes \(name)" + (cue.map { " in cue \($0)'s handler" } ?? "") + at + after + "." + examples
+        }
         requestPopover.mode = .patch
         configureLensModes(requestPopover)
-        let at = context["point"]?["seconds"]?.number.map { String(format: " at %.2f s", $0) } ?? ""
-        let after = context["cue"]?["point_after_cue"]?.number.map { $0 > PatchContext.waitThreshold ? String(format: ", %.2f s after it", $0) : "" } ?? ""
-        requestPopover.detail = "The patch agent changes \(patch.lastPathComponent)" + (cue.map { " in cue \($0)'s handler" } ?? "")
-            + at + after + ".\nTry: more reverb here · a grain cloud on this chord, denser over 20 s · fade the delay out by cue 14"
-        if selectedLabels.count > 1 {
-            requestPopover.detail = "The patch agent changes the handlers for cues " + selectedLabels.joined(separator: ", ") + "."
-        }
+        requestPopover.detail = selectedLabels.count > 1 ? detail(.null)
+            : "The patch agent changes \(name) at this point (finding its cue and time…)." + examples
         requestPopover.placeholder = "Describe the electronics here… e.g. more reverb, a grain cloud on this chord"
         requestPopover.onSubmit = { [weak self] request in
             guard let self else { return }
@@ -5936,11 +5946,45 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
                 self.statusBar.flash("No agent: choose one in Settings (⌘,)")
                 return
             }
-            self.runPatchRequest(request, agent: agent, patch: patch, context: self.rpcPatchContext(cue: nil))
+            // The opening's context while the score and selection are as
+            // they were; else a fresh one, still off the main thread.
+            guard let sending = self.patchContextKey == key ? task : self.patchContextTask(cue: nil) else { return }
+            self.statusBar.flash("Preparing request…")
+            Task { @MainActor [weak self] in
+                let context = await sending.value
+                self?.runPatchRequest(request, agent: agent, patch: patch, context: context)
+            }
         }
         let turns = patchSession.map { $0.agent.harness == agent?.harness ? $0.turns : 0 } ?? 0
         let who = agent.map { "patch agent (\($0.harness.title)" + (turns > 0 ? ", continuing, ␣ e N new" : "") + ")" } ?? "the patch agent"
-        requestPopover.present(title: title, agent: who, anchor: anchor.rect, in: anchor.view)
+        requestPopover.present(title: title(cue: selectedCueLabel), agent: who, anchor: anchor.rect, in: anchor.view)
+        Task { @MainActor [weak self] in
+            let context = await task.value
+            guard let self, self.requestPopover.isOpen, self.requestPopover.mode == .patch, self.patchContextKey == key else { return }
+            self.requestPopover.updateDetail(detail(context))
+            self.requestPopover.updateTitle(title(cue: context["cue"]?["name"]?.string))
+        }
+    }
+
+    /// What a patch context was built from: the files, the selection and
+    /// the engraving it was read against.
+    private struct PatchContextKey: Equatable {
+        var file: String
+        var text: String
+        var ranges: [Range<Int>]
+        var section: GraphicSection?
+        var generation: Int
+    }
+
+    private var patchContextKey: PatchContextKey {
+        PatchContextKey(file: activeFile.url.path, text: editor.text, ranges: selectionRangesUTF8(),
+                        section: canvas.graphicSectionSelection, generation: score.completedRenderGeneration)
+    }
+
+    /// The selected cue's label when the selection is exactly a cue.
+    private var selectedCueLabel: String? {
+        let r = selectionUTF8()
+        return tree.cue(at: r.lowerBound).flatMap { $0.command == r ? $0.label : nil }
     }
 
     /// The lenses the selection offers: the Notation Lens when it is in
@@ -5978,43 +6022,54 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
     }
 
     /// `patch_context` at the selection (DESIGN.md §8): the cue there, its
-    /// handler, what it touches, the collections, the patch doc.
-    func rpcPatchContext(cue: String?) -> JSONValue {
-        guard let patch = score.patchURL else { return ["error": "no Pondside patch"] }
-        let here = rpcContext
-        // The clicked part of a large drawing has its own time; else when the
-        // engraving plays what is written there (the source-counted moment
-        // and bar drift from LilyPond's, and point at the wrong cue).
-        let sounding: TimingLog.Row? = {
-            guard let log = score.timingLog, let path = here["file"]?.string, let line = here["line"]?.int,
-                  let file = score.files.first(where: { $0.url.path == path }) else { return nil }
-            let text = file === activeFile ? editor.text : file.text
-            return ScoreContext.sounding(in: log, text: text, file: path, line: line, character: here["character"]?.int ?? 0)
-        }()
-        let at = here["selection"]?["at"]
-        let moment = at?["moment"]?.string.flatMap(Rational.init(parsing:)) ?? sounding?.moment
-            ?? here["moment"]?.string.flatMap(Rational.init(parsing:))
-        let bar = at?["bar"]?.int ?? sounding?.bar ?? here["bar"]?.int
-        let seconds = moment.flatMap { m in score.timingLog.map { TempoMap($0).seconds(at: m) } }
-        // A selected cue is the point exactly: its own handler, not the one before.
-        let r = selectionUTF8()
-        let selectedCue = tree.cue(at: r.lowerBound).flatMap { $0.command == r ? $0.label : nil }
-        let point = PatchContext.Point(bar: bar, moment: moment, cue: cue ?? selectedCue, seconds: seconds)
-        var result = PatchContext.describe(score: score.url, patch: patch, sheet: score.cueSheet, at: point,
-                                     collections: score.timingLog.map(PatchContext.collections(in:)) ?? [], scoreContext: here,
-                                     lexicon: SCLexicon.load(project: score.url.deletingLastPathComponent()))
-        if cue == nil, selectedCues().count > 1, case var .object(object) = result {
-            object["selected_cues"] = .array(selectedCues().map { selected in
-                PatchContext.describe(score: score.url, patch: patch, sheet: score.cueSheet,
-                    at: PatchContext.Point(cue: selected.label),
-                    collections: score.timingLog.map(PatchContext.collections(in:)) ?? [], scoreContext: here,
-                    lexicon: SCLexicon.load(project: score.url.deletingLastPathComponent()))
-            })
-            object["selection"] = rpcSelection
-            object["selection_instruction"] = "The request targets every cue in selected_cues. Intervening cues are unselected."
-            result = .object(object)
+    /// handler, what it touches, the collections, the patch doc. Read off
+    /// the main thread from what is selected now (DESIGN.md §0); nil when
+    /// the score has no Pondside patch.
+    func patchContextTask(cue: String?) -> Task<JSONValue, Never>? {
+        guard let patch = score.patchURL else { return nil }
+        let context = rpcContextTask()
+        let log = score.timingLog
+        let sheet = score.cueSheet
+        let scoreURL = score.url
+        let selectedCue = selectedCueLabel
+        let selected = cue == nil ? selectedCues().map(\.label) : []
+        let selection = selected.count > 1 ? rpcSelection : nil
+        var texts: [String: String] = [:]
+        for file in score.files where texts[file.url.path] == nil {
+            texts[file.url.path] = file === activeFile ? editor.text : file.text
         }
-        return result
+        return Task.detached(priority: .userInitiated) {
+            let here = await context.value
+            // The clicked part of a large drawing has its own time; else when the
+            // engraving plays what is written there (the source-counted moment
+            // and bar drift from LilyPond's, and point at the wrong cue).
+            let sounding: TimingLog.Row? = {
+                guard let log, let path = here["file"]?.string, let line = here["line"]?.int,
+                      let text = texts[path] else { return nil }
+                return ScoreContext.sounding(in: log, text: text, file: path, line: line, character: here["character"]?.int ?? 0)
+            }()
+            let at = here["selection"]?["at"]
+            let moment = at?["moment"]?.string.flatMap(Rational.init(parsing:)) ?? sounding?.moment
+                ?? here["moment"]?.string.flatMap(Rational.init(parsing:))
+            let bar = at?["bar"]?.int ?? sounding?.bar ?? here["bar"]?.int
+            let seconds = moment.flatMap { m in log.map { TempoMap($0).seconds(at: m) } }
+            // A selected cue is the point exactly: its own handler, not the one before.
+            let point = PatchContext.Point(bar: bar, moment: moment, cue: cue ?? selectedCue, seconds: seconds)
+            let collections = log.map(PatchContext.collections(in:)) ?? []
+            let lexicon = SCLexicon.load(project: scoreURL.deletingLastPathComponent())
+            var result = PatchContext.describe(score: scoreURL, patch: patch, sheet: sheet, at: point,
+                                               collections: collections, scoreContext: here, lexicon: lexicon)
+            if let selection, case var .object(object) = result {
+                object["selected_cues"] = .array(selected.map { label in
+                    PatchContext.describe(score: scoreURL, patch: patch, sheet: sheet, at: PatchContext.Point(cue: label),
+                                          collections: collections, scoreContext: here, lexicon: lexicon)
+                })
+                object["selection"] = selection
+                object["selection_instruction"] = "The request targets every cue in selected_cues. Intervening cues are unselected."
+                result = .object(object)
+            }
+            return result
+        }
     }
 
     /// The patch's files: what a patch request may change and ⌘Z restores.

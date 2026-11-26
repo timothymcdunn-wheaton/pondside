@@ -19,6 +19,9 @@ final class AppRPC {
             // A question waits for the person's answer.
             if method == "document.ask" { return try await AppRPC.shared.ask(params) }
             if method == "document.applyEdit" { return try await AppRPC.shared.applyEdit(params) }
+            if method == "document.context" || method == "document.patchContext" {
+                return try await AppRPC.shared.context(method, params)
+            }
             return try await MainActor.run { try AppRPC.shared.handle(method, params) }
         }
         do {
@@ -77,6 +80,23 @@ final class AppRPC {
         return try controller.applyAgentEdit(params)
     }
 
+    /// `document.context` and `document.patchContext`: the selection is
+    /// taken on the main thread, the context built in the background, so
+    /// an agent asking for it never stalls the window (DESIGN.md §0).
+    private func context(_ method: String, _ params: JSONValue) async throws -> JSONValue {
+        let c = try controller(params)
+        if let path = params["path"]?.string, let line = params["line"]?.int {
+            guard c.revealSource(path: path, line: line, character: params["character"]?.int ?? 0) else {
+                throw RPCSocketServer.MethodError("can't find \(path):\(line)")
+            }
+        }
+        if method == "document.context" { return await c.rpcContextTask().value }
+        guard let task = c.patchContextTask(cue: params["cue"]?.string) else {
+            throw RPCSocketServer.MethodError("the score has no Pondside patch")
+        }
+        return await task.value
+    }
+
     func handle(_ method: String, _ params: JSONValue) throws -> JSONValue {
         switch method {
         case "app.version":
@@ -95,23 +115,6 @@ final class AppRPC {
             let path = params["path"]?.string ?? c.score.root.url.path
             guard c.score.file(for: path) != nil else { throw RPCSocketServer.MethodError("not in the score: \(path)") }
             return ["path": .string(path), "log": .string(CompilerLog.tail(c.score.lastLog))]
-        case "document.context":
-            let c = try controller(params)
-            if let path = params["path"]?.string, let line = params["line"]?.int {
-                guard c.revealSource(path: path, line: line, character: params["character"]?.int ?? 0) else {
-                    throw RPCSocketServer.MethodError("can't find \(path):\(line)")
-                }
-            }
-            return c.rpcContext
-        case "document.patchContext":
-            let c = try controller(params)
-            if let path = params["path"]?.string, let line = params["line"]?.int {
-                guard c.revealSource(path: path, line: line, character: params["character"]?.int ?? 0) else {
-                    throw RPCSocketServer.MethodError("can't find \(path):\(line)")
-                }
-            }
-            guard c.score.patchURL != nil else { throw RPCSocketServer.MethodError("the score has no Pondside patch") }
-            return c.rpcPatchContext(cue: params["cue"]?.string)
         case "document.select":
             let c = try controller(params)
             guard let path = params["path"]?.string, let line = params["line"]?.int else {
