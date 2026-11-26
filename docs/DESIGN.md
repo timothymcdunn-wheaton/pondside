@@ -394,10 +394,56 @@ Instant editing is solved. What stands:
 - **The Notation Lens** (§8) shows the edited passage engraved instantly.
 - **Render cache** (§8): a reopened score shows its last engraving
   immediately.
+- **Page ranges** (2026-11-25, `PageRanges.swift`, `PageRangeSettings.swift`,
+  `PageRangeEngraving.swift`). When a score's breaks are fixed
+  (`% pondside-structure v1 breaks=1`), each page starts at a known moment,
+  so a LilyPond run can typeset only some pages: `Score.skipTypesetting` is
+  on elsewhere. LilyPond still interprets all the music, so bar numbers,
+  clefs and the timing rows are the whole score's. Runs go to warm daemons
+  of their own, up to six, and run at once.
+  - **An edit re-engraves only from its page on.** The edited span lies
+    between two linked positions in the pages showing; pages before the
+    first of their pages are kept, their links moved to the new text
+    (`LinkMover`). Music only reaches forward, so later pages are redone.
+  - **Each run typesets more than it keeps.** It starts at a step on the
+    page before, so what LilyPond does at its first typeset moment (a bar
+    line, the tempo it hadn't seen) lands on a page thrown away. It ends at
+    the next page's first moment, so the last system ends as in the whole
+    score. It widens, by pages, until no spanner crosses either end. A
+    spanner cut short draws wrongly, or makes the score's own Scheme fail.
+    Pages before the first typeset one are replaced by blank pages, so
+    page numbers and first-page rules hold. The cover, notes and legend
+    (markups, book parts) are left out of runs that don't start at the
+    beginning.
+  - **The layout comes from the last full compile.** Every canvas compile
+    logs each page's first moment (`page-post-process`, after page
+    breaking) and every spanner's extent (`SessionSettings.layoutDump`).
+  - **Checked twice.** Each run must report the pages starting where the
+    layout says (an edit that moved a break fails this), or the score is
+    compiled whole. When the score is left alone for two seconds, a full
+    compile replaces the pages and compares them (`PageEquivalence`: same
+    elements, any order, last digit aside). Two disagreements turn page
+    ranges off for that score. Its warnings (range runs drop the ones
+    skipping causes) and the render cache come back with it.
+  - **Measured on `as-the-wind3`** (9 pages, 2.26.0, warm): full compile
+    14.6 s. All pages by range: 9.3 s, because pages 1–5 share
+    electronics graphics and go in one run, and page 6 alone takes ~8 s in
+    the score's own graphics Scheme. An edit on page 9: 0.8–1.1 s. An edit
+    on page 7: 1.1 s. Each warm range daemon holds ~250 MB, so they stop
+    after three idle minutes.
+  - **Why this is not the rejected tile renderer:** that one rebuilt
+    systems and fitted them into the old page. Here LilyPond lays out
+    whole pages itself, with breaks the score fixes, and every page is
+    compared with a full compile.
 
 Rejected along the way:
 
 - **A per-system tile renderer:** it never fitted the old page reliably.
+  Page ranges (above) replace it for fixed-break scores.
+- **Memoizing the collections kit's callbacks** (2026-11-25): pages came
+  out the same, but no faster on `as-the-wind3` once measured on a quiet
+  machine (14.6 s both ways). Its layout time is in the score's own
+  graphics Scheme, not in the kit.
 - **`-dsvg-woff`:** it crashes on 2.24.3.
 - **The brief's sub-100 ms *compiled* feedback:** impossible, since
   LilyPond breaks lines and pages globally. The perceived latency is met

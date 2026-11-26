@@ -26,10 +26,12 @@ public struct EngraveResult: Sendable {
     public var errors: [Diagnostic] { diagnostics.filter { $0.severity == .error || $0.severity == .fatal } }
     /// The timing rows a canvas compile logged (empty for exports).
     public var timing: TimingLog { TimingLog(parsing: log, prefix: TimingDump.marker) }
-    /// LilyPond's own messages, without Pondside's timing rows.
+    /// Where a canvas compile's pages start and its spanners run (nil for exports).
+    public var layout: PageLayout? { PageLayout(parsing: log) }
+    /// LilyPond's own messages, without Pondside's timing and layout rows.
     public var messages: String {
         log.split(separator: "\n", omittingEmptySubsequences: false)
-            .filter { !$0.contains("PONDSIDE-TIMING") }.joined(separator: "\n")
+            .filter { !$0.contains("PONDSIDE-TIMING") && !$0.hasPrefix("PONDSIDE-LAYOUT") }.joined(separator: "\n")
     }
     /// The pages, read from disk, in page order.
     public func pages() -> [EngravedPage] {
@@ -90,7 +92,7 @@ public struct LilyPondEngraver: Sendable {
         if case .canvas = purpose, let daemon {
             do {
                 return try await daemon.engrave(source, outputDirectory: outputDirectory,
-                                                extraSettings: TimingDump.listener + extraSettings)
+                                                extraSettings: TimingDump.listener + SessionSettings.layoutDump + extraSettings)
             } catch {
                 if Task.isCancelled { throw error }
                 // A dead or stuck daemon must never cost an engraving.
@@ -102,7 +104,7 @@ public struct LilyPondEngraver: Sendable {
         if case .canvas = purpose {
             let url = outputDirectory.appendingPathComponent("pondside-session.ily")
             // Every canvas compile also logs timing, so cue times are always current.
-            try Data((SessionSettings.canvas + SessionSettings.fastSVG + SessionSettings.hiddenGraphics + TimingDump.listener + extraSettings).utf8).write(to: url)
+            try Data((SessionSettings.canvas + SessionSettings.fastSVG + SessionSettings.hiddenGraphics + TimingDump.listener + SessionSettings.layoutDump + extraSettings).utf8).write(to: url)
             settings = url
         }
         let clock = ContinuousClock()
