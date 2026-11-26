@@ -124,14 +124,35 @@ final class ScoreDocument {
     private(set) var installation: LilyPondInstallation? {
         didSet {
             if installation != oldValue {
-                let old = daemon
-                Task { await old?.stop() }
+                let old = [daemon].compactMap { $0 } + rangeDaemons
+                Task { for d in old { await d.stop() } }
                 daemon = installation.map { LilyPondDaemon(installation: $0) }
+                rangeDaemons = installation.map { i in (0..<Self.rangeWorkers).map { _ in LilyPondDaemon(installation: i) } } ?? []
+                pageLayout = nil
             }
         }
     }
     /// The warm LilyPond for canvas compiles (M4); one per open score.
     private var daemon: LilyPondDaemon?
+    /// More warm LilyPonds, for page-range engraving (`PageRanges`): pages
+    /// engraved at once, or only those an edit can change. Each starts the
+    /// first time a job needs it.
+    private var rangeDaemons: [LilyPondDaemon] = []
+    nonisolated static let rangeWorkers = max(1, min(ProcessInfo.processInfo.activeProcessorCount - 1, 6))
+    /// The last full compile's layout, and the moments things happen at:
+    /// what page-range engravings are planned from.
+    private var pageLayout: PageLayout?
+    private var layoutMoments: [Rational] = []
+    /// The pages showing came from a page-range engraving: a full compile,
+    /// when the score is left alone, checks them (and brings back what only
+    /// a full compile reports, such as some warnings).
+    private var rangePagesUnchecked = false
+    private var checkTask: Task<Void, Never>?
+    /// The SVGs of the pages showing, for that check.
+    private var shownSVGs: [Data] = []
+    /// Checks that found a page-range engraving wrong; after two, this
+    /// score is engraved whole.
+    private var rangeMismatches = 0
     private(set) var declaredVersion: LilyPondVersion?
     /// Files that contribute notes but produced no point-and-click links.
     private(set) var unlinkedFiles: [SourceFile] = []
@@ -361,9 +382,11 @@ final class ScoreDocument {
         scheduleCheckpoint(after: .zero)
         renderTask?.cancel()
         inputEngraveTask?.cancel()
+        checkTask?.cancel()
+        rangeIdleTask?.cancel()
         renderTask = nil
-        let d = daemon
-        Task { await d?.stop() }
+        let d = [daemon].compactMap { $0 } + rangeDaemons
+        Task { for x in d { await x.stop() } }
         for f in files {
             f.watcher?.stop()
             f.watcher = nil
@@ -727,13 +750,16 @@ final class ScoreDocument {
         setStatus(.failed("Score migration failed"))
     }
 
-    func engrave() {
+    /// `whole`: compile the whole score in one run (the check of a page-range
+    /// engraving), never by page range.
+    func engrave(whole: Bool = false) {
         guard opened, !engravingSuspended, let installation else { return }
         let prior = renderTask
         let needsStop = compilingGeneration != nil
         renderGeneration += 1
         let generation = renderGeneration
         prior?.cancel()
+        checkTask?.cancel()
         compileStarted = Date()
         setStatus(.compiling)
         let engraver = LilyPondEngraver(installation: installation, daemon: daemon)
@@ -743,15 +769,28 @@ final class ScoreDocument {
         for f in files { f.pendingSnapshot = (try? String(contentsOf: f.url, encoding: .utf8)) ?? f.text }
         let out = workDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let daemon = self.daemon
+        let rangeDaemons = self.rangeDaemons
         let texts = files.map { $0.pendingSnapshot ?? $0.text }
+        let ranges = whole ? nil : rangeInput()
+        if ranges != nil { rangeIdleTask?.cancel() }
         renderTask = Task { [weak self] in
             guard let self else { return }
-            if needsStop { await daemon?.stop() }
+            if needsStop {
+                await daemon?.stop()
+                for d in rangeDaemons { await d.stop() }
+            }
             await prior?.value
             guard !Task.isCancelled, self.renderGeneration == generation else { return }
             self.compilingGeneration = generation
-            let outcome = await Self.compile(engraver, source: source, out: out, texts: texts)
+            var outcome: Outcome?
+            if let ranges {
+                outcome = await Self.compileRanges(ranges, daemons: rangeDaemons, source: source, out: out, texts: texts)
+            }
+            if outcome == nil, !Task.isCancelled {
+                outcome = await Self.compile(engraver, source: source, out: out, texts: texts)
+            }
             if self.compilingGeneration == generation { self.compilingGeneration = nil }
+            guard let outcome else { return }
             guard !Task.isCancelled, self.renderGeneration == generation else { return }
             self.renderTask = nil
             self.finish(outcome)
@@ -940,6 +979,93 @@ final class ScoreDocument {
         /// The SVGs the pages came from, for the render cache.
         var svgs: [Data] = []
         var error: String?
+        /// A full compile's layout and moments (`PageRanges` plans from them).
+        var layout: PageLayout?
+        var moments: [Rational] = []
+        /// The files' texts as engraved.
+        var texts: [String] = []
+        /// From a page-range engraving; `partial`: some pages kept from the
+        /// one before (their SVGs' links are the older text's).
+        var byRange = false
+        var partial = false
+    }
+
+    /// What a page-range engraving needs from the main actor.
+    private struct RangeInput: Sendable {
+        var layout: PageLayout
+        var moments: [Rational]
+        var pages: [EngravedPage]
+        var svgs: [Data]
+        /// Each file: its path, its text as the pages showing were engraved
+        /// (nil: not known), and as it will be engraved.
+        var files: [(path: String, old: String?, new: String)]
+    }
+
+    /// A page-range engraving's input, or nil if this engraving must be a
+    /// full compile: no layout from a full compile yet, pages showing that
+    /// aren't that layout's, a score whose breaks aren't fixed, or page
+    /// ranges that turned out wrong for this score.
+    private func rangeInput() -> RangeInput? {
+        guard let layout = pageLayout, rangeMismatches < 2, !showingCachedRender,
+              pages.count == layout.pageStarts.count, shownSVGs.count == pages.count,
+              let rootText = root.pendingSnapshot,
+              rootText.contains("% pondside-structure"), rootText.contains("breaks=1")
+        else { return nil }
+        return RangeInput(layout: layout, moments: layoutMoments, pages: pages, svgs: shownSVGs,
+                          files: files.map { ($0.url.path, $0.engravedText, $0.pendingSnapshot ?? $0.text) })
+    }
+
+    /// Engraves by page range (`PageRanges`): the pages from the first one
+    /// the edit can change, or all of them, in parallel runs; pages before
+    /// it are kept, their links moved to the new text. Nil when it can't
+    /// (the caller compiles in full).
+    nonisolated private static func compileRanges(_ input: RangeInput, daemons: [LilyPondDaemon], source: URL,
+                                                  out: URL, texts: [String]) async -> Outcome? {
+        defer { try? FileManager.default.removeItem(at: out) }
+        var dirty: Int?
+        var everything = false
+        for f in input.files {
+            guard let old = f.old else { everything = true; break }
+            guard old != f.new else { continue }
+            let path = LinkMover.resolved(f.path)
+            var resolved: [String: Bool] = [:]
+            let links = input.pages.map { page in
+                page.graphics.compactMap { g -> SourcePosition? in
+                    guard let link = g.link else { return nil }
+                    let mine: Bool
+                    if let known = resolved[link.path] { mine = known } else {
+                        mine = LinkMover.resolved(link.path) == path
+                        resolved[link.path] = mine
+                    }
+                    return mine ? link.position : nil
+                }
+            }
+            guard let page = PageRanges.firstChangedPage(old: old, new: f.new, links: links) else {
+                everything = true
+                break
+            }
+            dirty = min(dirty ?? page, page)
+        }
+        guard let jobs = PageRanges.plan(input.layout, moments: input.moments, workers: daemons.count,
+                                         dirtyFrom: everything ? nil : dirty),
+              let run = await PageRangeEngraving.run(jobs, source: source, layout: input.layout,
+                                                     daemons: daemons, outputDirectory: out)
+        else { return nil }
+        var pages = input.pages
+        var svgs = input.svgs
+        let kept = pages.indices.filter { run.pages[$0] == nil }
+        if !kept.isEmpty {
+            let mover = LinkMover(changes: input.files.compactMap { f in f.old.map { (f.path, $0, f.new) } })
+            let moved = mover.move(kept.map { pages[$0] })
+            for (i, page) in zip(kept, moved) { pages[i] = page }
+        }
+        for (i, data) in run.pages {
+            svgs[i] = data
+            pages[i] = EngravedPage(svg: data)
+        }
+        let overflows = SystemOverflow.applies(toSources: texts) ? SystemOverflow.detect(in: pages) : []
+        return Outcome(result: run.result, pages: pages, overflows: overflows, svgs: svgs, error: nil,
+                       texts: texts, byRange: true, partial: !kept.isEmpty)
     }
 
     /// Runs off the main actor: the compile and the SVG parsing.
@@ -952,7 +1078,10 @@ final class ScoreDocument {
             let svgs = result.outputFiles.compactMap { try? Data(contentsOf: $0) }
             let pages = svgs.map(EngravedPage.init(svg:))
             let overflows = SystemOverflow.applies(toSources: texts) ? SystemOverflow.detect(in: pages) : []
-            return Outcome(result: result, pages: pages, overflows: overflows, svgs: svgs, error: nil)
+            let layout = result.succeeded && svgs.count == result.outputFiles.count ? result.layout : nil
+            let moments = layout == nil ? [] : Array(Set(result.timing.rows.map(\.moment))).sorted()
+            return Outcome(result: result, pages: pages, overflows: overflows, svgs: svgs, error: nil,
+                           layout: layout, moments: moments, texts: texts)
         } catch {
             return Outcome(result: nil, pages: [], error: String(describing: error))
         }
@@ -987,12 +1116,15 @@ final class ScoreDocument {
             // Keep showing the last good engraving while the source has errors,
             // so the score never blanks out mid-thought.
             if !outcome.pages.isEmpty {
+                adoptLayout(of: outcome)
                 pages = outcome.pages
+                shownSVGs = outcome.svgs
                 overflows = outcome.overflows
                 distributeLinks()
                 for f in files { f.engravedText = f.pendingSnapshot }
                 showingCachedRender = false
-                storeRender(outcome.svgs)
+                // Kept pages' SVGs link to older text: the check's full compile stores.
+                if !outcome.partial { storeRender(outcome.svgs) }
             }
             let errorCount = result.errors.count
             if errorCount > 0 {
@@ -1007,6 +1139,54 @@ final class ScoreDocument {
             delegate?.documentDidEngrave(self)
         } else {
             setStatus(.failed(outcome.error ?? "unknown error"))
+        }
+    }
+
+    /// After a page-range engraving, the layout stays the last full
+    /// compile's, and a full compile checks the pages once the score is left
+    /// alone. A full compile brings its layout, and is that check when it
+    /// engraved the same text: a page that differs counts against page
+    /// ranges for this score.
+    private func adoptLayout(of outcome: Outcome) {
+        if outcome.byRange {
+            rangeIdleTask?.cancel()
+            let idle = rangeDaemons
+            rangeIdleTask = Task {
+                try? await Task.sleep(for: .seconds(180))
+                guard !Task.isCancelled else { return }
+                for d in idle { await d.stop() }
+            }
+            rangePagesUnchecked = true
+            rangeCheckTexts = outcome.texts
+            scheduleRangeCheck()
+            return
+        }
+        if rangePagesUnchecked, rangeCheckTexts == outcome.texts, outcome.result?.succeeded == true {
+            let same = shownSVGs.count == outcome.svgs.count
+                && zip(shownSVGs, outcome.svgs).allSatisfy { PageEquivalence.same([UInt8]($0), [UInt8]($1)) }
+            if same { rangeMismatches = 0 } else {
+                rangeMismatches += 1
+                Logger(subsystem: "app.pondside", category: "engrave")
+                    .notice("a page-range engraving differed from the full compile (\(self.rangeMismatches, privacy: .public))")
+            }
+        }
+        rangePagesUnchecked = false
+        rangeCheckTexts = nil
+        pageLayout = outcome.layout
+        layoutMoments = outcome.moments
+    }
+
+    private var rangeCheckTexts: [String]?
+    /// Each range LilyPond holds a few hundred MB once warm: they stop after
+    /// a while without page-range work, and start again when needed.
+    private var rangeIdleTask: Task<Void, Never>?
+
+    private func scheduleRangeCheck() {
+        checkTask?.cancel()
+        checkTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled, let self, self.rangePagesUnchecked, self.renderTask == nil else { return }
+            self.engrave(whole: true)
         }
     }
 

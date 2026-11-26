@@ -51,7 +51,18 @@ file switching, syntax answers and a guarded fix followed by Undo.
   units), playback, render cache, shadow history, timing dump; the
   marked section's interpolated edge moments (`SectionTimeMapTests`), the
   staff-line window recipe (`StaffLineWindowTests`) and the bounded raw
-  compiler log (`CompilerLogTests`).
+  compiler log (`CompilerLogTests`); page-range engraving
+  (`PageRangesTests`: the layout rows, the plan and its merges for
+  spanners over a break, the first page an edit changes, links of kept
+  pages moved to the new text, page comparison; with LilyPond 2.26, a
+  score with a cover and legend (book parts), fixed breaks and a slur
+  over a break, whose range runs draw every page as a full compile does,
+  redo the last page alone, and refuse a layout the score no longer has).
+  The app's use of it (`ScoreDocument`: which pages are kept, the check
+  by full compile, the idle daemons stopping) is compile-checked only;
+  check it by hand on a fixed-break score: an edit on the last page comes
+  back in about a second and the full compile two seconds later changes
+  nothing.
 - **Timing**: cue timing, handler sync, patch migration (syntax errors take
   precedence and migration leaves malformed sources/dependencies untouched),
   the patch outline and doc (`PatchOutlineTests`: items and their lines, what a handler
