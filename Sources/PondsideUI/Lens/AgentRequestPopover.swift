@@ -103,9 +103,8 @@ final class AgentRequestPopover: NSObject, NSPopoverDelegate, NSTextViewDelegate
         caption.font = Theme.secondaryFont
         caption.textColor = Theme.glassSecondaryText
         caption.lineBreakMode = .byTruncatingMiddle
-        let tab = mode.next(among: available).map { "  ⇥ \($0.title.lowercased())" } ?? ""
-        caption.stringValue = agent.map { "\(title)    \($0) · ↩ go\(tab)  ⎋ close" }
-            ?? "\(title)    No agent is set up: choose one in Settings (⌘,)"
+        captionAgent = agent
+        setCaption(title: title)
         caption.translatesAutoresizingMaskIntoConstraints = false
         detailLabel.font = Theme.secondaryFont
         detailLabel.textColor = Theme.glassSecondaryText
@@ -167,6 +166,22 @@ final class AgentRequestPopover: NSObject, NSPopoverDelegate, NSTextViewDelegate
     func updateDetail(_ value: String) {
         detail = value
         detailLabel.stringValue = value
+    }
+
+    /// The title can also arrive from that background work (the cue at
+    /// the point), without touching the field.
+    func updateTitle(_ title: String) {
+        guard isOpen else { return }
+        setCaption(title: title)
+        field.setAccessibilityLabel("Describe a change to \(title)")
+    }
+
+    private var captionAgent: String?
+
+    private func setCaption(title: String) {
+        let tab = mode.next(among: available).map { "  ⇥ \($0.title.lowercased())" } ?? ""
+        caption.stringValue = captionAgent.map { "\(title)    \($0) · ↩ go\(tab)  ⎋ close" }
+            ?? "\(title)    No agent is set up: choose one in Settings (⌘,)"
     }
 
     func close() {
