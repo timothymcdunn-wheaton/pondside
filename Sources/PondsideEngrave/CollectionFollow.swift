@@ -181,8 +181,15 @@ struct ColumnReader {
         for (link, glyphs) in groups {
             guard let f = fileIndex(link.path), trees.indices.contains(f), let o = utf8Offset(f, link.position) else { continue }
             let tree = trees[f]
-            let note = tree.noteIndex(startingAt: o).flatMap { tree.notes[$0].role == .event ? $0 : nil }
-            guard let e = note.flatMap({ tree.notes[$0].event }) ?? tree.eventIndex(at: o) else { continue }
+            var note = tree.noteIndex(startingAt: o).flatMap { tree.notes[$0].role == .event ? $0 : nil }
+            var event = note.flatMap { tree.notes[$0].event } ?? tree.eventIndex(at: o)
+            // `\tweak … c4`: LilyPond links the note's grobs to the `\tweak`.
+            if event == nil, tree.bytes[o...].starts(with: "\\tweak".utf8),
+               let next = tree.eventIndices(overlapping: o..<tree.bytes.count).first {
+                event = next
+                note = tree.events[next].notes.first.flatMap { tree.notes[$0].role == .event ? $0 : nil }
+            }
+            guard let e = event else { continue }
             if let collection = tree.collection(containingEvent: e) {
                 if let m = moments.moment(file: f, offset: collection.command.lowerBound) { record(link, file: f, m) }
                 continue

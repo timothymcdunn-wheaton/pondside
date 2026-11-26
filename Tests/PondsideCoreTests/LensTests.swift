@@ -125,6 +125,19 @@ final class LensTests: XCTestCase {
         XCTAssertTrue(result.contains("s1*0"), result)
     }
 
+    /// A `<>` at the barline that ends the bar before (an improvisation's
+    /// last mark) leaves the next bar empty: its `s1*0` is still the target,
+    /// on the bar's rest, not a stand-in in a later bar.
+    func testEmptyMeasureAfterAZeroLengthChordKeepsItsAnchor() throws {
+        let text = "{ c'1 <>\\! s1*0 }"
+        let tree = SyntaxTree(text)
+        let window = try lens(text, at: "s1*0")
+        let target = try XCTUnwrap(window.target)
+        XCTAssertEqual(tree.string(tree.events[target.sourceEvent].range), "s1*0")
+        XCTAssertEqual(target.measureIndex, 1)
+        XCTAssertTrue(try targetMeasure(window).contains("<rest measure=\"yes\"/>"), window.xml)
+    }
+
     func testTimedSkipsAreSelectableAndKeepNeighborMappings() throws {
         let text = "{ c'4 s8 s8 d'4 r4 }"
         let tree = SyntaxTree(text)

@@ -171,6 +171,16 @@ final class CollectionTests: XCTestCase {
         XCTAssertEqual(moments.moment(file: 0, offset: made.anchor.offset), LensFraction(3, 4))
     }
 
+    /// Each branch of `<< … >>` starts where the `<<` stands, and the voice
+    /// goes on after its longest branch.
+    func testVoiceMomentsTimeEachBranchOfASplit() {
+        let text = "music = { c'4 << { d'4 e'4 } \\new Voice { f'2. } >> g'4 }"
+        let tree = SyntaxTree(text)
+        var moments = VoiceMoments(trees: [tree])
+        let onsets = tree.events.indices.map { moments.event(file: 0, index: $0)?.onset }
+        XCTAssertEqual(onsets, [.zero, LensFraction(1, 4), LensFraction(1, 2), LensFraction(1, 4), LensFraction(1, 1)])
+    }
+
     /// At the end of its voice, the next collection (and a repeat) goes after
     /// it, not before it with the new skip pushing it later.
     func testTheNextCollectionAtTheVoicesEndGoesAfterIt() {

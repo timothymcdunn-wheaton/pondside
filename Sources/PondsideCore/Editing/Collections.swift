@@ -71,7 +71,8 @@ struct CollectionTimeline {
         var length: LensFraction?
         var events: [(index: Int, onset: LensFraction, duration: LensFraction, splittable: Bool)]
         var contentEnd: LensFraction
-        /// `<< … >>` inside: moments are not a single sequence.
+        /// `<< … >>` inside: the branches overlap, so zero-length music has
+        /// no single place to stand (events still have their moments).
         var split: Bool
     }
 
@@ -86,27 +87,58 @@ struct CollectionTimeline {
         self.tree = tree
         let inCollections = tree.collections
         let contextSource = LensContextScanner.Source(tree)
-        var simultaneous: [Range<Int>] = []
-        tree.root.forEachNode { if $0.kind == .simultaneous { simultaneous.append($0.range) } }
+        var simultaneous: [SyntaxNode] = []
+        tree.root.forEachNode { if $0.kind == .simultaneous { simultaneous.append($0) } }
         func zero(_ e: Int) -> Bool {
             inCollections.contains { $0.body.contains(tree.events[e].range.lowerBound) }
         }
         func segment(body: Range<Int>, start: LensFraction, length: LensFraction?) -> Segment {
             let context = LensContextScanner.scan(contextSource, block: body)
+            // Outermost first, so a nested `<< … >>` comes after its parent.
+            let inner = simultaneous.filter { body.contains($0.range.lowerBound) }
+                .sorted { $0.range.lowerBound < $1.range.lowerBound
+                    || ($0.range.lowerBound == $1.range.lowerBound && $0.range.count > $1.range.count) }
+            // Each branch of a `<< … >>` (a child of it) starts where the
+            // `<<` stands; after it the voice goes on from its longest branch.
+            var frames: [(node: SyntaxNode, branch: Int, start: LensFraction, end: LensFraction)] = []
             var cursor = LensFraction.zero
+            func finish() {
+                let frame = frames.removeLast()
+                cursor = max(frame.end, cursor)
+            }
             var list: [(Int, LensFraction, LensFraction, Bool)] = []
             for e in tree.events.indices where body.contains(tree.events[e].range.lowerBound) && !zero(e) {
                 let event = tree.events[e]
                 guard event.kind != .lyric else { continue }
+                let o = event.range.lowerBound
+                if !inner.isEmpty {
+                    let enclosing = inner.filter { $0.range.contains(o) }
+                    var depth = 0
+                    while depth < frames.count, depth < enclosing.count, frames[depth].node === enclosing[depth] { depth += 1 }
+                    while frames.count > depth { finish() }
+                    for (level, node) in enclosing.enumerated() {
+                        let branch = node.children.firstIndex { $0.range.contains(o) } ?? 0
+                        if level < frames.count {
+                            guard frames[level].branch != branch else { continue }
+                            while frames.count > level + 1 { finish() }
+                            frames[level].end = max(frames[level].end, cursor)
+                            frames[level].branch = branch
+                            cursor = frames[level].start
+                        } else {
+                            frames.append((node, branch, cursor, cursor))
+                        }
+                    }
+                }
                 let d = StructuralEditing.duration(event, in: tree, context: context)
-                let splittable = event.kind == .spacer && context.tuplets(at: event.range.lowerBound).isEmpty
-                    && context.tremolo(at: event.range.lowerBound) == nil
+                let splittable = event.kind == .spacer && context.tuplets(at: o).isEmpty
+                    && context.tremolo(at: o) == nil
                 list.append((e, cursor, d, splittable))
                 cursor = cursor + d
             }
+            while !frames.isEmpty { finish() }
             var split = false
-            for range in simultaneous where body.contains(range.lowerBound) {
-                if list.contains(where: { range.contains(tree.events[$0.0].range.lowerBound) }) { split = true }
+            for node in inner {
+                if list.contains(where: { node.range.contains(tree.events[$0.0].range.lowerBound) }) { split = true }
             }
             return Segment(body: body, start: start, length: length,
                            events: list.map { (index: $0.0, onset: $0.1, duration: $0.2, splittable: $0.3) },
@@ -300,11 +332,11 @@ public struct VoiceMoments {
     }
 
     /// The onset and length of event `index` in `trees[file]`; nil inside a
-    /// collection or where the voice's moments are not one sequence.
+    /// collection. Inside `<< … >>` each branch starts where the `<<` does.
     public mutating func event(file: Int, index: Int) -> (onset: LensFraction, duration: LensFraction)? {
         guard trees.indices.contains(file), trees[file].events.indices.contains(index),
               let t = timeline(file: file, offset: trees[file].events[index].range.lowerBound) else { return nil }
-        for s in t.segments where !s.split {
+        for s in t.segments {
             if let e = s.events.first(where: { $0.index == index }) { return (s.start + e.onset, e.duration) }
         }
         return nil

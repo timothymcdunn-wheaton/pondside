@@ -333,8 +333,13 @@ public enum LensScoreBuilder {
             if let open = openTuplets.removeValue(forKey: voice) { tuplets.append(open.span) }
         }
         for measure in measures {
+            // An empty bar keeps its first zero-length skip (`s1*0`), the
+            // place to start entry. `<>` at its barline, which ends the
+            // music before it, doesn't fill it.
+            let blank = measure.events.allSatisfy { $0.isSpacer || ($0.notes.isEmpty && !$0.isRest && $0.duration.isZero) }
+            let placeholder = blank ? measure.events.first(where: \.isSpacer)?.sourceEvent : nil
             for event in measure.events {
-                guard !event.isSpacer || !event.duration.isZero || (measure.events.allSatisfy { $0.isSpacer } && event.sourceEvent == measure.events.first?.sourceEvent) else {
+                guard !event.isSpacer || !event.duration.isZero || event.sourceEvent == placeholder else {
                     omitted.insert(event.sourceEvent)
                     continue
                 }
