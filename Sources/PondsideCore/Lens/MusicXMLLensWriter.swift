@@ -60,7 +60,9 @@ struct MusicXMLLensWriter {
             previousKey = key
 
             let sounding = measure.events.filter { !$0.isSpacer || !$0.duration.isZero }
-            if sounding.isEmpty {
+            // A bar of zero-length skips, and of `<>` (which writes nothing),
+            // is empty: its rest is the place to start entry.
+            if sounding.allSatisfy({ $0.notes.isEmpty && !$0.isRest && $0.duration.isZero }) {
                 out += "      <note><rest measure=\"yes\"/><duration>\(units(measure.length))</duration><voice>1</voice></note>\n"
             }
 
