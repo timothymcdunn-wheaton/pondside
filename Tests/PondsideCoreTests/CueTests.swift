@@ -109,6 +109,27 @@ final class CueTests: XCTestCase {
         XCTAssertTrue(inB.contains("(SkipEvent 1/4 1/4 (pondsideBarB . 2/3) (pondsideBarB . 1))"), inB)
     }
 
+    /// A bar holding `<< { notes } \new Voice { skips } >>` (an improvisation
+    /// box's voice beside its notes): a cue at the second branch's first
+    /// skip goes at the bar's start, where that skip starts, not where the
+    /// first branch ends (the next bar).
+    func testACueAtALaterBranchOfABarStartsWithIt() throws {
+        let text = """
+        % pondside-structure v1
+        pondsideBarA = { \\time 4/4 s1*4/4 }
+        pondsideBarB = { \\time 4/4 s1*4/4 }
+        pondsideBarC = { \\time 4/4 s1*4/4 }
+        pondsideTimeline = #(make-sequential-music (map (lambda (name) name) '(pondsideBarA pondsideBarB pondsideBarC)))
+        fl = { \\pondsideMeasure \\pondsideBarA { c'1 } | \\pondsideMeasure \\pondsideBarB { << { d'2 e'2 } \\new Voice { s2\\startBox s2\\stopBox } >> } | \\pondsideMeasure \\pondsideBarC { f'1 } | }
+        cues = { s4*0\\ecue "1" s1*3 }
+        \\score { << \\new Staff \\fl \\new Staff \\cues >> }
+        """
+        let tree = SyntaxTree(text)
+        let box = try XCTUnwrap(tree.events.firstIndex { tree.string($0.range) == "s2" })
+        let (result, _) = try place(text, event: box)
+        XCTAssertTrue(result.contains("cues = { s4*0\\ecue \"1\" s1 s4*0\\ecue \"2\" s1*2 }"), result)
+    }
+
     /// A layout cue voice whose music stops before the score does (it ends
     /// with bar A): a cue in bar C pads the gap with a skip anchored for
     /// its time, so it lands at bar C, not on the voice's last moment. A

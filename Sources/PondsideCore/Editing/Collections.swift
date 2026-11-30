@@ -203,8 +203,12 @@ struct CollectionTimeline {
     }
 
     /// The moment of a zero-length position at `offset` in the voice.
+    /// At an event's start it is that event's onset: in a later branch of
+    /// `<< … >>` the event before it in the source is in another branch,
+    /// and its end (the first branch's end) is not this event's moment.
     func moment(at offset: Int) -> LensFraction? {
         guard let s = segments.first(where: { $0.body.contains(offset) || $0.body.upperBound == offset }) else { return nil }
+        if let e = s.events.first(where: { tree.events[$0.index].range.lowerBound == offset }) { return s.start + e.onset }
         var t = LensFraction.zero
         for e in s.events where tree.events[e.index].range.lowerBound < offset { t = e.onset + e.duration }
         return s.start + t
