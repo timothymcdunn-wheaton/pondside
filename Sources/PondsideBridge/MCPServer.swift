@@ -224,6 +224,8 @@ public actor MCPServer {
     with no drawing it also returns the root layout and a short definition index.
     \(scope)
     A graphic that should reach its system's end: lexicon://guide/graphics, "Reach the system's ends".
+    A graphic that should show what the electronics do there: patch_context (no arguments: the marked range), \
+    only then; it reads the patch and changes nothing.
     For graphic notation follow lexicon://guide/graphics. Graphics are always edited from the marked range \
     (selection.kind "graphic-section", made by ⌥-drag in the score): window the drawing so only the marked \
     box changes. A new graphic goes in the same marked range. If the marked range has no drawing and the \
@@ -368,7 +370,8 @@ public actor MCPServer {
     /// The tools a role sees (all of them for no role: the CLI, migration).
     static func tools(for role: Role?) -> [Tool] {
         guard let role else { return tools }
-        let patchOnly: Set<String> = ["patch_context", "patch_doc", "patch_note", "patch_check", "sc_lexicon_search",
+        // The score agent reads patch_context (trimmed: forScoreAgent) to draw what the electronics do.
+        let patchOnly: Set<String> = ["patch_doc", "patch_note", "patch_check", "sc_lexicon_search",
                                       "sc_lexicon_entry", "sc_lexicon_add"]
         let graphicsOnly: Set<String> = ["read_source", "edit_files", "graphic_preview", "graphic_insert", "lexicon_propose", "lexicon_check", "lexicon_search",
                                          "lexicon_entry", "render", "query", "check"]
@@ -497,7 +500,7 @@ public actor MCPServer {
                           "stop_moment": ["type": "string", "description": "Stop at this moment (whole notes, e.g. \"221/8\") instead of an event"],
                           "root": ["type": "string", "description": "The score's root file, if not `file`"]],
              required: ["file", "id", "expected_revision", "start_line", "start_character"]),
-        Tool(name: "patch_context", description: "What the patch agent needs at a point in the score: the cue there (or named), its handler's code with line numbers, its window (until the next cue), what the handler touches (SynthDefs, patterns, buses, with code), the pitch collections around it, the patch doc (outline + notes, stale ones flagged), every cue and the SuperCollider Lexicon. No arguments: the user's selection in the app. A request from the lens already includes it.",
+        Tool(name: "patch_context", description: "What the electronics do at a point in the score: the cue there (or named), its handler's code with line numbers, its window (until the next cue), what the handler touches (SynthDefs, patterns, buses, with code), the pitch collections around it, the patch doc (outline + notes, stale ones flagged), every cue and the SuperCollider Lexicon. No arguments: the user's selection in the app (a marked range: its start; pass cue for a later cue in it). A patch request from the lens already includes it. Score agent: only when a graphic should show what the electronics do; read-only, with notes (the doc's notes on the overview, the cue and what it touches) in place of the doc, and without stale notes, the Lexicon or the patch's discoveries.",
              properties: ["file": ["type": "string", "description": "The score (.ly)"],
                           "line": ["type": "integer", "description": "1-based line in the score (omit for the app's selection)"],
                           "character": ["type": "integer", "description": "0-based character on the line"],
@@ -812,7 +815,8 @@ public actor MCPServer {
         case "edit":
             return try await edit(args)
         case "patch_context":
-            return try await patchContext(args).jsonString(pretty: true)
+            let context = try await patchContext(args)
+            return (role == .graphics ? Self.forScoreAgent(context) : context).jsonString(pretty: true)
         case "patch_doc":
             let patch = try patchFile(for: try path(args))
             let doc = try PatchDoc.update(patch: patch)
@@ -1157,6 +1161,30 @@ public actor MCPServer {
         }
         guard let lily = try? await lilypond(for: source), let log = try? await TimingDump.run(lily, source: source) else { return nil }
         return CueSheet(log: log, score: source.lastPathComponent)
+    }
+
+    /// `patch_context` for the score agent: what the electronics do, without
+    /// what only the patch agent acts on (stale notes, the SuperCollider
+    /// Lexicon, the patch's discoveries). The patch doc, tens of thousands of
+    /// characters in a real piece, becomes `notes`: the overview and the
+    /// notes on the cue and on what its handler touches.
+    static func forScoreAgent(_ context: JSONValue) -> JSONValue {
+        guard case var .object(object) = context else { return context }
+        object["stale_notes"] = nil
+        object["sc_lexicon"] = nil
+        object["discoveries"] = nil
+        if let doc = object["doc"]?.string {
+            object["doc"] = nil
+            let all = PatchDoc.notes(in: doc)
+            var keys = [PatchDoc.overview]
+            if let id = object["cue"]?["id"]?.string { keys.append("cue " + id) }
+            keys += object["cue"]?["touches"]?.array?.compactMap { $0["item"]?.string } ?? []
+            var notes: [String: JSONValue] = [:]
+            for k in keys { if let n = all[k] { notes[k] = .string(n.text) } }
+            if !notes.isEmpty { object["notes"] = .object(notes) }
+        }
+        if case let .array(cues)? = object["selected_cues"] { object["selected_cues"] = .array(cues.map(forScoreAgent)) }
+        return .object(object)
     }
 
     func patchContext(_ args: JSONValue) async throws -> JSONValue {

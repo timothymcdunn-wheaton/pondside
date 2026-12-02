@@ -115,6 +115,18 @@ The code is numbered as in its file. Edit it by `from_line`/`to_line`, with
 under 60 lines and within the budget, other dependencies by exact range. For
 a long procedure, read only its missing range, never the whole project.
 
+## A graphic drawn from the electronics
+
+When the request ties the drawing to what the electronics do there ("draw
+what the patch is doing", "match the granular cloud"), call `patch_context`
+with no arguments (the marked range's start). It gives the cue there, its
+`window` in seconds, the handler's `code` and what it `touches` (SynthDefs,
+patterns, buses), the pitch `collections` and the patch doc's `notes` on
+the piece, the cue and what it touches. For a
+range that spans several cues, call it again with each later `cue`. Map what
+it plays onto the shape (density, register, envelope over the window); never
+edit the patch. Skip it for any other graphics request.
+
 ## Find every drawing in the range
 
 The context's `graphic` is the drawing at the start edge; a visual section can

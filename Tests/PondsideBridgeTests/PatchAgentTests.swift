@@ -145,6 +145,23 @@ final class PatchAgentTests: XCTestCase {
         let graphics = try await tools(MCPServer(project: dir, role: .graphics))
         XCTAssertTrue(graphics.contains("graphic_insert") && graphics.contains("edit") && graphics.contains("check"))
         XCTAssertFalse(graphics.contains("patch_check") || graphics.contains("sc_lexicon_add") || graphics.contains("patch_migrate"))
+        // The score agent reads what the electronics do, without the patch agent's own material.
+        XCTAssertTrue(graphics.contains("patch_context"))
+        XCTAssertFalse(graphics.contains("patch_doc") || graphics.contains("patch_note"))
+        let doc = "# p: patch doc\n\n## overview\n<!-- note -->\nA wind piece.\n\n## cue cue-7\n`p.scd:1-2`\n<!-- note ab -->\nRipples.\n\n"
+            + "## synthdef \\grain\n`p.scd:3-4`\n<!-- note cd -->\nGrains.\n\n## pattern ~far\n`p.scd:5-6`\n<!-- note ef -->\nUnrelated.\n"
+        let full: JSONValue = ["cue": ["name": "7", "id": "cue-7", "touches": [["item": "synthdef \\grain"]]], "doc": .string(doc),
+                               "discoveries": ["project": []], "stale_notes": ["cue 7"], "sc_lexicon": ["fdn — tail"],
+                               "selected_cues": [["cue": ["name": "8"], "sc_lexicon": ["fdn — tail"]]]]
+        let trimmed = MCPServer.forScoreAgent(full)
+        XCTAssertNil(trimmed["stale_notes"])
+        XCTAssertNil(trimmed["sc_lexicon"])
+        XCTAssertNil(trimmed["doc"])
+        XCTAssertNil(trimmed["discoveries"])
+        XCTAssertEqual(trimmed["notes"], ["overview": "A wind piece.", "cue cue-7": "Ripples.", "synthdef \\grain": "Grains."])
+        XCTAssertEqual(trimmed["cue"]?["name"]?.string, "7")
+        XCTAssertNil(trimmed["selected_cues"]?.array?.first?["sc_lexicon"])
+        XCTAssertEqual(trimmed["selected_cues"]?.array?.first?["cue"]?["name"]?.string, "8")
         let patch = try await tools(MCPServer(project: dir, role: .patch))
         XCTAssertTrue(patch.contains("patch_context") && patch.contains("patch_note") && patch.contains("edit") && patch.contains("sc_lexicon_entry"))
         XCTAssertFalse(patch.contains("graphic_insert") || patch.contains("check") || patch.contains("lexicon_propose"))

@@ -385,7 +385,7 @@ offered.
 
 | Role | Tools it doesn't see |
 |---|---|
-| `graphics` | `patch_context`, `patch_doc`, `patch_note`, `patch_check`, `sc_lexicon_*`, `patch_migrate`, `mix` |
+| `graphics` | `patch_doc`, `patch_note`, `patch_check`, `sc_lexicon_*`, `patch_migrate`, `mix` |
 | `patch` | `read_source`, `edit_files`, `check`, `query`, `render`, `lexicon_*`, `graphic_preview`, `graphic_insert`, `patch_migrate`, `mix` |
 
 For a bar split, submit the changed shared definitions and the corresponding
@@ -521,7 +521,7 @@ LilyPond files; use history reads and normal scoped edits for other text.
 | `graphic_preview` | `id`, `params?`, `bars?`, `music?`, `out?` | `{ svg, source, diagnostics }`: the entry engraved on its own staff |
 | `graphic_insert` | `file`, `id`, `expected_revision` (from `score_context.revision`), `params?`, `start_line`, `start_character`, then `stop_line` + `stop_character` or `stop_moment`; `root?` | inserts `\startGraphic`…`\stopGraphic` (one staff); a stop at a moment inside a skip splits it (`s1*a s1*b\stopGraphic`); writes `lexicon.ily` and includes it in the root |
 | `lexicon_propose` | `id`, `entry_toml`, `impl`, `readme` | writes a validated draft to `Lexicon/drafts/entries/<id>`; the user accepts or discards it |
-| `patch_context` | `file?` (the score), `line?`, `character?`, `cue?` | the patch agent's context at a point: the cue at or before it (`name`, `bar`, `beat`, `seconds`, `handler`, `window` until the next cue, `code`: the handler numbered, `touches`: the items it uses with their code when short), `next_cue`, the pitch `collections` around it (`pitch_classes`, `midi`), the patch `doc`, `stale_notes`, every cue, and `sc_lexicon` (one line per entry). No arguments: the app's selection |
+| `patch_context` | `file?` (the score), `line?`, `character?`, `cue?` | the patch agent's context at a point: the cue at or before it (`name`, `bar`, `beat`, `seconds`, `handler`, `window` until the next cue, `code`: the handler numbered, `touches`: the items it uses with their code when short), `next_cue`, the pitch `collections` around it (`pitch_classes`, `midi`), the patch `doc`, `stale_notes`, every cue, and `sc_lexicon` (one line per entry). No arguments: the app's selection (a marked range: its start). The `graphics` role gets it read-only for a graphic that shows what the electronics do: `notes` (the doc's notes on the overview, the cue and what it `touches`) in place of `doc`, and no `stale_notes`, `sc_lexicon` or `discoveries` |
 | `patch_doc` | `file` | the patch doc (below), rebuilt from the code; stale notes listed |
 | `patch_note` | `file`, `item`, `note` | writes the note on one item (`cue cue-12`, `synthdef \grain`, `pattern ~cloud`, `overview`), stamped with its code's hash; an empty note removes it |
 | `patch_check` | `file`, `cue?` | runs the patch's code as the mix does (setup, then the piece on the score's clock) in sclang only, with no audio rendered: to the end of the cue's window, or through the piece without `cue`. Returns setup and cue errors; what the patch posted, under the cue it was posted in; the server activity per SynthDef in the window (synths started with each control's range, still running from before, released or freed; controls set; SynthDefs that stopped before it; control buses set); notes the change made stale. Seconds, not minutes (7–9 s against 45–95 s for a five-minute piece). With `PONDSIDE_AGENT_AUDIO_CHECKS=1`, the earlier audio check: renders to the end of the window and reports RMS and peak of the mix and of the electronics alone |
