@@ -35,6 +35,8 @@ final class PondsideAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         ScoreDocument.detectCheckpointGit()
+        // Agent runs log from the main thread; the disk is written elsewhere.
+        AgentLog.shared.writesInBackground = true
         // Scripts and agents follow the app over a socket (docs/API.md).
         AppRPC.shared.app = self
         AppRPC.shared.start()
@@ -68,6 +70,7 @@ final class PondsideAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        AgentLog.shared.flush()
         AppRPC.shared.stop()
         controllers.forEach { $0.score.flushPendingSaves(); $0.flushSuperCollider() }
         SCLangHost.shared.shutdown()
