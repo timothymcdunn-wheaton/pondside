@@ -37,6 +37,7 @@ final class ScoreSetupModel: ObservableObject {
     @Published var header: [String: EngravingSettingsDocument.HeaderField] = [:]
     @Published var sections: Set<FrontMatter.Section> = []
     @Published var performanceDownload: String?
+    @Published var performanceOtherPlatforms: String?
     @Published var printsPerformanceDownload = false
     var onPerformanceDownload: (Bool) -> Void = { _ in }
     @Published var notesHeading = ""
@@ -290,8 +291,11 @@ private struct CoverPage: View {
             }
             if let address = model.performanceDownload {
                 Section("Performance App") {
-                    Toggle("Print download link on the cover", isOn: Binding(get: { model.printsPerformanceDownload }, set: { model.onPerformanceDownload($0) }))
+                    Toggle(model.performanceOtherPlatforms == nil ? "Print download link on the cover" : "Print download links on the cover", isOn: Binding(get: { model.printsPerformanceDownload }, set: { model.onPerformanceDownload($0) }))
                     Text(address).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                    if let other = model.performanceOtherPlatforms {
+                        Text("Windows and Linux: " + other).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
                 }
             }
             Section("Header") {

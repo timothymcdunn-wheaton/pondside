@@ -726,14 +726,23 @@ extension FrontMatter {
     public var performanceDownload: String? {
         text.split(separator: "\n").first { $0.hasPrefix("%% @pondside performance-url ") }.map { String($0.dropFirst("%% @pondside performance-url ".count)) }
     }
+    /// The second address: the repository's guide to running the patch in
+    /// SuperCollider on Windows or Linux, printed beside the app's link.
+    public var performanceOtherPlatforms: String? {
+        text.split(separator: "\n").first { $0.hasPrefix(Self.otherPrefix) }.map { String($0.dropFirst(Self.otherPrefix.count)) }
+    }
+    private static let otherPrefix = "%% @pondside performance-other-url "
     public var printsPerformanceDownload: Bool { text.contains("%% @pondside performance-link\n") }
-    public func edits(performanceDownload address: String, enabled: Bool) -> [TextEdit] {
-        guard address.hasPrefix("https://github.com/"), !address.contains("\n"), !address.contains("\""), !address.contains("\\") else { return [] }
+    /// Record the app's download address and, when given, the address for
+    /// other platforms (nil removes it); `enabled` prints both on the cover.
+    public func edits(performanceDownload address: String, otherPlatforms: String? = nil, enabled: Bool) -> [TextEdit] {
+        func safe(_ value: String) -> Bool { value.hasPrefix("https://github.com/") && !value.contains("\n") && !value.contains("\"") && !value.contains("\\") }
+        guard safe(address), otherPlatforms.map(safe) ?? true else { return [] }
         var edits: [TextEdit] = []
         let prefix = "%% @pondside performance-url "
         var offset = 0
         for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
-            if line.hasPrefix(prefix) { edits.append(TextEdit(offset..<(offset + line.utf8.count + (offset + line.utf8.count < text.utf8.count ? 1 : 0)), "")) }
+            if line.hasPrefix(prefix) || line.hasPrefix(Self.otherPrefix) { edits.append(TextEdit(offset..<(offset + line.utf8.count + (offset + line.utf8.count < text.utf8.count ? 1 : 0)), "")) }
             offset += line.utf8.count + 1
         }
         let marker = "%% @pondside performance-link\n"
@@ -742,13 +751,18 @@ extension FrontMatter {
             edits.append(TextEdit(start..<end, ""))
         }
         var updated = edits.apply(to: text)
-        updated = prefix + address + "\n" + updated
+        updated = prefix + address + "\n" + (otherPlatforms.map { Self.otherPrefix + $0 + "\n" } ?? "") + updated
         if enabled, let cover = FrontMatter(updated).range(of: .cover) {
             let current = Array(updated.utf8)
             let coverText = String(decoding: current[cover], as: UTF8.self)
             if let local = Self.find(Array("  \\markup \\null".utf8), in: Array(coverText.utf8)) {
                 let at = cover.lowerBound + local
-                let link = marker + "  \\markup \\fill-line { \\with-url \"\(address)\" \\small \"Download performance app\" }\n"
+                let link: String
+                if let other = otherPlatforms {
+                    link = marker + "  \\markup \\fill-line { \\small \\concat { \\with-url \"\(address)\" \"Download the performance app (macOS)\" \"   ·   \" \\with-url \"\(other)\" \"Run the patch on Windows or Linux\" } }\n"
+                } else {
+                    link = marker + "  \\markup \\fill-line { \\with-url \"\(address)\" \\small \"Download performance app\" }\n"
+                }
                 updated = [TextEdit(at..<at, link)].apply(to: updated)
             }
         }

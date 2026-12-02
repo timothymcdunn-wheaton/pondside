@@ -677,8 +677,24 @@ returns to the previous cue. A large square shows only the cue number.
 Two adjacent systems remain visible, following the current cue and its
 elapsed score time, capped at the next manually triggered cue.
 
-The direct release download is written in `front-matter.ily`; Score Setup
-→ Cover Page can hide its printed link while retaining the address.
+Each release also serves performers without a Mac. `<Name>-patch.zip`
+holds the project files the app runs (the patch, its dependencies, the
+extracted initialization block, and the cue times and collections from
+`renders/`) plus `perform.scd`, a Qt cue window with the app's keys that
+loads the initialization block and turns Ready when it prints
+`PONDSIDE_PREPARED`. The repository's `README.md` offers both downloads,
+and `SUPERCOLLIDER.md` explains installing SuperCollider and the patch's
+extension packages on Windows, Linux or macOS, where `resources.zip` and
+`sounds.zip` are extracted, and how to perform with or without the
+launcher. Both are written from `guide.json` in the build, so assigning a
+publishing account rewrites their links without rebuilding. Builds saved
+before the patch archive existed publish as before, app only.
+
+The direct release download is written in `front-matter.ily`
+(`%% @pondside performance-url`), with the guide's address beside it
+(`%% @pondside performance-other-url`); the cover prints both links on one
+line. Score Setup → Cover Page can hide the printed links while retaining
+the addresses.
 Exported apps are ad-hoc signed; use a Developer ID and notarization for
 unrestricted distribution. The runtime and upstream license notices are
 included with each app. Private repositories are not offered because a

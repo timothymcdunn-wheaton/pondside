@@ -7731,8 +7731,11 @@ extension DocumentWindowController {
             }
         }
         model.onPerformanceDownload = { [weak self] enabled in
-            guard let self, let address = FrontMatter(self.frontMatterFile?.text ?? "").performanceDownload else { return }
-            self.editFrontMatter(name: "Show Performance Download", creating: enabled ? [.cover] : nil) { $0.edits(performanceDownload: address, enabled: enabled) }
+            guard let self else { return }
+            let current = FrontMatter(self.frontMatterFile?.text ?? "")
+            guard let address = current.performanceDownload else { return }
+            let other = current.performanceOtherPlatforms
+            self.editFrontMatter(name: "Show Performance Download", creating: enabled ? [.cover] : nil) { $0.edits(performanceDownload: address, otherPlatforms: other, enabled: enabled) }
         }
         model.onHeading = { [weak self] section, text in
             self?.editFrontMatter(name: "Set \(section.title) Heading") { $0.edits(heading: section, to: text) }
@@ -7871,6 +7874,7 @@ extension DocumentWindowController {
         let fm = FrontMatter(frontMatterFile?.text ?? "")
         model.sections = fm.sections
         model.performanceDownload = fm.performanceDownload
+        model.performanceOtherPlatforms = fm.performanceOtherPlatforms
         model.printsPerformanceDownload = fm.printsPerformanceDownload
         model.notesHeading = fm.heading(.notes)?.value ?? ""
         model.paragraphs = fm.sections.contains(.notes) ? fm.paragraphs?.values : []
@@ -8089,7 +8093,7 @@ extension DocumentWindowController {
         alert.messageText = published == nil ? "Review performance app: " + name : "Performance app published"
         let extensions = (prepared.extensions ?? []).isEmpty ? ""
             : "\n\nSuperCollider extensions in the app: " + (prepared.extensions ?? []).joined(separator: ", ") + "."
-        alert.informativeText = "Test this saved build, or publish the app, score and required sounds to a new public GitHub repository. Return through Deploy Patch to publish this same version later.\n\nNo installer is needed. Downloaded copies of this locally signed build may require approval in macOS Privacy & Security." + extensions
+        alert.informativeText = "Test this saved build, or publish the app, score and required sounds to a new public GitHub repository, with the patch and a SuperCollider guide for Windows and Linux. Return through Deploy Patch to publish this same version later.\n\nNo installer is needed. Downloaded copies of this locally signed build may require approval in macOS Privacy & Security." + extensions
         let reveal = NSButton(title: "Show Saved Build in Finder", target: self, action: #selector(revealPreparedBuild(_:)))
         reveal.bezelStyle = .rounded
         reveal.identifier = NSUserInterfaceItemIdentifier(prepared.folder.path)
@@ -8123,7 +8127,7 @@ extension DocumentWindowController {
                     }.value
                     self.statusBar.flash("Publishing performance app…")
                     try await Task.detached { try PerformanceDeployment.publish(prepared, visibility: "public") }.value
-                    self.editFrontMatter(name: "Add Performance Download", creating: [.cover]) { $0.edits(performanceDownload: prepared.downloadURL, enabled: true) }
+                    self.editFrontMatter(name: "Add Performance Download", creating: [.cover]) { $0.edits(performanceDownload: prepared.downloadURL, otherPlatforms: prepared.guideURL, enabled: true) }
                     self.score.flushPendingSaves()
                     self.statusBar.flash("Performance app released")
                     if let url = URL(string: "https://github.com/" + prepared.repository + "/releases/tag/" + prepared.tag) { NSWorkspace.shared.open(url) }
