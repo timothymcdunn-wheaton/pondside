@@ -80,7 +80,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     private var agentUndoRunning = false
     private var agentProgress: AgentProgress?
     private let requestPopover = AgentRequestPopover()
-    private var graphicsContextSnapshot: GraphicsRequestContext?
+    private var graphicsContextSnapshot: GraphicsContextCapture?
     private var graphicsContextTask: Task<JSONValue, Never>?
     private(set) var graphicsContextBuilds = 0
 
@@ -133,7 +133,11 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         var previousPages: [EngravedPage]
         var engravedTexts: [String?]
     }
-    private var agentBaseline: AgentBaseline?
+    private var agentBaseline: AgentBaseline? { didSet { graphicVerification = nil } }
+    /// The scope check against `agentBaseline` for one engraving, built in
+    /// the background: an agent polling `app.documents` while the person
+    /// types must not compare every page on the main thread.
+    private var graphicVerification: (generation: Int, engraved: Bool, task: Task<JSONValue?, Never>)?
     /// The single undo action that puts the agent's change back; it follows
     /// the active file so ⌘Z works from whichever file is showing.
     private final class AgentUndoCookie: @unchecked Sendable {
@@ -3641,7 +3645,8 @@ extension DocumentWindowController: ScoreDocumentDelegate {
         }
         if first { canvas.fitWidth() }
         compilerOutput.show(score.lastLog)
-        AppRPC.shared.publish("compile.finished", rpcSummary)
+        let summary = rpcSummaryTask()
+        Task { AppRPC.shared.publish("compile.finished", await summary.value) }
         cueInspector.show(score.cueSheet, scoreFolder: score.url.deletingLastPathComponent())
         rebuildEngravingMap()
         refreshHighlight(reveal: false)
@@ -4216,10 +4221,16 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
             let p = source.position(of: text.utf8.index(text.utf8.startIndex, offsetBy: min(o, text.utf8.count)))
             return ["line": .number(Double(p.line)), "character": .number(Double(p.character))]
         }
-        let selected = String(decoding: Array(text.utf8)[r], as: UTF8.self)
+        // Sliced in place: copying the file's bytes per range costs a frame on a large score.
+        let utf8 = text.utf8
+        func slice(_ r: Range<Int>) -> String {
+            let lo = utf8.index(utf8.startIndex, offsetBy: min(r.lowerBound, utf8.count))
+            let hi = utf8.index(utf8.startIndex, offsetBy: min(r.upperBound, utf8.count))
+            return String(decoding: utf8[lo..<hi], as: UTF8.self)
+        }
+        let selected = slice(r)
         let ranges: [JSONValue] = selectionRangesUTF8().map { range in
-            ["start": position(range.lowerBound), "end": position(range.upperBound),
-             "text": .string(String(decoding: Array(text.utf8)[range], as: UTF8.self))]
+            ["start": position(range.lowerBound), "end": position(range.upperBound), "text": .string(slice(range))]
         }
         return ["path": .string(activeFile.url.path), "start": position(r.lowerBound), "end": position(r.upperBound),
                 "text": .string(selected), "ranges": .array(ranges),
@@ -4389,20 +4400,35 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
 
     /// A deterministic visual scope check, not a model's claim about the
     /// image: vector elements inside and outside the original marked range.
-    var rpcGraphicVerification: JSONValue? {
+    /// Compared off the main thread, once per engraving; nil without a
+    /// request's baseline.
+    func graphicVerificationTask() -> Task<JSONValue?, Never>? {
         guard let agentBaseline else { return nil }
-        let report = GraphicVerification.compare(before: agentBaseline.pages, after: canvas.pages.map(\.page),
-                                                 section: agentBaseline.section)
-        // Whether the latest edit changed the page anywhere: an override in the
-        // wrong context, or a value the drawing ignores, engraves byte for byte
-        // the same, and repeating it with bigger numbers changes nothing.
-        let change = GraphicVerification.pageChange(before: agentBaseline.previousPages, after: canvas.pages.map(\.page))
+        let generation = score.completedRenderGeneration
         let engraved: Bool
         if case .clean = score.status { engraved = true } else { engraved = false }
-        let lastEdit: JSONValue = !engraved ? .null : change.unchanged
+        if let known = graphicVerification, known.generation == generation, known.engraved == engraved { return known.task }
+        let before = agentBaseline.pages, previous = agentBaseline.previousPages, section = agentBaseline.section
+        let after = canvas.pages.map(\.page)
+        let task = Task.detached(priority: .userInitiated) {
+            Self.verificationJSON(GraphicVerification.compare(before: before, after: after, section: section),
+                                  // Whether the latest edit changed the page anywhere.
+                                  change: engraved ? GraphicVerification.pageChange(before: previous, after: after) : nil)
+        }
+        graphicVerification = (generation, engraved, task)
+        return task
+    }
+
+    nonisolated private static func verificationJSON(_ report: GraphicVerification.Report,
+                                                     change: GraphicVerification.PageChange?) -> JSONValue? {
+        // An override in the wrong context, or a value the drawing ignores,
+        // engraves byte for byte the same, and repeating it with bigger
+        // numbers changes nothing.
+        let lastEdit: JSONValue = change.map { change in change.unchanged
             ? ["changed_page": false,
                "note": "The latest edit changed nothing on the page: the engraving is identical to the one before it. Bigger values will not help; find out why it has no effect (e.g. an \\override in the wrong context: a grob made by a Staff-level engraver needs Staff.Grob; a property the grob's stencil ignores; a later override or tweak that wins) before trying again, and do not report a change."]
             : ["changed_page": true, "added": .number(Double(change.added)), "removed": .number(Double(change.removed))]
+        } ?? .null
         let systems = report.systems.map { s in
             JSONValue.object(["page": .number(Double(s.page + 1)), "ordinal": .number(Double(s.ordinal + 1)),
                               "before": .number(Double(s.before)), "after": .number(Double(s.after)),
@@ -5713,29 +5739,89 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
             patches: SuperColliderPane.scdFiles(near: score.url), target: window.firstResponder === scPane?.editor ? .patch : .score)
     }
 
-    private func captureGraphicsContext() -> GraphicsRequestContext? {
-        guard let section = canvas.graphicSectionSelection else { return nil }
-        func source(_ link: PointAndClickLocation?) -> GraphicsRequestContext.Source? {
-            guard let link, let point = linkPoint(link) else { return nil }
-            return .init(file: point.file.url.path, text: point.text, position: point.position)
+    /// What a graphics request is about, taken on the main thread without
+    /// diffing anything: the section, its point-and-click links with the
+    /// engraved and current text of their files, and the score as it is.
+    /// Where each link is in the current text (a diff of the whole file
+    /// against its engraving) is worked out in the background by
+    /// `resolve()` (DESIGN.md §0).
+    private struct GraphicsContextCapture: @unchecked Sendable {
+        struct Link: Equatable {
+            var file: String
+            var text: String
+            var engraved: String
+            var position: SourcePosition
         }
-        let from = source(sectionAnchor(section.from)?.link)
-        let to = source(sectionAnchor(section.to)?.link)
-        let fallback = SourceText(editor.text).position(of: editor.text.utf8.index(editor.text.utf8.startIndex,
-            offsetBy: min(selectionUTF8().lowerBound, editor.text.utf8.count)))
-        let base = source(section.link) ?? from ?? .init(file: activeFile.url.path, text: editor.text, position: fallback)
-        return GraphicsRequestContext(source: base, files: score.files.map { (path: $0.url.path, text: $0.url.path == base.file ? base.text : $0.text) },
-            root: (path: score.root.url.path, text: score.root.text), cues: score.cueSheet,
-            section: section, geometry: sectionSelection(section, timing: nil, staffName: nil, resolvingMusic: false),
-            timing: score.timingLog, pages: canvas.pages.map(\.page), from: from, to: to, generation: score.completedRenderGeneration)
+        var base: Link?
+        var from: Link?
+        var to: Link?
+        var activeFile: String
+        var activeText: String
+        var caret: Int
+        var files: [ScoreGraphic.File]
+        var root: ScoreGraphic.File
+        var cues: CueSheet?
+        var section: GraphicSection
+        var geometry: JSONValue
+        var timing: TimingLog?
+        var pages: [EngravedPage]
+        var generation: Int
+
+        /// Whether a request is anchored to the music (a link in the section).
+        var anchored: Bool { section.link != nil || from != nil }
+
+        func matches(_ other: Self) -> Bool {
+            base == other.base && from == other.from && to == other.to && activeFile == other.activeFile
+                && caret == other.caret && activeText == other.activeText && section == other.section
+                && geometry == other.geometry && generation == other.generation && cues == other.cues
+                && timing == other.timing && root.path == other.root.path && root.text == other.root.text
+                && files.count == other.files.count
+                && zip(files, other.files).allSatisfy { $0.path == $1.path && $0.text == $1.text }
+        }
+
+        func resolve() -> GraphicsRequestContext {
+            func source(_ link: Link?) -> GraphicsRequestContext.Source? {
+                guard let link else { return nil }
+                let map = EngravingMap(engraved: link.engraved, current: link.text)
+                guard let engravedOffset = map.engravedOffset(of: link.position) else { return nil }
+                let text = SourceText(link.text)
+                let position = text.position(of: text.index(utf16Offset: map.currentOffset(forEngraved: engravedOffset)))
+                return .init(file: link.file, text: link.text, position: position)
+            }
+            let from = source(from)
+            let to = source(to)
+            let base = source(base) ?? from ?? {
+                let text = SourceText(activeText)
+                return .init(file: activeFile, text: activeText, position: text.position(of: activeText.utf8.index(
+                    activeText.utf8.startIndex, offsetBy: min(caret, activeText.utf8.count))))
+            }()
+            return GraphicsRequestContext(source: base,
+                files: files.map { (path: $0.path, text: $0.path == base.file ? base.text : $0.text) },
+                root: root, cues: cues, section: section, geometry: geometry, timing: timing, pages: pages,
+                from: from, to: to, generation: generation)
+        }
     }
 
-    private func prepareGraphicsContext(_ snapshot: GraphicsRequestContext) -> Task<JSONValue, Never> {
+    private func captureGraphicsContext() -> GraphicsContextCapture? {
+        guard let section = canvas.graphicSectionSelection else { return nil }
+        func link(_ link: PointAndClickLocation?) -> GraphicsContextCapture.Link? {
+            guard let link, let file = score.file(for: link.path), let engraved = file.engravedText else { return nil }
+            return .init(file: file.url.path, text: file.text, engraved: engraved, position: link.position)
+        }
+        return GraphicsContextCapture(base: link(section.link), from: link(sectionAnchor(section.from)?.link),
+            to: link(sectionAnchor(section.to)?.link), activeFile: activeFile.url.path, activeText: editor.text,
+            caret: selectionUTF8().lowerBound, files: score.files.map { (path: $0.url.path, text: $0.text) },
+            root: (path: score.root.url.path, text: score.root.text), cues: score.cueSheet,
+            section: section, geometry: sectionSelection(section, timing: nil, staffName: nil, resolvingMusic: false),
+            timing: score.timingLog, pages: canvas.pages.map(\.page), generation: score.completedRenderGeneration)
+    }
+
+    private func prepareGraphicsContext(_ snapshot: GraphicsContextCapture) -> Task<JSONValue, Never> {
         if let known = graphicsContextSnapshot, known.matches(snapshot), let task = graphicsContextTask, !task.isCancelled { return task }
         graphicsContextTask?.cancel()
         graphicsContextSnapshot = snapshot
         graphicsContextBuilds += 1
-        let task = Task.detached(priority: .userInitiated) { snapshot.describe() }
+        let task = Task.detached(priority: .userInitiated) { snapshot.resolve().describe() }
         graphicsContextTask = task
         return task
     }
@@ -5781,7 +5867,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
                     self.statusBar.flash("The score or selection changed. Open the request again.")
                     return
                 }
-                let anchored = snapshot.section.link != nil || snapshot.from != nil
+                let anchored = snapshot.anchored
                 let target: AgentRun.RequestTarget = anchored && context["graphic"] != nil ? .existingGraphic : .emptySection
                 self.runRequest(request, agent: agent, context: context, target: target)
             }
@@ -6097,7 +6183,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
     }
 
     /// The patch's files: what a patch request may change and ⌘Z restores.
-    private func patchFiles(_ patch: URL, also extra: URL? = nil) -> [URL: String] {
+    nonisolated private static func patchFiles(_ patch: URL, also extra: URL? = nil) -> [URL: String] {
         var out: [URL: String] = [:]
         for url in [patch] + PatchMigration.dependencies(of: patch) + [PatchDoc.url(patch: patch)] + (extra.map { [$0] } ?? []) {
             if let t = try? String(contentsOf: url, encoding: .utf8) { out[url.standardizedFileURL] = t }
@@ -6137,7 +6223,6 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         patchSession = session
         patchIdle?.cancel()
         let requested = context["requested_file"]?.string.map { URL(fileURLWithPath: $0) }
-        let snapshot = patchFiles(patch, also: requested)
         let scoreBefore = Dictionary(score.files.map { ($0.url.standardizedFileURL, $0.text) }, uniquingKeysWith: { a, _ in a })
         requestRunning = true
         canvas.beginWork(label: "Patch agent working…")
@@ -6151,6 +6236,8 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
                 detail: contextText)
         log.log("prompt", "\(session.turns > 0 ? "Follow-up" : "First") request, \(prompt.count) characters", detail: prompt, limit: AgentLog.promptLimit)
         Task { [weak self] in
+            // What ⌘Z restores, read off the main thread before the agent starts.
+            let snapshot = await Task.detached(priority: .userInitiated) { Self.patchFiles(patch, also: requested) }.value
             let outcome = await session.send(prompt, log: log) { words in
                 Task { @MainActor in
                     guard let self, self.patchSession === session, self.requestRunning else { return }
@@ -6158,6 +6245,11 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
                     self.showAgentProgress()
                 }
             }
+            // The files as the agent left them, read off the main thread.
+            let (now, strays) = await Task.detached(priority: .userInitiated) {
+                (Self.patchFiles(patch, also: requested),
+                 scoreBefore.filter { url, text in (try? String(contentsOf: url, encoding: .utf8)) != text }.keys)
+            }.value
             guard let self else { return }
             self.requestRunning = false
             self.agentProgress = nil
@@ -6165,10 +6257,8 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
                 try? await Task.sleep(for: .seconds(30 * 60))
                 if !Task.isCancelled { session?.close() }
             }
-            let now = self.patchFiles(patch, also: requested)
             let changed = Set(now.keys.filter { now[$0] != snapshot[$0] && snapshot[$0] != nil })
             // The score is the other agent's: say so if this one touched it.
-            let strays = scoreBefore.filter { url, text in (try? String(contentsOf: url, encoding: .utf8)) != text }.keys
             if !strays.isEmpty {
                 log.log("files", "The patch agent changed score files too: " + strays.map(\.lastPathComponent).sorted().joined(separator: ", "), level: .warning)
             }
@@ -6355,6 +6445,21 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
                     self.showAgentProgress()
                 }
             }
+            guard let scoreFiles = self.map({ Set($0.score.files.map { $0.url.standardizedFileURL }) }) else { return }
+            // What the agent changed, read off the main thread.
+            let disk = await Task.detached(priority: .userInitiated) { () -> (changed: Set<URL>, after: [URL: String], written: Date?) in
+                var changed = Set<URL>()
+                var after: [URL: String] = [:]
+                for (url, text) in snapshot {
+                    let now = try? String(contentsOf: url, encoding: .utf8)
+                    guard now != text else { continue }
+                    changed.insert(url)
+                    if let now { after[url] = now }
+                }
+                let written = changed.filter { scoreFiles.contains($0.standardizedFileURL) }
+                    .compactMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date }.max()
+                return (changed, after, written)
+            }.value
             guard let self else { return }
             self.requestRunning = false
             self.agentProgress = nil
@@ -6363,13 +6468,11 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
                 try? await Task.sleep(for: .seconds(30 * 60))
                 if !Task.isCancelled { session?.close() }
             }
-            let changedFiles = Set(snapshot.filter { url, text in (try? String(contentsOf: url, encoding: .utf8)) != text }.keys)
+            let changedFiles = disk.changed
             let changed = !changedFiles.isEmpty
             if changed {
                 self.agentUndo = snapshot
-                self.agentAfter = changedFiles.reduce(into: [:]) { after, url in
-                    if let text = try? String(contentsOf: url, encoding: .utf8) { after[url] = text }
-                }
+                self.agentAfter = disk.after
                 self.agentChanged = changedFiles.subtracting(self.agentWritesInFlight)
                 self.registerAgentUndo(on: self.activeFile.undoManager)
             }
@@ -6397,10 +6500,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
                     ? "\(agent.harness.title) didn't finish: \(line.isEmpty ? "no reply" : line)" + (changed ? "   it changed files: ⌘Z undo" : "") + "   ⌘⌥A log"
                     : line + cost + (changed ? "   ⌘Z undo" : ""))
             }
-            let scoreFiles = Set(self.score.files.map { $0.url.standardizedFileURL })
-            let written = changedFiles.filter { scoreFiles.contains($0.standardizedFileURL) }
-                .compactMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date }.max()
-            if let written {
+            if let written = disk.written {
                 log.log("render", "Waiting for the app to engrave the change")
                 self.awaitAgentRender(written: written, log: log, then: report)
             } else {

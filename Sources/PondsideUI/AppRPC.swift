@@ -18,6 +18,7 @@ final class AppRPC {
         let server = RPCSocketServer(path: RPCSocketServer.defaultPath) { method, params in
             // A question waits for the person's answer.
             if method == "document.ask" { return try await AppRPC.shared.ask(params) }
+            if method == "app.documents" { return await AppRPC.shared.documents() }
             if method == "document.applyEdit" { return try await AppRPC.shared.applyEdit(params) }
             if method == "document.context" || method == "document.patchContext" {
                 return try await AppRPC.shared.context(method, params)
@@ -97,12 +98,19 @@ final class AppRPC {
         return await task.value
     }
 
+    /// `app.documents`: each score's summary, its scope check (a compare of
+    /// every engraved page) built off the main thread.
+    private func documents() async -> JSONValue {
+        let tasks = controllers.map { $0.rpcSummaryTask() }
+        var out: [JSONValue] = []
+        for task in tasks { out.append(await task.value) }
+        return .array(out)
+    }
+
     func handle(_ method: String, _ params: JSONValue) throws -> JSONValue {
         switch method {
         case "app.version":
             return ["name": "Pondside", "version": "0.1.0", "socket": .string(RPCSocketServer.defaultPath)]
-        case "app.documents":
-            return .array(controllers.map { $0.rpcSummary })
         case "document.text":
             let c = try controller(params)
             let path = params["path"]?.string ?? c.score.root.url.path
@@ -192,7 +200,17 @@ extension AppRPC {
 }
 
 extension DocumentWindowController {
-    var rpcSummary: JSONValue {
+    /// The summary once the scope check (if a request has a baseline) is
+    /// ready; the rest is read on the main thread when it is.
+    func rpcSummaryTask() -> Task<JSONValue, Never> {
+        let verification = graphicVerificationTask()
+        return Task { @MainActor in
+            let checked = await verification?.value
+            return self.rpcSummary(verification: checked)
+        }
+    }
+
+    func rpcSummary(verification: JSONValue?) -> JSONValue {
         var status: JSONValue
         switch score.status {
         case .idle: status = "idle"
@@ -227,7 +245,7 @@ extension DocumentWindowController {
         }
         if hasAgentBaseline {
             out["new_diagnostics"] = .array(newDiagnostics)
-            out["verification"] = rpcGraphicVerification ?? .null
+            out["verification"] = verification ?? .null
         }
         return .object(out)
     }

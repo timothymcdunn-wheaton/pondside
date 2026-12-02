@@ -862,8 +862,7 @@ final class ScoreDocument {
                     doc.mockupPending = false
                     doc.renderMockup()
                 } else if rendered {
-                    doc.syncPatch()
-                    doc.renderMix()
+                    doc.syncPatchThenMix()
                 }
             }
         }
@@ -880,14 +879,23 @@ final class ScoreDocument {
 
     /// The Pondside patch beside the score (`[supercollider] handlers`, else
     /// `<name>.scd`), if there is one.
-    var patchURL: URL? {
-        PatchRender.patch(for: url, configured: (try? ProjectConfig.find(from: url))?.handlers)
-    }
+    var patchURL: URL? { Self.patchURL(score: url) }
 
     /// Stubs for new cues in the patch, its cue comments brought up to date
-    /// (HandlerSync); the SuperCollider pane merges the change in.
-    private func syncPatch() {
-        guard let patch = patchURL, let sheet = cueSheet,
+    /// (HandlerSync); the SuperCollider pane merges the change in. Then the
+    /// mix. The patch is read and written off the main thread, so a
+    /// mockup landing while the person types never stalls the window.
+    private func syncPatchThenMix() {
+        let url = self.url
+        let sheet = cueSheet
+        Task { @MainActor [weak self] in
+            await Task.detached(priority: .utility) { Self.syncPatch(score: url, sheet: sheet) }.value
+            self?.renderMix()
+        }
+    }
+
+    nonisolated private static func syncPatch(score url: URL, sheet: CueSheet?) {
+        guard let sheet, let patch = patchURL(score: url),
               let text = try? String(contentsOf: patch, encoding: .utf8) else { return }
         let (new, _) = HandlerSync.sync(text, with: sheet)
         if new != text { try? FileRevisionGuard.write(new, to: patch, expected: ContentHash(text)) }
@@ -895,31 +903,58 @@ final class ScoreDocument {
         try? PatchMigration.ensureEngine(patch: patch, name: url.deletingPathExtension().lastPathComponent)
     }
 
+    nonisolated private static func patchURL(score url: URL) -> URL? {
+        PatchRender.patch(for: url, configured: (try? ProjectConfig.find(from: url))?.handlers)
+    }
+
     /// One mix render at a time; a mockup during it asks for one more.
     private var mixRunning = false {
         didSet { if mixRunning != oldValue { delegate?.documentStatusDidChange(self) } }
     }
     private var mixPending = false
+    /// Its inputs are being looked at (off the main thread) before a render.
+    private var mixChecking = false
 
     /// The score with its electronics (`pondside mix`: the patch rendered
     /// offline in mockup mode) into `<name>.mix.wav`, after each mockup.
+    /// Whether anything it hears changed (the patch, its dependencies, the
+    /// mockup) is read from disk in the background.
     func renderMix() {
-        guard let patch = patchURL, let tool = Bundle.main.resourceURL?.appendingPathComponent("pondside"),
-              FileManager.default.isExecutableFile(atPath: tool.path) else { return }
-        if mixRunning {
+        guard let tool = Bundle.main.resourceURL?.appendingPathComponent("pondside") else { return }
+        if mixRunning || mixChecking {
             mixPending = true
             return
         }
-        // Nothing the mix hears changed (the mockup wasn't rewritten, the
-        // patch is as it was): keep the last mix.
-        func stamp(_ u: URL) -> String {
-            let a = try? FileManager.default.attributesOfItem(atPath: u.path)
-            return "\((a?[.size] as? Int) ?? -1):\(((a?[.modificationDate] as? Date)?.timeIntervalSince1970) ?? 0)"
+        mixChecking = true
+        let url = self.url
+        Task { @MainActor [weak self] in
+            let found = await Task.detached(priority: .utility) { () -> (inputs: String, mixExists: Bool)? in
+                guard let patch = Self.patchURL(score: url), FileManager.default.isExecutableFile(atPath: tool.path) else { return nil }
+                func stamp(_ u: URL) -> String {
+                    let a = try? FileManager.default.attributesOfItem(atPath: u.path)
+                    return "\((a?[.size] as? Int) ?? -1):\(((a?[.modificationDate] as? Date)?.timeIntervalSince1970) ?? 0)"
+                }
+                let inputs = ([HandlerSync.Layout.mockup(score: url), HandlerSync.Layout.cues(score: url), patch]
+                              + PatchMigration.dependencies(of: patch)).map(stamp).joined(separator: "|")
+                return (inputs, FileManager.default.fileExists(atPath: HandlerSync.Layout.mix(score: url).path))
+            }.value
+            guard let self else { return }
+            self.mixChecking = false
+            // Nothing the mix hears changed: keep the last mix.
+            guard let found, found.inputs != self.mixInputs || !found.mixExists else {
+                if self.mixPending {
+                    self.mixPending = false
+                    self.renderMix()
+                }
+                return
+            }
+            // A request that came in meanwhile runs after this mix.
+            self.mixInputs = found.inputs
+            self.startMix(tool: tool)
         }
-        let inputs = ([HandlerSync.Layout.mockup(score: url), HandlerSync.Layout.cues(score: url), patch] + PatchMigration.dependencies(of: patch))
-            .map(stamp).joined(separator: "|")
-        if inputs == mixInputs, FileManager.default.fileExists(atPath: HandlerSync.Layout.mix(score: url).path) { return }
-        mixInputs = inputs
+    }
+
+    private func startMix(tool: URL) {
         let process = Process()
         process.executableURL = tool
         process.arguments = ["mix", url.path]

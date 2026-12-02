@@ -95,7 +95,30 @@ public final class AgentLog: @unchecked Sendable {
 
     // MARK: Writing
 
+    /// Whether entries are written on a serial queue of their own rather
+    /// than by the caller: the app logs from its main thread, which must
+    /// never wait on the disk (DESIGN.md §0). Order is kept. Off for the
+    /// CLI and MCP server, which may exit right after logging.
+    public var writesInBackground: Bool {
+        get { flagLock.lock(); defer { flagLock.unlock() }; return background }
+        set { flagLock.lock(); background = newValue; flagLock.unlock() }
+    }
+    private var background = false
+    private let flagLock = NSLock()
+    private let queue = DispatchQueue(label: "pondside.agent-log", qos: .utility)
+
     public func append(_ entry: Entry) {
+        if writesInBackground {
+            queue.async { self.store(entry) }
+        } else {
+            store(entry)
+        }
+    }
+
+    /// Waits for entries still being written in the background.
+    public func flush() { queue.sync {} }
+
+    private func store(_ entry: Entry) {
         guard var line = try? Self.encoder.encode(entry) else { return }
         line.append(0x0A)
         lock.lock()

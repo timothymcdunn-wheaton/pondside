@@ -98,6 +98,8 @@ final class AgentLogView: NSView {
         textView.isVerticallyResizable = true
         textView.autoresizingMask = [.width]
         textView.textContainer?.widthTracksTextView = true
+        // A long log is laid out only where it is shown.
+        textView.layoutManager?.allowsNonContiguousLayout = true
         textView.setAccessibilityLabel("Agent log entries")
         textView.onKey = { [weak self] key in self?.key(key) ?? false }
         scroll.documentView = textView
@@ -151,32 +153,105 @@ final class AgentLogView: NSView {
 
     // MARK: Reading
 
+    /// Reading the file, decoding its entries and laying them out as spans
+    /// all happen off the main thread (DESIGN.md §0): an agent streaming
+    /// long tool results must not stall typing anywhere in the app. Only
+    /// the finished spans are appended here. One read at a time; a
+    /// rebuild (filter, options, clear) supersedes any read in flight.
+    private var reading = false
+    private var generation = 0
+
     private func load() {
-        let (entries, next) = log.tail(3000)
+        generation += 1
+        let gen = generation, log = self.log
+        var p = AgentLogPresenter()
+        p.filter = presenter.filter
+        p.details = presenter.details
+        p.verbose = presenter.verbose
+        reading = true
+        Task.detached(priority: .utility) { [weak self] in
+            let (entries, next) = log.tail(3000)
+            let spans = p.spans(for: entries)
+            await self?.finishLoad(gen: gen, entries: entries, next: next, presenter: p, spans: spans)
+        }
+    }
+
+    private func finishLoad(gen: Int, entries: [AgentLog.Entry], next: UInt64,
+                            presenter p: AgentLogPresenter, spans: [AgentLogPresenter.Span]) {
+        guard gen == generation else { return }
+        reading = false
         offset = next
         shownEntries = entries
-        rebuild()
+        show(presenter: p, spans: spans)
     }
 
     private func poll() {
-        let (entries, next) = log.read(from: offset)
-        if next < offset { load(); return }   // rotated
+        guard !reading else { return }
+        reading = true
+        let gen = generation, log = self.log, offset = self.offset
+        var p = presenter
+        let count = shownEntries.count
+        Task.detached(priority: .utility) { [weak self] in
+            let (entries, next) = log.read(from: offset)
+            // A shorter file was rotated: read it again from the start.
+            guard next >= offset else {
+                await self?.reload(gen: gen)
+                return
+            }
+            let trimming = count + entries.count > 6000
+            let spans = entries.isEmpty || trimming ? [] : p.spans(for: entries)
+            await self?.finishPoll(gen: gen, entries: entries, next: next, presenter: p, spans: spans, trimming: trimming)
+        }
+    }
+
+    private func reload(gen: Int) {
+        guard gen == generation else { return }
+        reading = false
+        load()
+    }
+
+    private func finishPoll(gen: Int, entries: [AgentLog.Entry], next: UInt64, presenter p: AgentLogPresenter,
+                            spans: [AgentLogPresenter.Span], trimming: Bool) {
+        guard gen == generation else { return }
+        reading = false
         offset = next
         guard !entries.isEmpty else { return }
         shownEntries.append(contentsOf: entries)
-        if shownEntries.count > 6000 { shownEntries.removeFirst(shownEntries.count - 4000); rebuild(); return }
-        append(presenter.spans(for: entries))
+        if trimming {
+            shownEntries.removeFirst(shownEntries.count - 4000)
+            rebuild()
+            return
+        }
+        presenter = p
+        append(spans)
     }
 
+    /// Lays out `shownEntries` again with a fresh presenter (it learns the
+    /// runs' kinds again from the entries), in the background.
     private func rebuild() {
-        // A fresh presenter learns the runs' kinds again from the entries.
+        generation += 1
+        let gen = generation, entries = shownEntries
         var p = AgentLogPresenter()
         p.filter = presenter.filter
         p.details = presenter.details
         p.verbose = presenter.verbose
         presenter = p
+        reading = true
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let spans = p.spans(for: entries)
+            await self?.finishRebuild(gen: gen, presenter: p, spans: spans)
+        }
+    }
+
+    private func finishRebuild(gen: Int, presenter p: AgentLogPresenter, spans: [AgentLogPresenter.Span]) {
+        guard gen == generation else { return }
+        reading = false
+        show(presenter: p, spans: spans)
+    }
+
+    private func show(presenter p: AgentLogPresenter, spans: [AgentLogPresenter.Span]) {
+        presenter = p
         textView.textStorage?.setAttributedString(NSAttributedString())
-        let spans = presenter.spans(for: shownEntries)
         if spans.isEmpty {
             textView.textStorage?.setAttributedString(NSAttributedString(
                 string: "No agent runs yet. Requests from the lens (⇥ in the lens, then ↩) and patch refactors are logged here "
