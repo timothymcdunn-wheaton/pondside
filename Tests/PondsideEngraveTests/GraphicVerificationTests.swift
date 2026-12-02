@@ -46,6 +46,19 @@ final class GraphicVerificationTests: XCTestCase {
         XCTAssertFalse(report.ok)
     }
 
+    func testPageChangeIsZeroForAnIdenticalEngravingAndCountsAMove() {
+        let before = page([dot(30, 12), dot(80, 12)])
+        let same = GraphicVerification.pageChange(before: [before], after: [page([dot(80, 12), dot(30, 12)])])
+        XCTAssertTrue(same.unchanged)
+        // A sign moved left anywhere on the page, even outside any marked range.
+        let moved = GraphicVerification.pageChange(before: [before], after: [page([dot(25, 12), dot(80, 12)])])
+        XCTAssertFalse(moved.unchanged)
+        XCTAssertEqual(moved.added, 1)
+        XCTAssertEqual(moved.removed, 1)
+        let extraPage = GraphicVerification.pageChange(before: [before], after: [before, page()])
+        XCTAssertFalse(extraPage.unchanged)
+    }
+
     func testLocalAddedDotBeyondStaffLinesIsASelectedChange() throws {
         let before = page()
         // Three staff spaces below the five-line staff, inside the four-space band.
