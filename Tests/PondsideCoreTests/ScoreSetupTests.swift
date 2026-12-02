@@ -383,6 +383,26 @@ final class PerformanceFrontMatterTests: XCTestCase {
         XCTAssertEqual(FrontMatter(hidden.edits(performanceDownload: url, enabled: true).apply(to: hidden.text)).text, shown.text)
         XCTAssertTrue(shown.edits(performanceDownload: url, enabled: true).isEmpty)
     }
+    func testOtherPlatformsLinkIsPrintedBesideTheAppAndKeptWhenHidden() {
+        let original = FrontMatter(FrontMatter.template([.cover]))
+        let url = "https://github.com/owner/piece/releases/latest/download/Piece.zip"
+        let guide = "https://github.com/owner/piece/blob/main/SUPERCOLLIDER.md"
+        let shown = FrontMatter(original.edits(performanceDownload: url, otherPlatforms: guide, enabled: true).apply(to: original.text))
+        XCTAssertEqual(shown.performanceDownload, url)
+        XCTAssertEqual(shown.performanceOtherPlatforms, guide)
+        XCTAssertTrue(shown.printsPerformanceDownload)
+        XCTAssertTrue(shown.text.contains("\\with-url \"\(url)\""))
+        XCTAssertTrue(shown.text.contains("\\with-url \"\(guide)\" \"Run the patch on Windows or Linux\""))
+        let hidden = FrontMatter(shown.edits(performanceDownload: url, otherPlatforms: guide, enabled: false).apply(to: shown.text))
+        XCTAssertEqual(hidden.performanceOtherPlatforms, guide)
+        XCTAssertFalse(hidden.printsPerformanceDownload)
+        XCTAssertEqual(FrontMatter(hidden.edits(performanceDownload: url, otherPlatforms: guide, enabled: true).apply(to: hidden.text)).text, shown.text)
+        // A later app-only release drops the stale second address.
+        let appOnly = FrontMatter(shown.edits(performanceDownload: url, enabled: true).apply(to: shown.text))
+        XCTAssertNil(appOnly.performanceOtherPlatforms)
+        XCTAssertFalse(appOnly.text.contains("Windows"))
+        XCTAssertTrue(original.edits(performanceDownload: url, otherPlatforms: "https://github.com/o/\"r", enabled: true).isEmpty)
+    }
     func testDownloadLinkRejectsSourceInjection() {
         let original = FrontMatter(FrontMatter.template([.cover]))
         for address in ["file:///tmp/app", "https://github.com/o/r\ncode", "https://github.com/o/\"r", "https://github.com/o/\\r"] {

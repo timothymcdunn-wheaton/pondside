@@ -33,6 +33,54 @@ final class PerformanceDeploymentTests: XCTestCase {
         XCTAssertFalse(commands.dropFirst().dropLast().contains { $0.contains("gh") && $0.contains("repo") })
     }
 
+    func testPublishingUploadsThePatchArchiveAndPushesTheGuide() throws {
+        let prepared = PerformanceDeployment.Prepared(folder: URL(fileURLWithPath: "/tmp/prepared"), app: URL(fileURLWithPath: "/tmp/prepared/Piece.app"), repository: "owner/piece", assetName: "Piece.zip", tag: "v1", patchAssetName: "Piece-patch.zip")
+        XCTAssertEqual(prepared.guideURL, "https://github.com/owner/piece/blob/main/SUPERCOLLIDER.md")
+        var commands: [[String]] = []
+        try PerformanceDeployment.publish(prepared, visibility: "public") { executable, arguments in
+            commands.append([executable] + arguments)
+            if arguments.starts(with: ["gh", "release", "view"]) { throw NSError(domain: "NoReleaseYet", code: 1) }
+            return ""
+        }
+        XCTAssertTrue(commands.contains { $0.contains("add") && $0.contains("SUPERCOLLIDER.md") })
+        XCTAssertTrue(commands.last!.contains("/tmp/prepared/Assets/Piece-patch.zip"))
+        // Older builds have neither the guide nor the archive.
+        let old = PerformanceDeployment.Prepared(folder: prepared.folder, app: prepared.app, repository: "owner/piece", assetName: "Piece.zip", tag: "v1")
+        XCTAssertNil(old.guideURL)
+        commands = []
+        try PerformanceDeployment.publish(old, visibility: "public") { executable, arguments in
+            commands.append([executable] + arguments)
+            if arguments.starts(with: ["gh", "release", "view"]) { throw NSError(domain: "NoReleaseYet", code: 1) }
+            return ""
+        }
+        XCTAssertFalse(commands.contains { $0.contains("SUPERCOLLIDER.md") || $0.contains { $0.hasSuffix("-patch.zip") } })
+    }
+
+    func testGuideLinksTheRepositoryAndOmitsAbsentSteps() throws {
+        var guide = PerformanceDeployment.Guide(title: "Piece", repository: "owner/piece", appAsset: "Piece.zip", patchAsset: "Piece-patch.zip",
+                                                patch: "electronics/piece.scd", initialization: "electronics/pondside-performance-init.scd",
+                                                cues: ["1", "2", "Swell \"A\""], extensions: ["SC3plugins/JoshUGens"], projectSounds: true, sharedSounds: false)
+        let readme = PerformanceDeployment.readme(guide)
+        XCTAssertTrue(readme.contains("https://github.com/owner/piece/releases/latest/download/Piece.zip"))
+        XCTAssertTrue(readme.contains("https://github.com/owner/piece/releases/latest/download/Piece-patch.zip"))
+        XCTAssertTrue(readme.contains("(SUPERCOLLIDER.md)"))
+        let text = PerformanceDeployment.supercolliderGuide(guide)
+        XCTAssertTrue(text.contains("`Piece-patch/electronics/resources`"))
+        XCTAssertTrue(text.contains("SC3plugins/JoshUGens"))
+        XCTAssertFalse(text.contains("sounds.zip"))
+        XCTAssertTrue(text.contains("Piece-patch/perform.scd"))
+        let launcher = PerformanceDeployment.launcher(guide)
+        XCTAssertTrue(launcher.contains(#"+/+ "electronics/pondside-performance-init.scd""#))
+        XCTAssertTrue(launcher.contains(#"["1", "2", "Swell \"A\""]"#))
+        XCTAssertTrue(launcher.contains(#".replace("\"PONDSIDE_PREPARED\".postln;""#))
+        guide.extensions = []; guide.projectSounds = false; guide.sharedSounds = true
+        let plain = PerformanceDeployment.supercolliderGuide(guide)
+        XCTAssertFalse(plain.contains("Install the extensions"))
+        XCTAssertFalse(plain.contains("resources.zip"))
+        XCTAssertTrue(plain.contains("%LOCALAPPDATA%\\SuperCollider\\sounds"))
+        XCTAssertTrue(plain.contains("## 2. Download the patch and its sounds"))
+    }
+
     func testResumeAfterPushDoesNotCreateAnotherRepositoryOrRebuild() throws {
         let prepared = PerformanceDeployment.Prepared(folder: URL(fileURLWithPath: "/tmp/prepared"), app: URL(fileURLWithPath: "/tmp/prepared/Piece.app"), repository: "owner/piece", assetName: "Piece.zip", tag: "v1")
         var commands: [[String]] = []

@@ -35,6 +35,12 @@ public enum PerformanceDeployment {
         /// The SuperCollider extension packages copied into the app
         /// (`SC3plugins/JoshUGens`); nil for builds from before they were.
         public var extensions: [String]?
+        /// The SuperCollider-only patch archive for other platforms
+        /// (`Piece-patch.zip`); nil for builds from before it was.
+        public var patchAssetName: String?
+        /// The repository's guide to running the patch without the app;
+        /// nil when the build has no patch archive.
+        public var guideURL: String? { patchAssetName == nil ? nil : PerformanceDeployment.guideURL(repository: repository) }
         public var downloadURL: String { "https://github.com/\(repository)/releases/latest/download/\(assetName)" }
     }
     private struct Receipt: Codable {
@@ -103,6 +109,11 @@ public enum PerformanceDeployment {
         try FileManager.default.removeItem(at: archive)
         _ = try command("/usr/bin/ditto", ["-c", "-k", "--keepParent", prepared.app.path, archive.path])
         prepared.repository = repository
+        let guideFile = prepared.folder.appendingPathComponent(guideReceipt)
+        if var guide = try? JSONDecoder().decode(Guide.self, from: Data(contentsOf: guideFile)) {
+            guide.repository = repository
+            try writeDocuments(guide, to: prepared.folder)
+        }
         let receiptFile = prepared.folder.appendingPathComponent(receiptName)
         if let receipt = try? JSONDecoder().decode(Receipt.self, from: Data(contentsOf: receiptFile)) {
             try save(prepared, project: URL(fileURLWithPath: receipt.project))
@@ -183,10 +194,10 @@ public enum PerformanceDeployment {
         try initialization.write(to: entry, atomically: true, encoding: .utf8)
         playerManifest.patch = String(entry.path.dropFirst(runtimeProject.path.count + 1))
         try encoder.encode(playerManifest).write(to: resources.appendingPathComponent("performance.json"))
-        // Engine cue file is derived from the source score and may have a
-        // different basename from the main patch.
+        // Engine cue file (and the score's pitch collections) is derived from
+        // the source score and may have a different basename from the main patch.
         let renderFolder = project.appendingPathComponent("renders")
-        for file in (try? fm.contentsOfDirectory(at: renderFolder, includingPropertiesForKeys: nil)) ?? [] where ["cues", "json"].contains(file.pathExtension) {
+        for file in (try? fm.contentsOfDirectory(at: renderFolder, includingPropertiesForKeys: nil)) ?? [] where ["cues", "json"].contains(file.pathExtension) || file.lastPathComponent.hasSuffix(".collections.scd") {
             try fm.copyItem(at: file, to: cues.deletingLastPathComponent().appendingPathComponent(file.lastPathComponent))
         }
         for system in manifest.systems {
@@ -243,21 +254,21 @@ public enum PerformanceDeployment {
         _ = try command("/usr/bin/codesign", ["--force", "--deep", "--sign", "-", app.path])
         let assetName = name + ".zip"
         _ = try command("/usr/bin/ditto", ["-c", "-k", "--keepParent", app.path, assets.appendingPathComponent(assetName).path])
-        try """
-        # \(manifest.title)
-
-        Standalone macOS performance app exported by Pondside. Open the app;
-        missing sounds are restored before the patch initializes. Healthy
-        launches work offline. Download the ZIP, unzip and open the app;
-        no installer, Pondside, developer tools or separate SuperCollider is needed.
-        Space / Right Arrow advances cues; Left Arrow returns to the previous cue.
-        Execute the main SuperCollider block once when using the patch manually,
-        then call ~triggerCue.() for live cues. No Qt or LilyPond is needed by the app.
-
-        The bundled SuperCollider runtime retains its upstream license notices.
-        The app is ad-hoc signed; distribution may require Developer ID signing
-        and notarization for the intended performers' macOS security settings.
-        """.write(to: destination.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
+        // The same patch for a plain SuperCollider installation on any
+        // platform: the project files the app runs, plus a cue-window launcher.
+        let patchAssetName = name + "-patch.zip"
+        let guide = Guide(title: manifest.title, repository: manifest.repository, appAsset: assetName, patchAsset: patchAssetName,
+                          patch: manifest.patch, initialization: playerManifest.patch, cues: manifest.cues.map(\.name),
+                          extensions: extensions.map(\.name), projectSounds: !(inventory["resources.zip"] ?? []).isEmpty,
+                          sharedSounds: !(inventory["sounds.zip"] ?? []).isEmpty)
+        let staging = fm.temporaryDirectory.appendingPathComponent("pondside-patch-" + UUID().uuidString)
+        defer { try? fm.removeItem(at: staging) }
+        let patchArchiveFolder = staging.appendingPathComponent(guide.folder)
+        try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+        try fm.copyItem(at: runtimeProject, to: patchArchiveFolder)
+        try launcher(guide).write(to: patchArchiveFolder.appendingPathComponent(launcherName), atomically: true, encoding: .utf8)
+        _ = try command("/usr/bin/ditto", ["-c", "-k", "--keepParent", patchArchiveFolder.path, assets.appendingPathComponent(patchAssetName).path])
+        try writeDocuments(guide, to: destination)
         try "Assets/\n*.app/\n.DS_Store\n".write(to: destination.appendingPathComponent(".gitignore"), atomically: true, encoding: .utf8)
         // Publish the exact source and resources needed to rebuild, excluding
         // sounds and binary artifacts (which belong to the release assets).
@@ -266,7 +277,7 @@ public enum PerformanceDeployment {
             try fm.copyItem(at: file, to: destination.appendingPathComponent("PlayerResources").appendingPathComponent(file.lastPathComponent))
         }
         let prepared = Prepared(folder: destination, app: app, repository: manifest.repository, assetName: assetName, tag: tag,
-                                extensions: extensions.map(\.name))
+                                extensions: extensions.map(\.name), patchAssetName: patchAssetName)
         try save(prepared, project: project)
         return prepared
     }
@@ -353,7 +364,10 @@ public enum PerformanceDeployment {
         }
         if stage.rawValue < PublishStage.sourcePushed.rawValue {
             _ = try execute("/usr/bin/git", ["-C", path, "init", "-b", "main"])
-            _ = try execute("/usr/bin/git", ["-C", path, "add", "Sources", "PlayerResources", "README.md", ".gitignore", "Info.plist", "build.sh"])
+            // Builds from before the SuperCollider guide have no guide file.
+            let sources = ["Sources", "PlayerResources", "README.md", guideName, ".gitignore", "Info.plist", "build.sh"]
+                .filter { $0 != guideName || prepared.patchAssetName != nil }
+            _ = try execute("/usr/bin/git", ["-C", path, "add"] + sources)
             _ = try execute("/usr/bin/git", ["-C", path, "-c", "user.name=Pondside", "-c", "user.email=pondside@localhost", "commit", "--allow-empty", "-m", "Export performance patch"])
             let address = "https://github.com/" + prepared.repository + ".git"
             do { _ = try execute("/usr/bin/git", ["-C", path, "remote", "set-url", "origin", address]) }
@@ -363,13 +377,13 @@ public enum PerformanceDeployment {
         }
         if stage.rawValue < PublishStage.released.rawValue {
             let assets = prepared.folder.appendingPathComponent("Assets")
-            let files = [prepared.assetName, "resources.zip", "sounds.zip"].map { assets.appendingPathComponent($0).path }
+            let files = ([prepared.assetName] + (prepared.patchAssetName.map { [$0] } ?? []) + ["resources.zip", "sounds.zip"]).map { assets.appendingPathComponent($0).path }
             let exists = (try? execute("/usr/bin/env", ["gh", "release", "view", prepared.tag, "--repo", prepared.repository])) != nil
             if exists {
                 _ = try execute("/usr/bin/env", ["gh", "release", "upload", prepared.tag, "--repo", prepared.repository, "--clobber"] + files)
                 _ = try execute("/usr/bin/env", ["gh", "release", "edit", prepared.tag, "--repo", prepared.repository, "--draft=false", "--latest"])
             } else {
-                _ = try execute("/usr/bin/env", ["gh", "release", "create", prepared.tag, "--repo", prepared.repository, "--title", "Performance app", "--notes", "Unzip and open the app; sounds install automatically. No installer is needed. Space or arrows trigger cues."] + files)
+                _ = try execute("/usr/bin/env", ["gh", "release", "create", prepared.tag, "--repo", prepared.repository, "--title", "Performance app", "--notes", "macOS: unzip and open the app; sounds install automatically. No installer is needed. Space or arrows trigger cues." + (prepared.patchAssetName == nil ? "" : "\n\nWindows and Linux: run the patch in SuperCollider with the patch archive and sounds; see " + guideName + ".")] + files)
             }
             try checkpoint(.released)
         }
