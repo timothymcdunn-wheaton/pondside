@@ -386,7 +386,7 @@ offered.
 | Role | Tools it doesn't see |
 |---|---|
 | `graphics` | `patch_doc`, `patch_note`, `patch_check`, `sc_lexicon_*`, `patch_migrate`, `mix` |
-| `patch` | `read_source`, `edit_files`, `check`, `query`, `render`, `lexicon_*`, `graphic_preview`, `graphic_insert`, `patch_migrate`, `mix` |
+| `patch` | `read_source`, `edit_files`, `check`, `query`, `render`, `page_image`, `lexicon_*`, `graphic_preview`, `graphic_insert`, `patch_migrate`, `mix` |
 
 For a bar split, submit the changed shared definitions and the corresponding
 wrappers in every voice together through `edit_files`. Preserve the original
@@ -507,6 +507,7 @@ LilyPond files; use history reads and normal scoped edits for other text.
 | `read_file` | `file?`, `from_line?`, `to_line?` | any text file in the score's folder (refused outside it, through links too): exact `text`, `numbered` lines, range, `line_count` and `next_line` (null at EOF); 200 lines by default, 500 at most. A folder, or no `file`, lists its text files with line counts. Both roles; read-only |
 | `query` | `file`, `from_line?`, `to_line?` | events in order: `{ kind, text, line, character, pitches, duration, explicitDuration }` |
 | `render` | `file`, `format?` (`pdf`·`svg`·`png`), `out?` | `{ files }` |
+| `page_image` | `file?`, `page?`, `system?`, `dpi?` (50–400, default 200) | MCP image content: a PNG per system of the marked section (the request's, else the current one; at most 4), or of `page` (or its `system`, 1-based from the top), drawn from the app's current engraving without engraving again; longer edge ≤ 2000 px. A text part says whether the engraving is current. Needs the app; a last resort when verification can't settle a change |
 | `cues` | `file`, `rate?` | cues.json (below) |
 | `lexicon_check` | `file` | problems with `\lexicon` and `\startGraphic` uses, by line |
 | `patch_audit` | `file`, `scd?` | structural failures are `syntax` findings with opening lines and expected closers; repair them before migration; otherwise, what keeps the score's patch (or the folder's likeliest `.scd`) from being a Pondside patch: what `patch_migrate` does, what is left |
@@ -916,6 +917,7 @@ calls a method from the shell.
 | `document.applyEdit` | `path` (root score), `expected: { absolutePath: revision }`, `replacements: { absolutePath: text }` | checks current disk and unsaved buffers, validates contracts on a worker, commits through the app, and returns `{ applied: true }`; an error never authorizes a disk fallback |
 | `document.selection` | `path?` | `{ path, start, end, text, events, ranges, cues }`, with positions as `{ line, character }` |
 | `document.context` | `path?`, `line?`, `character?` | the selection's (or that point's) `score_context`, with `system: { first, last, next }` from the engraving |
+| `document.pageImage` | `path?`, `page?`, `system?`, `dpi?` | `{ engraving, images: [{ page, system, rect, png }] }` (`png` base64; `rect` in page units). Drawn off the main thread from the canvas's pages; see `page_image` |
 | `document.log` | `path?` | the bounded tail of the last LilyPond log for the score, for a failure whose diagnostic has no location |
 | `document.patchContext` | `path?`, `line?`, `character?`, `cue?` | the selection's (or that point's, or that cue's) `patch_context`; an error when the score has no Pondside patch |
 | `document.select` | `path, line, character` | puts the caret there (the score highlights it); returns the selection |

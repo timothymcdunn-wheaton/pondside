@@ -569,7 +569,8 @@ public struct AgentRun: Sendable {
             outside change before responding. verification.last_edit.changed_page false means your edit \
             left the page identical: earlier numbers had no effect either, so find why (wrong context, \
             ignored property) instead of repeating it with bigger values, and never report it as moved. \
-            No renders, images or shell.
+            No renders or shell. page_image (a picture of the app's engraving) only as a last resort, \
+            when verification can't explain what you see or the user says it still looks wrong.
             \(rules)
             \(atAGlance) Reply in one short line with the numbers (old → new); claim the outside is \
             unchanged only when verification proves it.
@@ -610,6 +611,8 @@ public struct AgentRun: Sendable {
         Say the rest is untouched only when verification has outside_unchanged true and crossing_changed 0.
         If verification.last_edit.changed_page is false, the edit changed nothing on the page: find why \
         (an override in the wrong context, a property that is ignored) and fix it; don't report a change.
+        page_image shows the app's engraving of the marked section (or a page) as a picture: a last \
+        resort when verification can't settle it, never a replacement for it.
         More requests may follow in this conversation, each with the selection at that moment; \
         "it", "that" and "again" refer to earlier ones.
 

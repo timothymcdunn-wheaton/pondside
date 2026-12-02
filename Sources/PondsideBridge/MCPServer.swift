@@ -121,6 +121,12 @@ public actor MCPServer {
                         detail: "arguments: \(args.jsonString())\n\n" + text)
             }
             do {
+                // Pictures go back as image content the model sees, not as text.
+                if name == "page_image" {
+                    let content = try pageImage(args)
+                    logged("\(content.array?.count ?? 0) content parts", failed: false)
+                    return ["content": content, "isError": false]
+                }
                 let text = try await callTool(name, args)
                 logged(text, failed: false)
                 return ["content": [["type": "text", "text": .string(text)]], "isError": false]
@@ -374,7 +380,7 @@ public actor MCPServer {
         let patchOnly: Set<String> = ["patch_doc", "patch_note", "patch_check", "sc_lexicon_search",
                                       "sc_lexicon_entry", "sc_lexicon_add"]
         let graphicsOnly: Set<String> = ["read_source", "edit_files", "graphic_preview", "graphic_insert", "lexicon_propose", "lexicon_check", "lexicon_search",
-                                         "lexicon_entry", "render", "query", "check"]
+                                         "lexicon_entry", "render", "query", "check", "page_image"]
         // The app renders the mix when a request ends: agents don't (MCPServer+AudioChecks.swift).
         let migration: Set<String> = audioChecks ? ["patch_migrate"] : ["patch_migrate", "mix"]
         switch role {
@@ -447,6 +453,12 @@ public actor MCPServer {
              properties: ["file": file, "format": ["type": "string", "enum": ["pdf", "svg", "png"]],
                           "out": ["type": "string", "description": "Output directory (default: beside the score)"]],
              required: ["file"]),
+        Tool(name: "page_image", description: pageImageDescription,
+             properties: ["file": ["type": "string", "description": "A file of the open score (default: the front score)"],
+                          "page": ["type": "integer", "minimum": 1, "description": "Page to show; without it, each system of the marked section (at most 4)"],
+                          "system": ["type": "integer", "minimum": 1, "description": "One system of that page, counted from the top (default: the whole page)"],
+                          "dpi": ["type": "integer", "minimum": 50, "maximum": 400, "description": "Default 200; the longer edge is capped at 2000 pixels"]],
+             required: []),
         Tool(name: "cues", description: "Every electronics cue (\\ecue, and Lexicon entries with sounds) with moment, bar, beat, seconds and samples, timed exactly as the MIDI plays.",
              properties: ["file": file, "rate": ["type": "integer", "description": "Sample rate (default 48000)"]],
              required: ["file"]),
@@ -594,6 +606,34 @@ public actor MCPServer {
             let diff = try await history.diff(from: from, to: args["to"]?.string, file: try storedPath())
             return JSONValue.object(["diff": .string(diff)]).jsonString(pretty: true)
         }
+    }
+
+    static let pageImageDescription = "Look at the app's current engraving: a PNG of each system of the marked section, or of a page (or one system of it), from what the canvas shows, with no new engraving. A last resort, after the edit verification can't settle it: last_edit.changed_page is false and you can't see why, verification is inconclusive, or the person says it still looks wrong. Read the picture against what you meant to change, and say what you see; the vector verification stays the check of what changed."
+
+    /// `page_image`: the app's pictures, as MCP image content with a line of
+    /// text saying what each one shows.
+    func pageImage(_ args: JSONValue) throws -> JSONValue {
+        guard role != .patch else { throw ToolFailure("page_image is a score-agent tool") }
+        var params: [String: JSONValue] = [:]
+        if let f = args["file"]?.string { params["path"] = .string(try path(["file": .string(f)]).path) }
+        for key in ["page", "system", "dpi"] { if let v = args[key], v.number != nil { params[key] = v } }
+        let reply: JSONValue
+        do {
+            reply = try RPCClient.call("document.pageImage", .object(params))
+        } catch let e as RPCSocketServer.Failure where e.description.hasPrefix("Pondside is not running") {
+            throw ToolFailure("Pondside isn't running, so there is no engraving to look at")
+        }
+        let images = reply["images"]?.array ?? []
+        guard !images.isEmpty else { throw ToolFailure("The app couldn't draw that region") }
+        var content: [JSONValue] = [["type": "text", "text": .string("Engraving: \(reply["engraving"]?.string ?? "unknown"). Page units, y down.")]]
+        for image in images {
+            guard let png = image["png"]?.string else { continue }
+            let page = image["page"]?.int ?? 0
+            let system = image["system"]?.int.map { ", system \($0)" } ?? ""
+            content.append(["type": "text", "text": .string("Page \(page)\(system), rect \(image["rect"]?.jsonString() ?? "?"):")])
+            content.append(["type": "image", "data": .string(png), "mimeType": "image/png"])
+        }
+        return .array(content)
     }
 
     func callTool(_ name: String, _ args: JSONValue) async throws -> String {
