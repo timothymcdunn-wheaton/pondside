@@ -1,5 +1,6 @@
 import AppKit
 import CoreText
+import ImageIO
 import PondsideCore
 import PondsideEngrave
 
@@ -14,7 +15,7 @@ final class RenderedPage {
     private let engraved: EngravedPage
     private let items: [Item]
 
-    private enum Item {
+    fileprivate enum Item {
         case path(CGPath, fill: CGColor?, stroke: CGColor?, StrokeStyle)
         case text(CTLine, transform: CGAffineTransform, xOffset: CGFloat)
     }
@@ -75,37 +76,50 @@ final class RenderedPage {
             if hidden[i] { continue }
             if !removed.isEmpty, removed.contains(page.graphics[i]) { continue }
             if let visible, !page.graphics[i].bounds.intersects(visible) { continue }
-            let clip = page.graphics[i].clip
-            if let clip {
-                ctx.saveGState()
-                ctx.clip(to: CGRect(x: clip.x, y: clip.y, width: clip.width, height: clip.height))
+            Self.draw(item, clip: page.graphics[i].clip, in: ctx)
+        }
+    }
+
+    /// The items `draw` draws inside `visible`, taken on the main thread so
+    /// they can be drawn on any (`PageSnapshot`): no paths or lines are built.
+    func snapshot(visible: Rect) -> PageSnapshot {
+        var entries: [PageSnapshot.Entry] = []
+        for (i, item) in items.enumerated() where !hidden[i] && page.graphics[i].bounds.intersects(visible) {
+            entries.append(PageSnapshot.Entry(item: item, clip: page.graphics[i].clip))
+        }
+        return PageSnapshot(entries: entries)
+    }
+
+    fileprivate nonisolated static func draw(_ item: Item, clip: Rect?, in ctx: CGContext) {
+        if let clip {
+            ctx.saveGState()
+            ctx.clip(to: CGRect(x: clip.x, y: clip.y, width: clip.width, height: clip.height))
+        }
+        defer { if clip != nil { ctx.restoreGState() } }
+        switch item {
+        case let .path(path, fill, stroke, style):
+            if let fill {
+                ctx.addPath(path)
+                ctx.setFillColor(fill)
+                ctx.fillPath()
             }
-            defer { if clip != nil { ctx.restoreGState() } }
-            switch item {
-            case let .path(path, fill, stroke, style):
-                if let fill {
-                    ctx.addPath(path)
-                    ctx.setFillColor(fill)
-                    ctx.fillPath()
-                }
-                if let stroke {
-                    ctx.addPath(path)
-                    ctx.setStrokeColor(stroke)
-                    ctx.setLineWidth(style.width)
-                    ctx.setLineCap(Self.cap(style.cap))
-                    ctx.setLineJoin(Self.join(style.join))
-                    ctx.setLineDash(phase: 0, lengths: style.dash.map { CGFloat($0) })
-                    ctx.strokePath()
-                }
-            case let .text(line, transform, xOffset):
-                ctx.saveGState()
-                ctx.concatenate(transform)
-                // Core Text draws y-up; flip glyphs for the y-down page.
-                ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
-                ctx.textPosition = CGPoint(x: xOffset, y: 0)
-                CTLineDraw(line, ctx)
-                ctx.restoreGState()
+            if let stroke {
+                ctx.addPath(path)
+                ctx.setStrokeColor(stroke)
+                ctx.setLineWidth(style.width)
+                ctx.setLineCap(Self.cap(style.cap))
+                ctx.setLineJoin(Self.join(style.join))
+                ctx.setLineDash(phase: 0, lengths: style.dash.map { CGFloat($0) })
+                ctx.strokePath()
             }
+        case let .text(line, transform, xOffset):
+            ctx.saveGState()
+            ctx.concatenate(transform)
+            // Core Text draws y-up; flip glyphs for the y-down page.
+            ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+            ctx.textPosition = CGPoint(x: xOffset, y: 0)
+            CTLineDraw(line, ctx)
+            ctx.restoreGState()
         }
     }
 
@@ -157,7 +171,7 @@ final class RenderedPage {
 
     // MARK: Conversions
 
-    static func cgPath(_ path: VectorPath) -> CGPath {
+    nonisolated static func cgPath(_ path: VectorPath) -> CGPath {
         let p = CGMutablePath()
         var hasCurrentPoint = false
         for element in path.elements {
@@ -183,11 +197,11 @@ final class RenderedPage {
         return p
     }
 
-    static func cgColor(_ c: RGBA) -> CGColor {
+    nonisolated static func cgColor(_ c: RGBA) -> CGColor {
         CGColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: c.a)
     }
 
-    static func cap(_ c: StrokeStyle.Cap) -> CGLineCap {
+    nonisolated static func cap(_ c: StrokeStyle.Cap) -> CGLineCap {
         switch c {
         case .butt: return .butt
         case .round: return .round
@@ -195,12 +209,43 @@ final class RenderedPage {
         }
     }
 
-    static func join(_ j: StrokeStyle.Join) -> CGLineJoin {
+    nonisolated static func join(_ j: StrokeStyle.Join) -> CGLineJoin {
         switch j {
         case .miter: return .miter
         case .round: return .round
         case .bevel: return .bevel
         }
+    }
+}
+
+/// What a page draws in one region, as immutable Core Graphics and Core
+/// Text objects, so a picture of it is made off the main thread.
+struct PageSnapshot: @unchecked Sendable {
+    fileprivate struct Entry {
+        let item: RenderedPage.Item
+        let clip: Rect?
+    }
+    fileprivate let entries: [Entry]
+
+    /// A PNG of `crop` (page units) at `scale` pixels per unit, on white.
+    nonisolated func png(crop: Rect, scale: Double) -> [UInt8]? {
+        let width = Int((crop.width * scale).rounded(.up)), height = Int((crop.height * scale).rounded(.up))
+        guard width > 0, height > 0, let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        // Page units, y down, as the canvas draws them.
+        ctx.translateBy(x: 0, y: CGFloat(height))
+        ctx.scaleBy(x: scale, y: -scale)
+        ctx.translateBy(x: -crop.x, y: -crop.y)
+        for entry in entries { RenderedPage.draw(entry.item, clip: entry.clip, in: ctx) }
+        guard let image = ctx.makeImage() else { return nil }
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return [UInt8](data as Data)
     }
 }
 

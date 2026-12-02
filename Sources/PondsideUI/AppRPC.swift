@@ -20,6 +20,14 @@ final class AppRPC {
             if method == "document.ask" { return try await AppRPC.shared.ask(params) }
             if method == "app.documents" { return await AppRPC.shared.documents() }
             if method == "document.applyEdit" { return try await AppRPC.shared.applyEdit(params) }
+            if method == "document.pageImage" {
+                let task = try await MainActor.run {
+                    try AppRPC.shared.controller(params).pageImageTask(
+                        page: params["page"]?.int.map { $0 - 1 }, system: params["system"]?.int.map { $0 - 1 },
+                        dpi: min(max(params["dpi"]?.number ?? 200, 50), 400))
+                }
+                return await task.value
+            }
             if method == "document.context" || method == "document.patchContext" {
                 return try await AppRPC.shared.context(method, params)
             }

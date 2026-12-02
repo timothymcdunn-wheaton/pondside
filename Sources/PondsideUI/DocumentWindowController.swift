@@ -4419,6 +4419,45 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         return task
     }
 
+    /// `document.pageImage`: pictures of what the canvas shows. The region
+    /// (a page, a system of it, or else the request's or the current marked
+    /// section) and each page's items inside it are taken on the main thread,
+    /// which only filters prepared items; drawing and PNG encoding happen in
+    /// the background, so the window and a lens being typed in never wait.
+    func pageImageTask(page: Int?, system: Int?, dpi: Double) throws -> Task<JSONValue, Never> {
+        let pages = canvas.pages.map(\.page)
+        let crops: [PageImageRegion.Crop]
+        if let page {
+            crops = [try PageImageRegion.crop(page: page, system: system, pages: pages)]
+        } else if let section = agentBaseline?.section ?? canvas.graphicSectionSelection {
+            crops = Array(PageImageRegion.crops(section: section, pages: pages).prefix(4))
+        } else {
+            throw RPCSocketServer.MethodError("Nothing is marked: pass page (and system) to choose what to look at")
+        }
+        guard !crops.isEmpty else { throw RPCSocketServer.MethodError("The marked section isn't on the engraved pages") }
+        let shots = crops.map { crop in
+            (crop, canvas.pages[crop.page].snapshot(visible: crop.rect),
+             PageImageRegion.scale(for: crop.rect, page: pages[crop.page], dpi: dpi, maxPixels: 2000))
+        }
+        let status: String
+        switch score.status {
+        case .clean: status = "current"
+        case .compiling: status = "engraving: this is the engraving before the latest change"
+        default: status = "the latest engraving failed or has errors: this is the last good one"
+        }
+        return Task.detached(priority: .userInitiated) {
+            let images = shots.compactMap { crop, snapshot, scale -> JSONValue? in
+                guard let png = snapshot.png(crop: crop.rect, scale: scale) else { return nil }
+                return ["page": .number(Double(crop.page + 1)),
+                        "system": crop.system.map { .number(Double($0 + 1)) } ?? .null,
+                        "rect": .array([.number(crop.rect.x), .number(crop.rect.y),
+                                        .number(crop.rect.width), .number(crop.rect.height)]),
+                        "png": .string(Data(png).base64EncodedString())]
+            }
+            return ["engraving": .string(status), "images": .array(images)]
+        }
+    }
+
     nonisolated private static func verificationJSON(_ report: GraphicVerification.Report,
                                                      change: GraphicVerification.PageChange?) -> JSONValue? {
         // An override in the wrong context, or a value the drawing ignores,

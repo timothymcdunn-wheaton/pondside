@@ -40,7 +40,7 @@ final class MCPTests: XCTestCase {
         XCTAssertEqual(names.first, "edit")
         for t in ["check", "query", "render", "cues", "lexicon_check", "score_context", "lexicon_search", "lexicon_entry",
                   "graphic_preview", "graphic_insert", "lexicon_propose", "patch_context", "patch_doc", "patch_note",
-                  "patch_check", "sc_lexicon_search", "sc_lexicon_entry", "sc_lexicon_add"] {
+                  "patch_check", "sc_lexicon_search", "sc_lexicon_entry", "sc_lexicon_add", "page_image"] {
             XCTAssertTrue(names.contains(t), t)
         }
 

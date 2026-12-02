@@ -164,7 +164,8 @@ final class PatchAgentTests: XCTestCase {
         XCTAssertEqual(trimmed["selected_cues"]?.array?.first?["cue"]?["name"]?.string, "8")
         let patch = try await tools(MCPServer(project: dir, role: .patch))
         XCTAssertTrue(patch.contains("patch_context") && patch.contains("patch_note") && patch.contains("edit") && patch.contains("sc_lexicon_entry"))
-        XCTAssertFalse(patch.contains("graphic_insert") || patch.contains("check") || patch.contains("lexicon_propose"))
+        XCTAssertFalse(patch.contains("graphic_insert") || patch.contains("check") || patch.contains("lexicon_propose") || patch.contains("page_image"))
+        XCTAssertTrue(graphics.contains("page_image"))
         // The app renders the mix when a request ends; agents don't (MCPServer+AudioChecks.swift).
         XCTAssertTrue(all.contains("mix"))
         XCTAssertFalse(graphics.contains("mix") || patch.contains("mix"))
