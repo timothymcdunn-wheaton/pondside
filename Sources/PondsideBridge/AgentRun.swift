@@ -566,7 +566,10 @@ public struct AgentRun: Sendable {
             For structural changes, use read_source with root to list current score files, then file/from_line/to_line to read missing shared definitions, voice wrappers and layout anchors (follow next_line). Use edit_files for structural changes across files; otherwise one atomic MCP edit per file, with from_line/to_line for every hunk (all ranges refer to \
             the same pre-edit snapshot; inserted lines do not renumber other hunks). No native Edit/Write. \
             The reply includes the engraving, new_diagnostics and vector verification; repair a no-op or \
-            outside change before responding. No renders, images or shell.
+            outside change before responding. verification.last_edit.changed_page false means your edit \
+            left the page identical: earlier numbers had no effect either, so find why (wrong context, \
+            ignored property) instead of repeating it with bigger values, and never report it as moved. \
+            No renders, images or shell.
             \(rules)
             \(atAGlance) Reply in one short line with the numbers (old → new); claim the outside is \
             unchanged only when verification proves it.
@@ -605,6 +608,8 @@ public struct AgentRun: Sendable {
         \(rules)
         Final reply: one short line saying what changed, with the numbers, e.g. "Swell taller: peak 1.06 → 2.1."
         Say the rest is untouched only when verification has outside_unchanged true and crossing_changed 0.
+        If verification.last_edit.changed_page is false, the edit changed nothing on the page: find why \
+        (an override in the wrong context, a property that is ignored) and fix it; don't report a change.
         More requests may follow in this conversation, each with the selection at that moment; \
         "it", "that" and "again" refer to earlier ones.
 

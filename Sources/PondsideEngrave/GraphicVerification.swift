@@ -126,6 +126,26 @@ public enum GraphicVerification {
             changedCrossing: changedCrossing)
     }
 
+    /// Vector elements added and removed anywhere, page by page (links
+    /// ignored). Both zero means the two engravings look the same: an edit
+    /// between them had no visible effect.
+    public struct PageChange: Sendable, Equatable {
+        public let added: Int
+        public let removed: Int
+        public var unchanged: Bool { added == 0 && removed == 0 }
+    }
+
+    public static func pageChange(before: [EngravedPage], after: [EngravedPage]) -> PageChange {
+        var added = 0, removed = 0
+        for page in 0..<max(before.count, after.count) {
+            let d = multisetDifference(before: visuals(in: before, page: page) { _ in true },
+                                       after: visuals(in: after, page: page) { _ in true })
+            added += d.added
+            removed += d.removed
+        }
+        return PageChange(added: added, removed: removed)
+    }
+
     private struct Visual: Hashable {
         let content: Graphic.Content
         let bounds: Rect

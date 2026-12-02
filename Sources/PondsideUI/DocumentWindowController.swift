@@ -127,6 +127,11 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
         var pages: [EngravedPage]
         var section: GraphicSection
         var diagnostics: Set<String>
+        /// The engraving before the latest one of changed source, and the
+        /// source that latest one engraved: whether the agent's last edit
+        /// changed the page at all.
+        var previousPages: [EngravedPage]
+        var engravedTexts: [String?]
     }
     private var agentBaseline: AgentBaseline?
     /// The single undo action that puts the agent's change back; it follows
@@ -3617,6 +3622,13 @@ extension DocumentWindowController: ScoreDocumentDelegate {
 
     func documentDidEngrave(_ document: ScoreDocument) {
         let first = canvas.pages.isEmpty
+        // An engraving of new source during a request: keep the one before
+        // it, so the edit's reply can say whether the page changed at all.
+        let texts = score.files.map(\.engravedText)
+        if agentBaseline != nil, agentBaseline?.engravedTexts != texts {
+            agentBaseline?.previousPages = canvas.pages.map(\.page)
+            agentBaseline?.engravedTexts = texts
+        }
         canvas.setPages(score.pages)
         refreshScoreAnnotations()
         prepareMomentMap()
@@ -4381,6 +4393,16 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         guard let agentBaseline else { return nil }
         let report = GraphicVerification.compare(before: agentBaseline.pages, after: canvas.pages.map(\.page),
                                                  section: agentBaseline.section)
+        // Whether the latest edit changed the page anywhere: an override in the
+        // wrong context, or a value the drawing ignores, engraves byte for byte
+        // the same, and repeating it with bigger numbers changes nothing.
+        let change = GraphicVerification.pageChange(before: agentBaseline.previousPages, after: canvas.pages.map(\.page))
+        let engraved: Bool
+        if case .clean = score.status { engraved = true } else { engraved = false }
+        let lastEdit: JSONValue = !engraved ? .null : change.unchanged
+            ? ["changed_page": false,
+               "note": "The latest edit changed nothing on the page: the engraving is identical to the one before it. Bigger values will not help; find out why it has no effect (e.g. an \\override in the wrong context: a grob made by a Staff-level engraver needs Staff.Grob; a property the grob's stencil ignores; a later override or tweak that wins) before trying again, and do not report a change."]
+            : ["changed_page": true, "added": .number(Double(change.added)), "removed": .number(Double(change.removed))]
         let systems = report.systems.map { s in
             JSONValue.object(["page": .number(Double(s.page + 1)), "ordinal": .number(Double(s.ordinal + 1)),
                               "before": .number(Double(s.before)), "after": .number(Double(s.after)),
@@ -4401,6 +4423,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
                             "removed_pages": .number(Double(report.outsideRemovedPages))],
                 "crossing_changed": .number(Double(report.changedCrossing)),
                 "systems": .array(systems),
+                "last_edit": lastEdit,
                 "method": .string("vector elements against the request's original engraving; source links ignored; boundary-crossing changes are inconclusive")]
     }
 
@@ -6291,7 +6314,9 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
             let diagnostics = Set(score.files.flatMap { file in
                 file.diagnostics.map { Self.agentDiagnosticKey($0, file: file) }
             })
-            agentBaseline = AgentBaseline(pages: canvas.pages.map(\.page), section: section, diagnostics: diagnostics)
+            let pages = canvas.pages.map(\.page)
+            agentBaseline = AgentBaseline(pages: pages, section: section, diagnostics: diagnostics,
+                                          previousPages: pages, engravedTexts: score.files.map(\.engravedText))
         } else {
             agentBaseline = nil
         }
