@@ -1,17 +1,98 @@
+<div align="center">
+
 # Pondside
 
-A native macOS notation environment on the LilyPond engine. The score is a
-plain `.ly` file: diffable, git-versionable, and editable by any tool or
-agent with no API at all. Pondside watches it, engraves it, and links every
-glyph back to the characters that produced it.
+**A native macOS notation environment built on the LilyPond engine.**
 
-> Zero lock-in: Pondside stores nothing but your LilyPond source. Stop using
-> it tomorrow and you lose nothing.
+[![Latest release](https://img.shields.io/github/v/release/twmcdunn/pondside?include_prereleases&label=release)](https://github.com/twmcdunn/pondside/releases/latest)
+![macOS 14+](https://img.shields.io/badge/macOS-14%2B-blue)
+![LilyPond 2.26](https://img.shields.io/badge/LilyPond-2.26-green)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-lightgrey)](LICENSE)
 
-The full plan, the schemas, and the parts of the brief I'd change are in
-**[docs/DESIGN.md](docs/DESIGN.md)**.
+[Install](#install) · [Features](#features) · [CLI](#cli) · [Build from source](#build) · [Design](docs/DESIGN.md) · [API](docs/API.md)
 
-## Status
+</div>
+
+---
+
+The score is a plain `.ly` file: diffable, git-versionable, and editable by
+any tool or agent with no API at all. Pondside watches it, engraves it, and
+links every glyph back to the characters that produced it.
+
+> [!NOTE]
+> **Zero lock-in.** Pondside stores nothing but your LilyPond source. Stop
+> using it tomorrow and you lose nothing.
+
+## Install
+
+### Requirements
+
+| | |
+|---|---|
+| **macOS** | 14 Sonoma or later |
+| **Mac** | Apple silicon (arm64) |
+
+### 1. Download
+
+Get **`Pondside-<version>-arm64.pkg`** from the
+[latest release](https://github.com/twmcdunn/pondside/releases/latest).
+
+### 2. Allow the installer to open
+
+The installer is not notarized by Apple, so the first time you open it macOS
+blocks it with *"Pondside-….pkg" Not Opened*. This is expected:
+
+1. Double-click the `.pkg` and click **Done** on the warning.
+2. Open **System Settings → Privacy & Security**.
+3. Scroll to the **Security** section. Beside *"Pondside-….pkg" was blocked
+   to protect your Mac*, click **Open Anyway**.
+4. Confirm with **Open Anyway** again and enter your password or use Touch ID.
+
+> [!TIP]
+> You only do this once per download. The app the installer puts in
+> Applications opens normally afterwards, with no further prompt.
+
+### 3. Run the installer
+
+Click through the installer. It always installs:
+
+- **Pondside** in `/Applications`
+- **LilyPond 2.26**, the engraver Pondside is tested with
+- a headless **SuperCollider** engine for live-electronics scores
+
+The **Customize** page lets you choose the optional components:
+
+| Component | Default | Notes |
+|---|---|---|
+| Command-line tool | ✅ | Links `pondside` (CLI and MCP server) into `/usr/local/bin` |
+| FluidSynth + General MIDI SoundFont | ✅ | Audio mockups when MuseScore is not installed (~35 MB) |
+| SuperCollider with its IDE | ✅ unless already installed | Downloaded from the SuperCollider project during install (~240 MB) |
+| MuseScore Studio | ☐ | Higher-quality mockups with Muse Sounds (~200 MB download) |
+| Claude Code / opencode | ☐ | Coding agents for Pondside's agent features, installed into your home folder |
+
+Downloaded components are checked against pinned SHA-256 checksums and their
+developers' code signatures. A failed download never fails the installation.
+
+### 4. Open a score
+
+Launch Pondside from Applications and open any `.ly` file, or from a
+terminal:
+
+```sh
+open -a Pondside path/to/score.ly
+pondside doctor        # lists every LilyPond found, with its version
+```
+
+### Uninstalling
+
+Run [`scripts/uninstall.sh`](scripts/uninstall.sh) from a clone of this repository:
+
+```sh
+scripts/uninstall.sh          # dry run: lists what would be removed
+scripts/uninstall.sh --yes    # removes Pondside; your scores and History are kept
+```
+
+## Features
 
 Editing, multi-file scores, the interface, instant feedback (warm daemon, provisional marks, the Notation Lens,
 the render cache), Engraving Settings, cue timing for SuperCollider, the CLI, MCP server and socket, and the
@@ -108,18 +189,9 @@ Keys are LilyPond wherever LilyPond has an answer.
 | `⌘J` | switch between score and source |
 | `⌘⇧]` `⌘⇧[` | next / previous file |
 
-## Install
-
-Download `Pondside-<version>-arm64.pkg` and double-click it. The first
-time, macOS refuses to open it because it is not notarized: open
-**System Settings → Privacy & Security**, click **Open Anyway** beside the
-Pondside message, and confirm. The installer then puts Pondside in
-Applications with LilyPond, FluidSynth and a SoundFont. Its
-**Customize** page has checkboxes for the command-line tool, FluidSynth,
-SuperCollider and MuseScore Studio; the last two are downloaded from their
-projects during installation. Pondside opens without a further prompt.
-
 ## Build
+
+To build from source instead of installing:
 
 Requires Swift 6 (Xcode 16+) and macOS 14+ on Apple Silicon for the app.
 The portable modules and the CLI also build on Linux.
