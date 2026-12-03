@@ -11,7 +11,7 @@ import PondsideBridge
         var data: [String: Data] = [:]
         for (index, card) in timeline.cards.enumerated() {
             let page = pages[card.page], band = card.band
-            let bands = EngravedPage.systems(of: page.staves)
+            let bands = page.systems
             let ordinal = bands.firstIndex(of: band)!
             let lower = ordinal == 0 ? max(page.viewBox.y, band.lowerBound - 12) : (bands[ordinal - 1].upperBound + band.lowerBound) / 2
             let upper = ordinal + 1 == bands.count ? min(page.viewBox.maxY, band.upperBound + 12) : (band.upperBound + bands[ordinal + 1].lowerBound) / 2

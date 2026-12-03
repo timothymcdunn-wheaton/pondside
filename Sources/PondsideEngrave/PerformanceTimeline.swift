@@ -15,9 +15,6 @@ public struct PerformanceTimeline: Sendable {
     public var entries: [Entry]
 
     public init(log: TimingLog, pages: [EngravedPage]) {
-        let cards = pages.enumerated().flatMap { index, page in
-            EngravedPage.systems(of: page.staves).map { Card(page: index, band: $0) }
-        }
         var cueLog = log
         for i in cueLog.rows.indices {
             // Cues over tacet/graphical passages anchor the same physical
@@ -27,6 +24,13 @@ public struct PerformanceTimeline: Sendable {
             }
         }
         let track = PlayheadTrack(log: cueLog, pages: pages)
+        // Systems as the playhead groups them (a start delimiter spans an
+        // electronics staff only a graphic draws), on the pages that hold
+        // timed music: a cover, notes or legend page has none.
+        let timed = Set(track.stops.map(\.position.page))
+        let cards = pages.enumerated().flatMap { index, page in
+            timed.contains(index) ? page.systems.map { Card(page: index, band: $0) } : []
+        }
         var entries: [Entry] = []
         for stop in track.stops {
             let middle = (stop.position.top + stop.position.bottom) / 2
