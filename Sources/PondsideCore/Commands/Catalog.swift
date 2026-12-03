@@ -309,5 +309,7 @@ public enum CommandCatalog {
                     category: "Help", shortcut: KeyStroke(",", .command)),
         CommandSpec("help.about", "About Pondside", "Version, and why you can leave any time", category: "Help",
                     chords: ["ha"]),
+        CommandSpec("help.checkUpdates", "Check for Updates…", "Look for a newer Pondside; one click installs it and restarts",
+                    category: "Help", chords: ["hu"]),
     ]
 }

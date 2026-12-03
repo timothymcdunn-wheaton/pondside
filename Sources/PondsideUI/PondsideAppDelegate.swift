@@ -49,6 +49,7 @@ final class PondsideAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         for path in args { self.open(URL(fileURLWithPath: path)) }
         NSApp.activate(ignoringOtherApps: true)
         if controllers.isEmpty && !openedFromLaunch { openDocument(nil) }
+        Updater.shared.checkOnLaunch()
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -237,7 +238,7 @@ final class PondsideAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
             attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.labelColor])
         NSApp.orderFrontStandardAboutPanel(options: [
             .applicationName: "Pondside",
-            .applicationVersion: "0.1 (M1)",
+            .applicationVersion: Updater.currentVersion ?? "development build",
             .credits: credits,
         ])
     }
@@ -269,6 +270,7 @@ final class PondsideAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
             guard let url = try? Discoveries.ensureGlobal() else { NSSound.beep(); return }
             NSWorkspace.shared.open(url)
         case "help.settings": SettingsWindowController.shared.show()
+        case "help.checkUpdates": Updater.shared.checkNow()
         default: NSSound.beep()
         }
     }
@@ -307,6 +309,7 @@ final class PondsideAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
 
         submenu("Pondside", [
             command("help.about"),
+            command("help.checkUpdates"),
             .separator(),
             command("help.settings"),
             .separator(),

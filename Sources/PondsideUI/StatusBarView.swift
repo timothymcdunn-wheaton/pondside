@@ -34,6 +34,8 @@ final class StatusBarView: NSView {
     var onStopAgent: () -> Void = {}
     /// Collapses the button while hidden, so the hints don't leave a gap for it.
     private lazy var stopCollapsed = stopButton.widthAnchor.constraint(equalToConstant: 0)
+    /// Pondside's own update, when there is one (`Updater`).
+    private let updateBadge = UpdateBadge(frame: .zero)
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -108,7 +110,7 @@ final class StatusBarView: NSView {
         errorControls.isHidden = true
         errorsCollapsed.isActive = true
 
-        for v in [separator, dot, errorControls, statusLabel, stopButton, hintsLabel, rightLabel] as [NSView] { addSubview(v) }
+        for v in [separator, dot, errorControls, statusLabel, stopButton, hintsLabel, updateBadge, rightLabel] as [NSView] { addSubview(v) }
         NSLayoutConstraint.activate([
             separator.topAnchor.constraint(equalTo: topAnchor),
             separator.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -131,7 +133,10 @@ final class StatusBarView: NSView {
 
             hintsLabel.leadingAnchor.constraint(equalTo: stopButton.trailingAnchor, constant: 18),
             hintsLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
-            hintsLabel.trailingAnchor.constraint(lessThanOrEqualTo: rightLabel.leadingAnchor, constant: -16),
+            hintsLabel.trailingAnchor.constraint(lessThanOrEqualTo: updateBadge.leadingAnchor, constant: -12),
+
+            updateBadge.trailingAnchor.constraint(equalTo: rightLabel.leadingAnchor, constant: -14),
+            updateBadge.centerYAnchor.constraint(equalTo: centerYAnchor),
 
             rightLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
             rightLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -142,7 +147,7 @@ final class StatusBarView: NSView {
             v.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: 1).isActive = true
             v.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor).isActive = true
         }
-        rightLabel.leadingAnchor.constraint(greaterThanOrEqualTo: stopButton.trailingAnchor, constant: 18).isActive = true
+        updateBadge.leadingAnchor.constraint(greaterThanOrEqualTo: stopButton.trailingAnchor, constant: 18).isActive = true
         rightLabel.setContentCompressionResistancePriority(.defaultLow + 2, for: .horizontal)
         rightLabel.lineBreakMode = .byTruncatingHead
     }

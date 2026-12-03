@@ -4,6 +4,9 @@
 set -eu
 cd "$(dirname "$0")/.."
 config="${1:-release}"
+# The app's version, which the updater compares with the latest release's
+# tag (v<version>): bump VERSION before building a release.
+app_version="${PONDSIDE_VERSION:-$(tr -d ' \n' < VERSION)}"
 
 # swift-sheet-music needs Swift 6.2+; Xcode 16 and the Command Line Tools
 # ship 6.0. Prefer a swiftly toolchain even in a shell opened before swiftly
@@ -65,7 +68,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleExecutable</key><string>Pondside</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
-  <key>CFBundleShortVersionString</key><string>0.1</string>
+  <key>CFBundleShortVersionString</key><string>$app_version</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSArchitecturePriority</key><array><string>arm64</string></array>
