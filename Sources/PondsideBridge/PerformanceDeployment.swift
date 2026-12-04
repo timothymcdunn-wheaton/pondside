@@ -136,7 +136,7 @@ public enum PerformanceDeployment {
     }
     /// Copy only patch sources/data, raster-free system PDFs and the exact
     /// no-Qt runtime supplied to Pondside. Sounds become separate release assets.
-    public static func prepare(project: URL, patch: URL, manifest: Manifest, systems: [String: Data], playerSource: URL, headlessApp: URL, destination: URL, swift: String, playerExecutable: URL? = nil,
+    public static func prepare(project: URL, patch: URL, manifest: Manifest, systems: [String: Data], playerSource: URL, headlessApp: URL, destination: URL, swift: String, playerExecutable: URL? = nil, icon: URL? = nil,
                                extensionRoots: [URL] = PerformanceExtensions.roots()) throws -> Prepared {
         let project = project.resolvingSymlinksInPath().standardizedFileURL
         let patch = patch.resolvingSymlinksInPath().standardizedFileURL
@@ -221,8 +221,11 @@ public enum PerformanceDeployment {
         let inventory = ["resources.zip": try zipSounds(patchFolder.appendingPathComponent("resources"), to: assets.appendingPathComponent("resources.zip")),
                          "sounds.zip": try zipSounds(PatchContract.sharedSounds, to: assets.appendingPathComponent("sounds.zip"), selecting: sharedSoundSelection(patch: patch))]
         try encoder.encode(inventory).write(to: resources.appendingPathComponent("sound-inventory.json"))
+        // The player's icon: Pondside's, recoloured for performance.
+        if let icon { try fm.copyItem(at: icon, to: resources.appendingPathComponent("AppIcon.icns")) }
         let tag = "v" + ISO8601DateFormatter().string(from: Date()).filter { $0.isNumber }
-        let info: [String: Any] = ["CFBundleExecutable": name, "CFBundleIdentifier": "org.pondside.performance." + name.lowercased().replacingOccurrences(of: "_", with: "-"), "CFBundleName": manifest.title, "CFBundlePackageType": "APPL", "CFBundleShortVersionString": "1.0", "CFBundleVersion": String(tag.dropFirst()), "LSMinimumSystemVersion": "14.0", "NSMicrophoneUsageDescription": "The live SuperCollider patch uses audio input for performance.", "NSHighResolutionCapable": true]
+        var info: [String: Any] = ["CFBundleExecutable": name, "CFBundleIdentifier": "org.pondside.performance." + name.lowercased().replacingOccurrences(of: "_", with: "-"), "CFBundleName": manifest.title, "CFBundlePackageType": "APPL", "CFBundleShortVersionString": "1.0", "CFBundleVersion": String(tag.dropFirst()), "LSMinimumSystemVersion": "14.0", "NSMicrophoneUsageDescription": "The live SuperCollider patch uses audio input for performance.", "NSHighResolutionCapable": true]
+        if icon != nil { info["CFBundleIconFile"] = "AppIcon" }
         let infoData = try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
         try infoData.write(to: contents.appendingPathComponent("Info.plist"))
         try infoData.write(to: destination.appendingPathComponent("Info.plist"))

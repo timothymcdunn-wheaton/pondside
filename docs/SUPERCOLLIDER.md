@@ -629,7 +629,9 @@ respective MCP roles and receive the full contract reference.
 SuperCollider → Deploy Patch asks for a new public GitHub repository name.
 Preparation builds a small AppKit app
 using the same headless SuperCollider runtime as Pondside, vector score
-system cards and derived cue timing. It prepares the app and separate
+system cards and derived cue timing; its icon is Pondside's recoloured with a
+play badge (`icons/PlayerIcon.png`, shipped as
+`Sources/PondsideUI/Performance/PlayerIcon.icns`). It prepares the app and separate
 `resources.zip` / `sounds.zip` release archives locally for review. The
 review offers Publish Release, Run Locally and Keep Local. Builds are saved
 under `~/Library/Application Support/Pondside/Deployments`; Deploy Patch
@@ -660,8 +662,9 @@ own folder (`SC3plugins/DEINDUGens`). Classes, plugins and licences are
 copied to the app's `Extensions` (not help, examples or supernova builds),
 so they are in the published sources too. The player compiles only its
 class library and these, and starts scsynth with `ugenPluginsPath` set to
-its built-in plugins and these: the tested versions always run, and the
-performer's own extensions can't clash. A class reached only by name at
+its built-in plugins and these (the built-in ones alone when it bundles
+none): the tested versions always run, and the performer's own extensions
+can't clash. A class reached only by name at
 run time (`\JPverb.asClass`) is not found; mention the class in the patch.
 
 On every launch, the player checks its bundled sound inventory against
@@ -673,9 +676,14 @@ can restore them from its adjacent sound archives; a downloaded app fetches
 only the required archives from the latest GitHub release. Healthy files
 are left untouched. No first-run flag can conceal a deleted sound. The first cue starts
 the on-screen elapsed timer. Space / Right Arrow advances cues; Left Arrow
-returns to the previous cue. A large square shows only the cue number.
-Two adjacent systems remain visible, following the current cue and its
-elapsed score time, capped at the next manually triggered cue.
+returns to the previous cue. The window uses Pondside's Theme (copied into
+the player as `Palette`, since it builds alone): a chrome header with the
+cue number on a solid accent tile, the clock, a status dot (amber while
+preparing, accent when ready, red on failure), the title and "Cue n of
+m" over a hairline progress track. Two adjacent systems remain visible on
+off-white cards, ink unaltered, following the current cue and its elapsed
+score time, capped at the next manually triggered cue; an accent rule marks
+the sounding one.
 
 Each release also serves performers without a Mac. `<Name>-patch.zip`
 holds the project files the app runs (the patch, its dependencies, the

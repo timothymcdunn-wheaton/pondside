@@ -12,11 +12,35 @@ struct Manifest: Codable {
     var systems: [System]
 }
 
+/// Pondside's palette (PondsideUI/Theme.swift), copied because the player
+/// builds alone: near-black chrome, one accent, hairlines, the score's ink
+/// never recoloured.
+enum Palette {
+    static let background = NSColor(srgbRed: 0.071, green: 0.075, blue: 0.082, alpha: 1)
+    static let chrome = NSColor(srgbRed: 0.098, green: 0.102, blue: 0.114, alpha: 1)
+    static let separator = NSColor(white: 1, alpha: 0.08)
+    static let text = NSColor(white: 0.87, alpha: 1)
+    static let secondaryText = NSColor(white: 0.58, alpha: 1)
+    static let accent = NSColor(srgbRed: 0.40, green: 0.76, blue: 0.71, alpha: 1)
+    static let warning = NSColor(srgbRed: 0.92, green: 0.74, blue: 0.38, alpha: 1)
+    static let error = NSColor(srgbRed: 0.93, green: 0.43, blue: 0.41, alpha: 1)
+    /// A shade off white so the page doesn't glow on the dark stage.
+    static let paper = NSColor(white: 0.93, alpha: 1)
+}
+
 @MainActor final class PerformanceView: NSView {
+    enum State { case preparing, ready, failed }
     var systems: [NSImage] = [] { didSet { needsDisplay = true } }
+    /// Which of `systems` is sounding now (the other is the next).
+    var currentSystem = 0 { didSet { needsDisplay = true } }
     var cue = 0 { didSet { setAccessibilityValue("Cue \(cue)"); needsDisplay = true } }
+    /// Cues triggered so far, of `cueCount`.
+    var cuePosition = 0 { didSet { needsDisplay = true } }
+    var cueCount = 0 { didSet { needsDisplay = true } }
     var elapsed: TimeInterval = 0 { didSet { needsDisplay = true } }
+    var title = "" { didSet { needsDisplay = true } }
     var message = "Preparing sounds…" { didSet { needsDisplay = true } }
+    var state = State.preparing { didSet { needsDisplay = true } }
     var onKey: ((UInt16) -> Void)?
     override var acceptsFirstResponder: Bool { true }
     override var isFlipped: Bool { true }
@@ -31,26 +55,66 @@ struct Manifest: Codable {
         if [UInt16(49), 123, 124].contains(event.keyCode) { onKey?(event.keyCode) }
         else { super.keyDown(with: event) }
     }
+    static let headerHeight: CGFloat = 96
     override func draw(_ dirtyRect: NSRect) {
-        NSColor(calibratedWhite: 0.105, alpha: 1).setFill(); bounds.fill()
-        let badge = NSRect(x: 24, y: 16, width: 68, height: 68)
-        NSColor.controlAccentColor.setFill()
-        NSBezierPath(roundedRect: badge, xRadius: 12, yRadius: 12).fill()
-        let number = NSAttributedString(string: String(cue), attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 36, weight: .semibold), .foregroundColor: NSColor.white])
+        Palette.background.setFill(); bounds.fill()
+        let inset: CGFloat = 28
+        // Header: solid chrome over a hairline.
+        let header = NSRect(x: 0, y: 0, width: bounds.width, height: Self.headerHeight)
+        Palette.chrome.setFill(); header.fill()
+        Palette.separator.setFill(); NSRect(x: 0, y: header.maxY - 1, width: bounds.width, height: 1).fill()
+
+        // The cue number: a solid accent tile, dark digits, legible from the stand.
+        let badge = NSRect(x: inset, y: 16, width: 64, height: 64)
+        Palette.accent.setFill()
+        NSBezierPath(roundedRect: badge, xRadius: 10, yRadius: 10).fill()
+        let digits = cuePosition == 0 ? "–" : String(cue)
+        let size: CGFloat = digits.count > 2 ? 26 : 34
+        let number = NSAttributedString(string: digits, attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: .semibold), .foregroundColor: Palette.background])
         number.draw(at: NSPoint(x: badge.midX - number.size().width / 2, y: badge.midY - number.size().height / 2))
+
+        // Clock and status.
+        let left = badge.maxX + 20
         let clock = String(format: "%02d:%02d", Int(elapsed) / 60, Int(elapsed) % 60)
-        NSAttributedString(string: clock, attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 28, weight: .regular), .foregroundColor: NSColor.white]).draw(at: NSPoint(x: 112, y: 26))
-        NSAttributedString(string: message, attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.lightGray]).draw(at: NSPoint(x: 112, y: 63))
+        NSAttributedString(string: clock, attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 30, weight: .light), .foregroundColor: Palette.text]).draw(at: NSPoint(x: left, y: 14))
+        let dotColor = state == .ready ? Palette.accent : state == .failed ? Palette.error : Palette.warning
+        dotColor.setFill()
+        NSBezierPath(ovalIn: NSRect(x: left + 1, y: 63, width: 7, height: 7)).fill()
+        NSAttributedString(string: message, attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: Palette.secondaryText]).draw(at: NSPoint(x: left + 15, y: 58))
+
+        // Title and cue count, trailing.
+        let right = bounds.width - inset
+        let name = NSAttributedString(string: title, attributes: [.font: NSFont.systemFont(ofSize: 15, weight: .medium), .foregroundColor: Palette.text])
+        name.draw(at: NSPoint(x: max(left + 180, right - name.size().width), y: 22))
+        if cueCount > 0 {
+            let count = NSAttributedString(string: "Cue \(cuePosition) of \(cueCount)", attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular), .foregroundColor: Palette.secondaryText])
+            count.draw(at: NSPoint(x: right - count.size().width, y: 58))
+        }
+        // Progress through the cues: a hairline track along the header's foot.
+        if cueCount > 0 {
+            let track = NSRect(x: 0, y: header.maxY - 2, width: bounds.width, height: 2)
+            Palette.accent.setFill()
+            NSRect(x: 0, y: track.minY, width: track.width * CGFloat(cuePosition) / CGFloat(cueCount), height: track.height).fill()
+        }
+
         guard !systems.isEmpty else { return }
-        let available = NSRect(x: 24, y: 106, width: bounds.width - 48, height: bounds.height - 130)
-        let gap: CGFloat = 16
+        let available = NSRect(x: inset + 12, y: header.maxY + 24, width: bounds.width - 2 * (inset + 12), height: bounds.height - header.maxY - 48)
+        let gap: CGFloat = 20
         let ratios = systems.map { $0.size.height / max(1, $0.size.width) }
         let width = min(available.width, (available.height - gap * CGFloat(systems.count - 1)) / ratios.reduce(0, +))
         var y = available.minY
         for (i, image) in systems.enumerated() {
             let rect = NSRect(x: available.midX - width / 2, y: y, width: width, height: width * ratios[i])
-            NSColor(calibratedWhite: 0.94, alpha: 1).setFill(); rect.fill()
-            image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 0.94, respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high])
+            NSGraphicsContext.saveGraphicsState()
+            let card = NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6)
+            Palette.paper.setFill(); card.fill(); card.addClip()
+            image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high])
+            NSGraphicsContext.restoreGraphicsState()
+            // The sounding system carries an accent rule at its leading edge.
+            if i == currentSystem && cuePosition > 0 {
+                Palette.accent.setFill()
+                NSBezierPath(roundedRect: NSRect(x: rect.minX - 12, y: rect.minY, width: 3, height: rect.height), xRadius: 1.5, yRadius: 1.5).fill()
+            }
             y += rect.height + gap
         }
     }
@@ -90,6 +154,8 @@ struct Manifest: Codable {
             window.minSize = NSSize(width: 700, height: 500)
             window.contentView = view
             window.appearance = NSAppearance(named: .darkAqua)
+            window.backgroundColor = Palette.background
+            view.title = manifest.title; view.cueCount = manifest.cues.count
             window.center(); window.makeKeyAndOrderFront(nil); window.makeFirstResponder(view)
             view.onKey = { [weak self] key in self?.trigger(previous: key == 123) }
             showSystems(at: 0)
@@ -104,7 +170,7 @@ struct Manifest: Codable {
         } catch { fail(error.localizedDescription) }
     }
     func fail(_ message: String) {
-        view.message = message
+        view.message = message; view.state = .failed
         let alert = NSAlert(); alert.messageText = "The performance patch could not start"; alert.informativeText = message
         if let window { alert.beginSheetModal(for: window) } else { alert.runModal() }
     }
@@ -197,7 +263,7 @@ struct Manifest: Codable {
         }
         p.terminationHandler = { [weak self] process in
             let status = process.terminationStatus
-            Task { @MainActor in self?.ready = false; self?.view.message = "Audio engine stopped (\(status))" }
+            Task { @MainActor in self?.ready = false; self?.view.state = .failed; self?.view.message = "Audio engine stopped (\(status))" }
         }
         process = p; input = stdin.fileHandleForWriting
         try p.run()
@@ -214,17 +280,16 @@ struct Manifest: Codable {
             initialized = true
             let patch = work.appendingPathComponent(manifest.patch).path
             let literal = patch.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-            // With extensions in the app, scsynth loads its own plugins and theirs only.
-            var plugins = ""
-            if FileManager.default.fileExists(atPath: extensions.path) {
-                let builtIn = resources.appendingPathComponent("SuperCollider.app/Contents/Resources/plugins")
-                func sc(_ url: URL) -> String { "\"" + url.path.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\"" }
-                plugins = " s.options.ugenPluginsPath = [\(sc(builtIn)), \(sc(extensions))];"
-            }
+            // scsynth loads its built-in plugins and the app's extensions only,
+            // never the performer's own Extensions (its default search).
+            func sc(_ url: URL) -> String { "\"" + url.path.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\"" }
+            var pluginPaths = [resources.appendingPathComponent("SuperCollider.app/Contents/Resources/plugins")]
+            if FileManager.default.fileExists(atPath: extensions.path) { pluginPaths.append(extensions) }
+            let plugins = " s.options.ugenPluginsPath = [\(pluginPaths.map(sc).joined(separator: ", "))];"
             send("s = Server(\\pondsidePerformance, NetAddr(\"127.0.0.1\", \(serverPort))); Server.default = s;\(plugins) ~pondsideMode = \\live; \"\(literal)\".load;")
         }
         if output.contains("PONDSIDE_PREPARED") {
-            ready = true; view.message = "Space / → next cue     ← previous cue"
+            ready = true; view.state = .ready; view.message = "Space or → next cue  ·  ← previous cue"
             output = ""
         }
         if output.count > 4000 { output = String(output.suffix(4000)) }
@@ -239,7 +304,7 @@ struct Manifest: Codable {
             let name = cue.name.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
             send("~triggerCue.(\"\(name)\");")
         } else { send("~triggerCue.();") }
-        current = next; cueDate = Date(); view.cue = Int(cue.name) ?? next + 1
+        current = next; cueDate = Date(); view.cue = Int(cue.name) ?? next + 1; view.cuePosition = next + 1
         if started == nil {
             started = Date()
             timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
@@ -259,6 +324,7 @@ struct Manifest: Codable {
     func showSystems(at time: Double) {
         let last = manifest.systems.lastIndex { $0.seconds <= time } ?? 0
         let first = min(last, max(0, manifest.systems.count - 2))
+        view.currentSystem = last - first
         guard first != imageIndex else { return }; imageIndex = first
         view.systems = manifest.systems.dropFirst(first).prefix(2).compactMap { NSImage(contentsOf: resources.appendingPathComponent($0.file)) }
     }

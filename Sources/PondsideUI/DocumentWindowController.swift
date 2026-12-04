@@ -8213,9 +8213,10 @@ extension DocumentWindowController {
                     guard let playerSource = Bundle.module.url(forResource: "Player.swift", withExtension: "txt", subdirectory: "Performance") else { throw PatchContract.Failure("Performance player source is missing") }
                     let bundledPlayer = Bundle.main.resourceURL?.appendingPathComponent("PerformancePlayer")
                     let playerExecutable = bundledPlayer.flatMap { FileManager.default.isExecutableFile(atPath: $0.path) ? $0 : nil }
+                    let icon = Bundle.module.url(forResource: "PlayerIcon", withExtension: "icns", subdirectory: "Performance")
                     let prepared = try await Task.detached {
                         let manifest = PerformanceDeployment.Manifest(title: title, repository: "unpublished/" + repositoryName, patch: relativePatch, sheet: sheet, systems: systems)
-                        return try PerformanceDeployment.prepare(project: project, patch: patch, manifest: manifest, systems: data, playerSource: playerSource, headlessApp: runtime, destination: destination, swift: compiler, playerExecutable: playerExecutable)
+                        return try PerformanceDeployment.prepare(project: project, patch: patch, manifest: manifest, systems: data, playerSource: playerSource, headlessApp: runtime, destination: destination, swift: compiler, playerExecutable: playerExecutable, icon: icon)
                     }.value
                     self.reviewDeployment(prepared)
                 } catch { self.statusBar.flash("Deployment: \(error)") }
