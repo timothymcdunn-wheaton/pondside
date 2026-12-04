@@ -62,6 +62,8 @@ final class ScoreSetupModel: ObservableObject {
     var onEditLegend: (String, String?, String?) -> Void = { _, _, _ in }
     var onShowFrontMatter: (FrontMatter.Section?) -> Void = { _ in }
     var onArrangeLegend: (Bool) -> Void = { _ in }
+    /// Draw Cover Image…: the agent sheet, begun on the cover.
+    var onCoverImage: () -> Void = {}
 
     /// The staves' names, for the cover's instrumentation line.
     var instrumentation: String {
@@ -289,6 +291,15 @@ private struct CoverPage: View {
                 Text("A page of its own before the score, laid out from these fields. Title, subtitle, composer and dedication also head the score’s first page.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            if model.sections.contains(.cover) {
+                Section {
+                    Button { model.onCoverImage() } label: { Label("Draw Cover Image…", systemImage: "sparkles") }
+                        .help("Describe an image in your own words; the agent draws it on the cover (␣ f c)")
+                } footer: {
+                    Text("Describe it in words; the agent draws it in LilyPond, and ⌘Z takes it back.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
             if let address = model.performanceDownload {
                 Section("Performance App") {
                     Toggle(model.performanceOtherPlatforms == nil ? "Print download link on the cover" : "Print download links on the cover", isOn: Binding(get: { model.printsPerformanceDownload }, set: { model.onPerformanceDownload($0) }))
@@ -456,7 +467,7 @@ private struct LegendPage: View {
                     Toggle("Arrange on Page", isOn: Binding(get: { model.arrangingLegend }, set: { model.onArrangeLegend($0) }))
                         .help("Drag the table, its column edges and row gaps on the page; drag an example's edges to crop it, its corner to scale it")
                 } footer: {
-                    Text("On the page: drag to move or resize, ⌘ while dragging turns snapping off, ⌥ scales every example, ⎋ ends.")
+                    Text("On the page: ✥ the table, ⇹ column edges, ↕ row gaps, ⇤⇥ an example's edges crop it, ⤡ its corner scales it (⌥ all), ⌘ no snapping, ⎋ ends.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section {

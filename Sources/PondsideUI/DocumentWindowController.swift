@@ -86,6 +86,7 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
 
     private var generalAgentSheet: GeneralAgentSheet?
     private var deploymentRunning = false
+    private var deploymentSheet: PerformanceDeploymentSheet?
     /// The agent conversation for requests from the lens, kept between them.
     private var requestSession: AgentSession?
     private var requestRunning = false
@@ -107,6 +108,9 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
     private var patchIdle: Task<Void, Never>?
     /// Whether a legend page filled the view at the last scroll.
     private var legendWasInView = false
+    private var coverWasInView = false
+    /// The front matter the cover check last read (the hint bar reads it often).
+    private var coverCheckedText: String?
     /// After a request changed the score, the work badge and the pulsing dot
     /// stay until an engraving that started after the agent's last write has
     /// finished, so the user sees the change land, not the old pages.
@@ -412,8 +416,10 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
                                                queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                let now = self.canvas.legendInView
-                if now != self.legendWasInView { self.legendWasInView = now; self.updateHints() }
+                let now = self.canvas.legendInView, cover = self.canvas.coverInView
+                if now != self.legendWasInView || cover != self.coverWasInView {
+                    self.legendWasInView = now; self.coverWasInView = cover; self.updateHints()
+                }
             }
         }
         // The empty pane's "engraving" animation floats over the clip view.
@@ -2881,8 +2887,19 @@ final class DocumentWindowController: NSWindowController, NSWindowDelegate {
             hints.insert(Hint("⌥←┆→", ""), at: 0)
         }
         if case .errors = score.status { hints.insert(Hint("Next Error", "in the status bar jumps to the source"), at: 0) }
-        if canvas.legendInView || activeFile.url.lastPathComponent == FrontMatter.fileName {
-            hints.insert(Hint("␣ f a", "arrange legend", "file.arrangeLegend"), at: 0)
+        if let text = frontMatterFile?.text, text != coverCheckedText {
+            coverCheckedText = text
+            canvas.coverPage = FrontMatter(text).sections.contains(.cover) ? 0 : nil
+        } else if frontMatterFile == nil { canvas.coverPage = nil; coverCheckedText = nil }
+        if canvas.legendArranging {
+            // Icons for what each part of the legend does under a drag.
+            hints = [Hint("✥", "table"), Hint("⇹", "column edge"), Hint("↕", "row gap"),
+                     Hint("⇤⇥", "crop example"), Hint("⤡", "scale · ⌥ all"), Hint("⌘", "no snap"), Hint("⎋", "done", "file.arrangeLegend")]
+        } else if canvas.legendInView || activeFile.url.lastPathComponent == FrontMatter.fileName {
+            hints.insert(Hint("␣ f a", "✥ drag the legend", "file.arrangeLegend"), at: 0)
+        }
+        if !canvas.legendArranging, canvas.coverInView {
+            hints.insert(Hint("␣ f c", "✨ cover image", "file.coverImage"), at: 0)
         }
         statusBar.setHints(hints + [Hint("⌘/", "all actions", "help.context")])
     }
@@ -3829,6 +3846,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         case "file.engravingSettings": showEngravingSettings()
         case "file.scoreSetup": showScoreSetup()
         case "file.arrangeLegend": arrangeLegend(!canvas.legendArranging)
+        case "file.coverImage": showGeneralAgentRequest(coverImage: true)
         case "file.lilypond": showLilyPondPicker()
         case "view.play": togglePlayback()
         case "view.playMix": togglePlayback(electronics: true)
@@ -5748,7 +5766,9 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
 
     /// The request line for the selection: a graphic's own lens, or the
     /// notation lens's other side (⇥ from the lens, ⇥ back).
-    private func showGeneralAgentRequest() {
+    /// `coverImage`: File › Draw Cover Image… opens it on the cover's file
+    /// with the request begun.
+    private func showGeneralAgentRequest(coverImage: Bool = false) {
         guard let window, !requestRunning, agentHandle == nil else { return }
         let sheet = generalAgentSheet ?? GeneralAgentSheet()
         generalAgentSheet = sheet
@@ -5772,10 +5792,30 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
                 fields["patch"] = .string(patch.path)
                 fields["contract"] = .string(PatchContract.notice)
                 self.runPatchRequest(request, agent: agent, patch: patch, context: .object(fields), general: true)
+            case .both:
+                // The score first (its engraving gives the patch new cue
+                // times), then the patch, told what the score's agent did.
+                guard let patch = self.score.patchURL else { self.statusBar.flash("Open the SuperCollider pane to create the performance patch first"); return }
+                let scoreRequest = request + "\n\n(Make the LilyPond side of this request only. The patch's agent makes the SuperCollider side next; end your reply with what changed that the patch must follow: cue names, timing, collections.)"
+                self.runRequest(scoreRequest, agent: agent, context: .object(fields), target: .project) { [weak self] scoreReply, scoreChanged in
+                    guard let self else { return }
+                    var patchFields = fields
+                    patchFields["patch"] = .string(patch.path)
+                    patchFields["contract"] = .string(PatchContract.notice)
+                    patchFields["score_agent_reply"] = .string(scoreReply)
+                    let patchRequest = request + "\n\n(The score's agent has already made the LilyPond side; its reply is score_agent_reply in the context. Make the SuperCollider side so the patch matches the score as it now is.)"
+                    self.runPatchRequest(patchRequest, agent: agent, patch: patch, context: .object(patchFields), general: true, mergeUndo: scoreChanged)
+                }
             }
         }
+        if coverImage, frontMatterFile.map({ FrontMatter($0.text).sections.contains(.cover) }) != true {
+            statusBar.flash("Turn on the cover page first: Score Setup (⌘⇧U) › Cover Page")
+            return
+        }
         sheet.present(on: window, root: score.url.deletingLastPathComponent(), scores: score.files.map(\.url),
-            patches: SuperColliderPane.scdFiles(near: score.url), target: window.firstResponder === scPane?.editor ? .patch : .score)
+            patches: SuperColliderPane.scdFiles(near: score.url), target: coverImage ? .score : window.firstResponder === scPane?.editor ? .patch : .score,
+            file: coverImage ? frontMatterFile?.url : nil,
+            request: coverImage ? "Draw a cover image on the cover page (front-matter.ily, %% ---- cover): " : "")
     }
 
     /// What a graphics request is about, taken on the main thread without
@@ -6232,7 +6272,9 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
 
     /// The patch agent carries out a request in the background; the mix
     /// re-renders when it is done, and ⌘Z puts the patch back.
-    private func runPatchRequest(_ request: String, agent: AgentRun, patch: URL, context: JSONValue, general: Bool = false) {
+    /// `mergeUndo`: this request follows the score's agent in an Ask Agent
+    /// “Both” request, so one ⌘Z restores the score and the patch together.
+    private func runPatchRequest(_ request: String, agent: AgentRun, patch: URL, context: JSONValue, general: Bool = false, mergeUndo: Bool = false) {
         var agent = agent
         agent.model = agent.harness == .opencode ? Self.opencodeModel : nil
         let log = AgentLog.Run(kind: .patch)
@@ -6243,7 +6285,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
             // once): this one waits its turn, with the context it was asked in.
             log.log("queued", "Another agent is still working: waiting its turn", level: .info)
             queueAgentRequest(request) { [weak self] in
-                self?.runPatchRequest(request, agent: agent, patch: patch, context: context, general: general)
+                self?.runPatchRequest(request, agent: agent, patch: patch, context: context, general: general, mergeUndo: mergeUndo)
             }
             return
         }
@@ -6302,8 +6344,15 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
                 log.log("files", "The patch agent changed score files too: " + strays.map(\.lastPathComponent).sorted().joined(separator: ", "), level: .warning)
             }
             if !changed.isEmpty {
-                self.agentUndo = snapshot.filter { changed.contains($0.key) }
-                self.agentAfter = now.filter { changed.contains($0.key) }
+                let before = snapshot.filter { changed.contains($0.key) }
+                let after = now.filter { changed.contains($0.key) }
+                if mergeUndo, let earlier = self.agentUndo {
+                    self.agentUndo = earlier.merging(before) { first, _ in first }
+                    self.agentAfter = self.agentAfter.merging(after) { _, latest in latest }
+                } else {
+                    self.agentUndo = before
+                    self.agentAfter = after
+                }
                 self.registerAgentUndo(on: self.activeFile.undoManager)
             }
             let line = outcome.summary.split(separator: "\n").first.map(String.init) ?? ""
@@ -6406,8 +6455,11 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
     /// The agent carries out a request about the selection in the
     /// background; the status bar shows what it is doing, and ␣ e z undoes
     /// its change.
+    /// `then`: runs with the agent's reply, and whether it changed files,
+    /// once it finished without a failure and the score shows its change
+    /// (Ask Agent's “Both”).
     private func runRequest(_ request: String, agent: AgentRun, context: JSONValue,
-                            target: AgentRun.RequestTarget) {
+                            target: AgentRun.RequestTarget, then follow: ((String, Bool) -> Void)? = nil) {
         var agent = agent
         agent.model = agent.harness == .opencode ? Self.opencodeModel : nil
         let log = AgentLog.Run(kind: .graphics)
@@ -6416,7 +6468,7 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
         guard agentHandle == nil, !requestRunning else {
             log.log("queued", "Another agent is still working: waiting its turn", level: .info)
             queueAgentRequest(request) { [weak self] in
-                self?.runRequest(request, agent: agent, context: context, target: target)
+                self?.runRequest(request, agent: agent, context: context, target: target, then: follow)
             }
             return
         }
@@ -6532,7 +6584,8 @@ extension DocumentWindowController: CommandResponder, NSMenuItemValidation {
                     self.dropQueuedRequests(because: "the agent's provider had a problem")
                     return
                 }
-                defer { self.runNextQueuedRequest() }
+                defer { if follow == nil || outcome.failed { self.runNextQueuedRequest() } }
+                if let follow, !outcome.failed { follow(outcome.summary, changed) }
                 // A run that edited the score and then failed (a dropped
                 // connection on its last reply) still changed the music.
                 self.statusBar.flash(outcome.failed
@@ -7928,6 +7981,7 @@ extension DocumentWindowController {
             self?.editFrontMatter(name: "Edit Legend") { $0.edits(legend: id, title: title, text: text) }
         }
         model.onArrangeLegend = { [weak self] on in self?.arrangeLegend(on) }
+        model.onCoverImage = { [weak self] in self?.showGeneralAgentRequest(coverImage: true) }
         model.onShowFrontMatter = { [weak self] section in
             guard let self else { return }
             if section == .cover {
@@ -8006,8 +8060,7 @@ extension DocumentWindowController {
         canvas.revealLegend()
         updateHints()
         window?.makeFirstResponder(canvas)
-        statusBar.flash("Arranging the legend: drag the table, a column edge or a row gap; an example's edges crop it, "
-                        + "its corner scales it (⌥ all). ⌘ while dragging: no snapping. ⎋ done")
+        statusBar.flash("Arranging the legend: drag on the page (the hints show what each part does) · ⎋ done")
     }
 
     /// Writes a finished legend drag as one undoable edit.
@@ -8168,137 +8221,81 @@ extension DocumentWindowController {
 }
 
 extension DocumentWindowController {
-    private func deployPatch(forceNew: Bool = false) {
+    /// Deploy Patch (␣ s p): one sheet from choosing a build to its result
+    /// (`PerformanceDeploymentSheet`).
+    private func deployPatch() {
         guard !deploymentRunning else { statusBar.flash("A performance app deployment is already running"); return }
-        if hasPendingNoteInput { afterNoteInput { [weak self] in self?.deployPatch(forceNew: forceNew) }; return }
-        if !forceNew {
-            let builds = PerformanceDeployment.savedBuilds(for: score.url.deletingLastPathComponent())
-            if !builds.isEmpty { chooseSavedDeployment(builds); return }
-        }
-        guard let window, window.attachedSheet == nil, let patch = score.patchURL, let sheet = score.cueSheet, let log = score.timingLog else {
+        if hasPendingNoteInput { afterNoteInput { [weak self] in self?.deployPatch() }; return }
+        guard let window, window.attachedSheet == nil else { return }
+        let project = score.url.deletingLastPathComponent()
+        let builds = PerformanceDeployment.savedBuilds(for: project)
+        guard !builds.isEmpty || (score.patchURL != nil && score.cueSheet != nil && score.timingLog != nil) else {
             statusBar.flash("Create a patch and engrave the score before deploying")
             return
         }
-        let alert = NSAlert()
-        alert.messageText = "Deploy performance patch"
-        alert.informativeText = "Name the repository for this performance app. Pondside saves a local build you can test before publishing. Publish Release creates a public repository containing the patch, score and sound archives; GitHub sign-in opens in your browser when needed."
-        let name = NSTextField(string: score.url.deletingPathExtension().lastPathComponent + "-performance")
-        name.placeholderString = "Repository name"
-        name.frame = NSRect(x: 0, y: 0, width: 360, height: 26)
-        name.setAccessibilityLabel("New public GitHub repository name")
-        alert.accessoryView = name
-        alert.addButton(withTitle: "Prepare App")
-        alert.addButton(withTitle: "Cancel")
-        alert.beginSheetModal(for: window) { [weak self] response in
-            guard response == .alertFirstButtonReturn, let self else { return }
-            let repositoryName = name.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard PerformanceDeployment.validRepository("owner/" + repositoryName) else { self.statusBar.flash("Use letters, numbers, periods, hyphens or underscores for the repository name"); return }
-            self.deploymentRunning = true
-            Task { @MainActor in
-                defer { self.deploymentRunning = false }
-                self.statusBar.flash("Preparing performance app…")
-                do {
-                    let (systems, data) = try PerformanceScoreExport.systems(pages: self.score.pages, log: log)
-                    let project = self.score.url.deletingLastPathComponent()
-                    let home = FileManager.default.homeDirectoryForCurrentUser
-                    let localSC = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent(".build/installer/sc-headless/SuperCollider.app")
-                    let bundledSC = URL(fileURLWithPath: SuperColliderToolchain.bundled).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-                    let runtime = [bundledSC, localSC].first { SuperColliderToolchain.isHeadless($0.appendingPathComponent("Contents/MacOS/sclang").path) }
-                    guard let runtime else { throw PatchContract.Failure("Install Pondside's headless SuperCollider runtime before deploying.") }
-                    let swiftc = home.appendingPathComponent(".swiftly/bin/swiftc").path
-                    let compiler = FileManager.default.isExecutableFile(atPath: swiftc) ? swiftc : "/usr/bin/swiftc"
-                    let destination = try PerformanceDeployment.nextBuild(for: project)
-                    let relativePatch = String(patch.path.dropFirst(project.path.count + 1))
-                    let title = self.score.url.deletingPathExtension().lastPathComponent
-                    guard let playerSource = Bundle.module.url(forResource: "Player.swift", withExtension: "txt", subdirectory: "Performance") else { throw PatchContract.Failure("Performance player source is missing") }
-                    let bundledPlayer = Bundle.main.resourceURL?.appendingPathComponent("PerformancePlayer")
-                    let playerExecutable = bundledPlayer.flatMap { FileManager.default.isExecutableFile(atPath: $0.path) ? $0 : nil }
-                    let icon = Bundle.module.url(forResource: "PlayerIcon", withExtension: "icns", subdirectory: "Performance")
-                    let prepared = try await Task.detached {
-                        let manifest = PerformanceDeployment.Manifest(title: title, repository: "unpublished/" + repositoryName, patch: relativePatch, sheet: sheet, systems: systems)
-                        return try PerformanceDeployment.prepare(project: project, patch: patch, manifest: manifest, systems: data, playerSource: playerSource, headlessApp: runtime, destination: destination, swift: compiler, playerExecutable: playerExecutable, icon: icon)
-                    }.value
-                    self.reviewDeployment(prepared)
-                } catch { self.statusBar.flash("Deployment: \(error)") }
-            }
+        let sheet = PerformanceDeploymentSheet()
+        deploymentSheet = sheet
+        sheet.savedBuilds = { PerformanceDeployment.savedBuilds(for: project) }
+        sheet.onClose = { [weak self] in self?.deploymentSheet = nil }
+        sheet.prepare = { [weak self] repositoryName, progress in
+            guard let self else { throw CancellationError() }
+            return try await self.prepareDeployment(repositoryName, progress: progress)
         }
-    }
-    private func chooseSavedDeployment(_ builds: [PerformanceDeployment.Prepared]) {
-        guard let window, window.attachedSheet == nil else { return }
-        let alert = NSAlert()
-        alert.messageText = "Continue a saved performance build?"
-        alert.informativeText = "Test or publish a saved build as it is, or prepare a new build with the current score and patch."
-        let choices = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 400, height: 28))
-        choices.setAccessibilityLabel("Saved performance builds")
-        for build in builds {
-            let name = build.repository.split(separator: "/").last.map(String.init) ?? build.repository
-            choices.addItem(withTitle: name + " · " + build.tag + (PerformanceDeployment.publishedURL(build) == nil ? " · local" : " · published"))
+        sheet.publish = { [weak self] prepared, panel, progress in
+            guard let self else { throw CancellationError() }
+            return try await self.publishDeployment(prepared, on: panel, progress: progress)
         }
-        alert.accessoryView = choices
-        alert.addButton(withTitle: "Review Saved Build")
-        alert.addButton(withTitle: "New Build")
-        alert.addButton(withTitle: "Cancel")
-        alert.beginSheetModal(for: window) { [weak self] response in
-            DispatchQueue.main.async {
-                guard let self else { return }
-                if response == .alertFirstButtonReturn, builds.indices.contains(choices.indexOfSelectedItem) { self.reviewDeployment(builds[choices.indexOfSelectedItem]) }
-                else if response == .alertSecondButtonReturn { self.deployPatch(forceNew: true) }
-            }
+        sheet.present(on: window, defaultName: score.url.deletingPathExtension().lastPathComponent + "-performance")
+    }
+
+    private func prepareDeployment(_ repositoryName: String, progress: @escaping @MainActor (String) -> Void) async throws -> PerformanceDeployment.Prepared {
+        guard let patch = score.patchURL, let sheet = score.cueSheet, let log = score.timingLog else {
+            throw PatchContract.Failure("Create a patch and engrave the score before deploying.")
         }
+        deploymentRunning = true
+        defer { deploymentRunning = false }
+        progress("Exporting the score’s systems…")
+        // Let the sheet draw the stage before the export takes the main thread.
+        await Task.yield()
+        let (systems, data) = try PerformanceScoreExport.systems(pages: score.pages, log: log)
+        let project = score.url.deletingLastPathComponent()
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let localSC = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent(".build/installer/sc-headless/SuperCollider.app")
+        let bundledSC = URL(fileURLWithPath: SuperColliderToolchain.bundled).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let runtime = [bundledSC, localSC].first { SuperColliderToolchain.isHeadless($0.appendingPathComponent("Contents/MacOS/sclang").path) }
+        guard let runtime else { throw PatchContract.Failure("Install Pondside's headless SuperCollider runtime before deploying.") }
+        let swiftc = home.appendingPathComponent(".swiftly/bin/swiftc").path
+        let compiler = FileManager.default.isExecutableFile(atPath: swiftc) ? swiftc : "/usr/bin/swiftc"
+        let destination = try PerformanceDeployment.nextBuild(for: project)
+        let relativePatch = String(patch.path.dropFirst(project.path.count + 1))
+        let title = score.url.deletingPathExtension().lastPathComponent
+        guard let playerSource = Bundle.module.url(forResource: "Player.swift", withExtension: "txt", subdirectory: "Performance") else { throw PatchContract.Failure("Performance player source is missing") }
+        let bundledPlayer = Bundle.main.resourceURL?.appendingPathComponent("PerformancePlayer")
+        let playerExecutable = bundledPlayer.flatMap { FileManager.default.isExecutableFile(atPath: $0.path) ? $0 : nil }
+        let icon = Bundle.module.url(forResource: "PlayerIcon", withExtension: "icns", subdirectory: "Performance")
+        let report: @Sendable (String) -> Void = { text in Task { @MainActor in progress(text) } }
+        return try await Task.detached {
+            let manifest = PerformanceDeployment.Manifest(title: title, repository: "unpublished/" + repositoryName, patch: relativePatch, sheet: sheet, systems: systems)
+            return try PerformanceDeployment.prepare(project: project, patch: patch, manifest: manifest, systems: data, playerSource: playerSource, headlessApp: runtime, destination: destination, swift: compiler, playerExecutable: playerExecutable, icon: icon, progress: report)
+        }.value
     }
-    @objc private func revealPreparedBuild(_ sender: NSButton) {
-        guard let path = sender.identifier?.rawValue else { return }
-        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
-    }
-    private func reviewDeployment(_ prepared: PerformanceDeployment.Prepared) {
-        guard let window else { return }
-        let published = PerformanceDeployment.publishedURL(prepared)
+
+    private func publishDeployment(_ prepared: PerformanceDeployment.Prepared, on panel: NSWindow, progress: @escaping @MainActor (String) -> Void) async throws -> PerformanceDeployment.Prepared {
+        deploymentRunning = true
+        defer { deploymentRunning = false }
         let name = prepared.repository.split(separator: "/").last.map(String.init) ?? prepared.repository
-        let alert = NSAlert()
-        alert.messageText = published == nil ? "Review performance app: " + name : "Performance app published"
-        let extensions = (prepared.extensions ?? []).isEmpty ? ""
-            : "\n\nSuperCollider extensions in the app: " + (prepared.extensions ?? []).joined(separator: ", ") + "."
-        alert.informativeText = "Test this saved build, or publish the app, score and required sounds to a new public GitHub repository, with the patch and a SuperCollider guide for Windows and Linux. Return through Deploy Patch to publish this same version later.\n\nNo installer is needed. Downloaded copies of this locally signed build may require approval in macOS Privacy & Security." + extensions
-        let reveal = NSButton(title: "Show Saved Build in Finder", target: self, action: #selector(revealPreparedBuild(_:)))
-        reveal.bezelStyle = .rounded
-        reveal.identifier = NSUserInterfaceItemIdentifier(prepared.folder.path)
-        reveal.frame = NSRect(x: 0, y: 0, width: 260, height: 28)
-        alert.accessoryView = reveal
-        alert.addButton(withTitle: published == nil ? "Publish Release" : "Open Release")
-        alert.addButton(withTitle: "Run Locally")
-        alert.addButton(withTitle: "Keep Local")
-        alert.beginSheetModal(for: window) { [weak self] response in
-            guard let self else { return }
-            if response == .alertSecondButtonReturn {
-                let configuration = NSWorkspace.OpenConfiguration()
-                configuration.createsNewApplicationInstance = true
-                NSWorkspace.shared.openApplication(at: prepared.app, configuration: configuration) { _, _ in }
-                return
-            }
-            guard response == .alertFirstButtonReturn else { return }
-            if published != nil {
-                if let url = URL(string: "https://github.com/" + prepared.repository + "/releases/tag/" + prepared.tag) { NSWorkspace.shared.open(url) }
-                return
-            }
-            self.deploymentRunning = true
-            Task { @MainActor in
-                defer { self.deploymentRunning = false }
-                self.statusBar.flash("Connecting to GitHub…")
-                do {
-                    let login = GitHubLogin()
-                    let user = try await login.authenticate(on: window)
-                    let prepared = try await Task.detached {
-                        try PerformanceDeployment.assignRepository(user + "/" + name, to: prepared)
-                    }.value
-                    self.statusBar.flash("Publishing performance app…")
-                    try await Task.detached { try PerformanceDeployment.publish(prepared, visibility: "public") }.value
-                    self.editFrontMatter(name: "Add Performance Download", creating: [.cover]) { $0.edits(performanceDownload: prepared.downloadURL, otherPlatforms: prepared.guideURL, enabled: true) }
-                    self.score.flushPendingSaves()
-                    self.statusBar.flash("Performance app released")
-                    if let url = URL(string: "https://github.com/" + prepared.repository + "/releases/tag/" + prepared.tag) { NSWorkspace.shared.open(url) }
-                } catch is CancellationError { self.statusBar.flash("Build saved locally; publish it whenever you’re ready") }
-                catch { self.statusBar.flash("Publish failed: \(error). The saved build is available through Deploy Patch.") }
-            }
-        }
+        progress("Connecting to GitHub…")
+        let user = try await GitHubLogin().authenticate(on: panel)
+        progress("Preparing the release for \(user)/\(name)…")
+        let prepared = try await Task.detached {
+            try PerformanceDeployment.assignRepository(user + "/" + name, to: prepared)
+        }.value
+        progress("Uploading the app, score and sounds…")
+        try await Task.detached { try PerformanceDeployment.publish(prepared, visibility: "public") }.value
+        progress("Adding the download to the score’s cover…")
+        editFrontMatter(name: "Add Performance Download", creating: [.cover]) { $0.edits(performanceDownload: prepared.downloadURL, otherPlatforms: prepared.guideURL, enabled: true) }
+        score.flushPendingSaves()
+        statusBar.flash("Performance app released")
+        return prepared
     }
 }

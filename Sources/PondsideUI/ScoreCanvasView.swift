@@ -404,18 +404,24 @@ final class ScoreCanvasView: NSView {
 
     /// A legend page fills most of what is on screen: the status bar then
     /// offers to arrange it.
-    var legendInView: Bool {
-        guard !legendPages.isEmpty else { return false }
+    var legendInView: Bool { mostlyInView(legendPages) }
+    /// The cover's page, when the score prints one (set by the window).
+    var coverPage: Int?
+    /// The cover fills most of what is on screen: the status bar offers a
+    /// cover image.
+    var coverInView: Bool { coverPage.map { mostlyInView([$0]) } ?? false }
+    private func mostlyInView(_ set: Set<Int>) -> Bool {
+        guard !set.isEmpty else { return false }
         let visible = self.visibleRect
         guard visible.height > 0 else { return false }
-        var legendArea: CGFloat = 0, all: CGFloat = 0
+        var area: CGFloat = 0, all: CGFloat = 0
         for (n, v) in pageViews.enumerated() {
             let r = v.frame.intersection(visible)
             guard !r.isNull else { continue }
             all += r.width * r.height
-            if legendPages.contains(n) { legendArea += r.width * r.height }
+            if set.contains(n) { area += r.width * r.height }
         }
-        return all > 0 && legendArea / all > 0.5
+        return all > 0 && area / all > 0.5
     }
     /// The layout and each row's example options, as the file has them now.
     var legendValues: () -> (FrontMatter.LegendLayout, [FrontMatter.ExampleLayout]) = { (.init(), []) }

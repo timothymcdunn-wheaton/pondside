@@ -101,6 +101,7 @@ Score Setup (`⌘⇧U`) writes what these need, and an agent should write the sa
 
 - **Staff names** go in the staff's `\with`: `\new Staff \with { instrumentName = "Flute" shortInstrumentName = "Fl." midiInstrument = "flute" }`. The mockup plays `midiInstrument`, or guesses it from the name. A staff with no `\clef` in its music gets its clef in `\with` too (`\clef bass`). Scores are concert pitch: don't write `\transposition`.
 - **Cover, notes and legend** are `\bookpart`s in `front-matter.ily`, which the root includes just before its first `\score`. Each part starts at a `%% ---- cover` / `notes` / `legend` line. The cover prints the root's `\header` (`title`, `subtitle`, `composer`, `dedication`, `instrumentation`, `duration`, `year`), so change the words there, not in the cover. Notes are `\markuplist \pondside-paragraphs #'("…" "…")`.
+- **A cover image** (File › Draw Cover Image…, ␣ f c) is yours to draw in the cover's `\bookpart`: put a `\markup` (paths, `\draw-circle`, `\with-dimensions`, the graphics kit's helpers, or `\epsfile` for a file in the project) where the request places it, in or after the cover's `bookTitleMarkup`, and keep the page to one sheet. Check the cover page in the engraving.
 
 ## Spacing
 

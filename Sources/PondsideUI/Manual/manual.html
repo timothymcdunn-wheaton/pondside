@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pondside Manual</title>
+<style>
+  :root {
+    --bg: #121315; --chrome: #191a1d; --well: rgba(255,255,255,.06); --rule: rgba(255,255,255,.08);
+    --text: #dedede; --dim: #949494; --accent: #66c2b5; --warn: #ebbd61;
+    --body: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.6 var(--body); }
+  nav { position: fixed; top: 0; bottom: 0; left: 0; width: 236px; overflow-y: auto; background: var(--chrome);
+        border-right: 1px solid var(--rule); padding: 22px 0 40px; }
+  nav .brand { display: flex; gap: 10px; align-items: center; padding: 0 20px 16px; font-weight: 600; font-size: 15px; }
+  nav .brand span { color: var(--accent); font-size: 12px; font-weight: 500; display: block; }
+  nav input { margin: 0 16px 14px; width: calc(100% - 32px); padding: 6px 10px; border-radius: 7px; border: 1px solid var(--rule);
+              background: var(--well); color: var(--text); font: inherit; outline: none; }
+  nav input:focus { border-color: var(--accent); }
+  nav a { display: block; padding: 4px 20px; color: var(--dim); text-decoration: none; font-size: 13px; }
+  nav a:hover, nav a.here { color: var(--text); background: var(--well); }
+  nav a.here { box-shadow: inset 2px 0 0 var(--accent); }
+  main { margin-left: 236px; padding: 36px 56px 120px; max-width: 900px; }
+  h1 { font-size: 28px; margin: 0 0 4px; letter-spacing: -.01em; }
+  .lede { color: var(--dim); margin: 0 0 28px; font-size: 15px; }
+  h2 { font-size: 20px; margin: 48px 0 10px; padding-top: 18px; border-top: 1px solid var(--rule); }
+  h3 { font-size: 15px; margin: 26px 0 6px; }
+  p, li { color: var(--text); }
+  a { color: var(--accent); }
+  kbd { font: 12px var(--mono); color: var(--accent); background: var(--well); border: 1px solid var(--rule);
+        border-radius: 5px; padding: 1px 6px; white-space: nowrap; }
+  code { font: 12.5px var(--mono); background: var(--well); border-radius: 4px; padding: 1px 5px; }
+  pre { font: 12.5px/1.5 var(--mono); background: var(--well); border: 1px solid var(--rule); border-radius: 8px; padding: 12px 14px; overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; margin: 10px 0 16px; font-size: 13px; }
+  th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  th { color: var(--dim); font-weight: 500; }
+  .tip { border-left: 2px solid var(--accent); background: var(--well); padding: 8px 14px; border-radius: 0 8px 8px 0; margin: 14px 0; }
+  .tip.warn { border-color: var(--warn); }
+  .keys td:first-child { white-space: nowrap; width: 1%; }
+  .gloss { color: var(--dim); }
+  mark { background: rgba(102,194,181,.28); color: inherit; border-radius: 3px; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<nav id="toc">
+  <div class="brand"><div>Pondside<span>User Manual</span></div></div>
+  <input id="search" type="search" placeholder="Search the manual" aria-label="Search the manual">
+</nav>
+<main id="manual">
+
+<h1>Pondside</h1>
+<p class="lede">A LilyPond notation app for scores with live electronics. Your <code>.ly</code> files are the score:
+Pondside edits them in place, engraves them with LilyPond, plays them, and connects them to a SuperCollider patch.</p>
+
+<h2 id="start">Getting started</h2>
+<h3>Open or make a project</h3>
+<p>A <em>project</em> is a folder that holds a root score (<code>score.ly</code>) and everything it includes. Choose
+<b>File › New Project…</b> <kbd>⌘N</kbd> for a template, or <b>File › Open Project Root…</b> <kbd>⌘O</kbd> for a folder you already have.
+Nothing about the score is stored outside the folder: take it out of Pondside and it still engraves with plain LilyPond.</p>
+<h3>The window</h3>
+<p>The window is a set of panes you arrange: the <b>score</b>, the <b>LilyPond source</b>, the <b>SuperCollider</b> patch,
+a <b>terminal</b>, the <b>Lexicon</b>, the LilyPond log and the <b>agent log</b>. <kbd>⌘J</kbd> moves the keyboard to the next pane,
+<kbd>⌥C</kbd> folds the focused pane to its edge, and <b>Workspace</b> saves and restores arrangements.</p>
+<p>The <b>status bar</b> at the bottom shows the engraving state (a pulsing dot while LilyPond works) and
+<b>hints</b>: the keys that apply to what is selected now, in the accent colour. Keys you have used three times drop out,
+so the bar keeps teaching you something new.</p>
+<div class="tip">Lost? <kbd>⌘/</kbd> lists every action available here, <kbd>⌘K</kbd> finds any command by typing a few letters
+(“as” finds Add Slur), and holding <kbd>⇧</kbd> in the score for half a second shows the whole ⇧ layer.</div>
+
+<h2 id="keys-idea">How the keys work</h2>
+<p>Almost everything in the score is one key. A few rare commands live behind the <b>leader</b>, <kbd>␣</kbd> (Space):
+press Space, then a group letter (<kbd>f</kbd> file, <kbd>g</kbd> go, <kbd>e</kbd> edit, <kbd>w</kbd> workspace,
+<kbd>s</kbd> SuperCollider, <kbd>h</kbd> help), then the command's letter. The hint bar shows what each step offers.
+Menus show each command's key or chord in their shortcut column.</p>
+<p>⌥ shortcuts (<kbd>⌥C</kbd>, <kbd>⌥U</kbd>, <kbd>⌥H</kbd>…) work everywhere in the window, even in the source editor.</p>
+
+<h2 id="entry">Entering notes</h2>
+<ol>
+  <li><b>Click</b> a note, or an empty place on a staff, to put the selection there.</li>
+  <li>Type <kbd>a</kbd>–<kbd>g</kbd> to add a note after it, in the nearest octave; <kbd>r</kbd> adds a rest.</li>
+  <li>Durations: <kbd>1</kbd> <kbd>2</kbd> <kbd>4</kbd> <kbd>8</kbd> <kbd>16</kbd> <kbd>32</kbd> (<kbd>11</kbd> a breve) change the selection
+  or arm the next note; <kbd>.</kbd> toggles a dot.</li>
+  <li>Accidentals: <kbd>=</kbd> sharp, <kbd>-</kbd> flat, <kbd>0</kbd> natural.</li>
+  <li><kbd>↑</kbd> <kbd>↓</kbd> move a step, with <kbd>⇧</kbd> an octave, with <kbd>⌥</kbd> a semitone.</li>
+  <li><kbd>⎋</kbd> stops entering; ← → walk the score.</li>
+</ol>
+<p>Every edit shows at once as a faint <em>ghost</em> on the page; the next engraving replaces it. If LilyPond refuses a change,
+Pondside takes it back and says why in red.</p>
+<h3>Unmetered music</h3>
+<p><kbd>⌥U</kbd> toggles unmetered entry: the bar grows as you type, and <kbd>|</kbd> finishes it.</p>
+<h3>Selecting</h3>
+<p>Click selects; ⇧-click or ⇧← → widens; ⌘-click adds or removes single notes, cues and dynamics. Drag a rectangle to select
+the source it covers. <kbd>⌘C</kbd>, <kbd>⌘X</kbd>, <kbd>⌘V</kbd> copy, cut and paste notation; <kbd>⌫</kbd> deletes the selection,
+or a clicked slur, hairpin, articulation, dynamic, tempo, meter, key, cue or collection. Deleting notes never shifts the pitch or
+duration of anything else.</p>
+
+<h2 id="notation">Marks, lines and structure</h2>
+<p>Each mark key is a family: press it again for the next variant, and once more to remove it.</p>
+<table class="keys">
+  <tr><th>Key</th><th>Family</th></tr>
+  <tr><td><kbd>'</kbd></td><td>staccato → staccatissimo</td></tr>
+  <tr><td><kbd>"</kbd></td><td>tenuto → portato</td></tr>
+  <tr><td><kbd>v</kbd></td><td>accent → marcato</td></tr>
+  <tr><td><kbd>u</kbd></td><td>fermata → short → square → very long (rests too)</td></tr>
+  <tr><td><kbd>/</kbd></td><td>caesura</td></tr>
+  <tr><td><kbd>o</kbd></td><td>harmonic → open</td></tr>
+  <tr><td><kbd>+</kbd></td><td>stopped → snap pizzicato</td></tr>
+  <tr><td><kbd>n</kbd></td><td>down-bow → up-bow</td></tr>
+  <tr><td><kbd>w</kbd></td><td>trill → mordent → prall → turn</td></tr>
+  <tr><td><kbd>z</kbd></td><td>tremolo, 3 → 2 → 1 strokes</td></tr>
+  <tr><td><kbd>x</kbd></td><td>notehead: × → circled × → diamonds → triangles → slash → square → normal</td></tr>
+  <tr><td><kbd>l</kbd></td><td>l.v.; <kbd>⇧G</kbd> glissando; <kbd>⇧W</kbd> arpeggio</td></tr>
+</table>
+<p>Over several notes: <kbd>s</kbd> slur, <kbd>&lt;</kbd> <kbd>&gt;</kbd> hairpins, <kbd>t</kbd> tuplet, <kbd>[</kbd> <kbd>]</kbd> beam,
+<kbd>r</kbd> repeat the selection, <kbd>i</kbd> invert. <kbd>\</kbd> starts an expression: type dynamics and words
+(<code>\mf dolce</code>), <kbd>⇥</kbd> completes, <kbd>⏎</kbd> places it.</p>
+<p>The ⇧ layer opens what its letter names: <kbd>⇧C</kbd> clef, <kbd>⇧M</kbd> meter, <kbd>⇧K</kbd> key, <kbd>⇧T</kbd> tempo,
+<kbd>⇧X</kbd> text, <kbd>⇧N</kbd> add bar, <kbd>⇧E</kbd> edit in source, <kbd>⇧H</kbd> hide.</p>
+<h3>Contemporary notation</h3>
+<p><kbd>⇧B</kbd> aleatoric box around a gesture, <kbd>⇧A</kbd> heavy arrow (optionally “ord.” → “s.p.”), <kbd>⇧F</kbd> time field
+(a bracket with its duration in seconds), <kbd>⇧S</kbd> sync line through every staff. Feathered beams are in Add › Contemporary.</p>
+<h3>Hidden notation</h3>
+<p><kbd>⌥H</kbd> hides the selection on the page; it keeps its time and still plays. On screen, hidden notes and skips fade in grey
+under the pointer so you can still click them. Exports never show them.</p>
+<h3>Bars, breaks and layout</h3>
+<p>Add › Add Bar (<kbd>⇧N</kbd>) adds an empty bar in every staff; Edit › Delete Bar removes bars with their music.
+System and page breaks toggle before the selection. <b>File › Engraving Settings…</b> <kbd>⌘⇧E</kbd> holds score-wide settings:
+page, staff size, spacing, beaming, accidentals, bar lines and tuplets. Each control is one small edit to your files.</p>
+
+<h2 id="source">The LilyPond source</h2>
+<p>The source pane edits the score's files directly. A click in the score puts the source caret on that note and back.
+<b>Go › Go to Error</b> jumps to LilyPond's next error, <b>Go to File…</b> picks an included file,
+<b>Go to Line…</b> <kbd>⌥⌘L</kbd> jumps to a line. When LilyPond reports errors, the status bar's <b>Next Error</b> takes you there.</p>
+<p>Undo (<kbd>⌘Z</kbd>) is per file, and covers edits made in the score view as well as typing.</p>
+
+<h2 id="lens">The Notation Lens</h2>
+<p><kbd>⌘L</kbd> shows an instant engraving of the staff around the selection in a small popover above it, while LilyPond
+engraves the whole score in the background. It has three views on one bar: <b>Notation</b>, <b>Graphics</b> and
+<b>SuperCollider</b>; <kbd>⇥</kbd> moves between them. <kbd>⎋</kbd> closes it.</p>
+
+<h2 id="agents">Working with agents</h2>
+<p>Pondside drives an AI coding agent (Claude Code, opencode or Codex: choose it in <b>Settings</b> <kbd>⌘,</kbd>) through its own
+tools, so the agent sees exactly what you point at and edits your files the way Pondside does.
+Every agent change is one undo: <kbd>⌘Z</kbd> (or <kbd>␣ e z</kbd>) puts the files back. <kbd>⌘⌥.</kbd> stops the agent.</p>
+<h3>Asking about a place in the score</h3>
+<ul>
+  <li><b>Graphics:</b> <kbd>⌥</kbd>-drag across a staff marks a range and opens the <b>request line</b>. Describe what you want
+  (“grainy swell”, “a dense cloud thinning out”) and press <kbd>⏎</kbd>. The agent draws it with the graphics kit and the Lexicon.</li>
+  <li><b>Notes:</b> select notes, <kbd>⌘L</kbd>, then <kbd>⇥</kbd> to the request line, and ask for a notation change
+  (“staccato, up an octave, slur them”).</li>
+  <li><b>Electronics:</b> <kbd>⇥</kbd> again reaches the patch agent: “more reverb from this cue”. Or Edit › Ask the Patch Agent… <kbd>␣ e p</kbd>.</li>
+  <li><b>Code:</b> select lines in the SuperCollider pane and click the chip beside them.</li>
+</ul>
+<h3>Ask Agent… <kbd>⌘⇧A</kbd></h3>
+<p>A sheet for any request about the project or one file. Choose the side:</p>
+<ul>
+  <li><b>LilyPond</b>: the score's agent changes the <code>.ly</code> files.</li>
+  <li><b>SuperCollider</b>: the patch's agent changes the patch.</li>
+  <li><b>Both</b>: the score's agent makes the LilyPond change first; once it is engraved, the patch's agent follows it in
+  SuperCollider with the new cue times. One <kbd>⌘Z</kbd> undoes both.</li>
+</ul>
+<p>Requests made while an agent works wait in a queue and run in turn. The agent log (<kbd>⌘⌥A</kbd>) shows every request,
+tool call and error. Each agent keeps a conversation between requests; Edit › New Agent Conversation starts afresh.</p>
+<div class="tip">Agents record what they learn about LilyPond and SuperCollider in <b>Help › Agent Discoveries</b>
+and in <code>pondside-discoveries.md</code> beside the score, so the next request starts wiser.</div>
+
+<h2 id="setup">Score Setup: staves, cover, notes and legend</h2>
+<p><b>File › Score Setup…</b> <kbd>⌘⇧U</kbd> is a floating panel with four pages. Text fields write when you press Return
+or leave them; every change is an undoable edit.</p>
+<h3>Staves</h3>
+<p>Name each staff; a name that means an instrument (“Flute”, “Vc”) also sets its short name, MIDI sound and clef. Scores are
+in concert pitch.</p>
+<h3>Cover page</h3>
+<p>Turn on <b>Print a cover page</b> for a title page laid out from the score's <code>\header</code>: title, subtitle,
+composer, dedication, instrumentation (<b>From Staves</b> fills it), duration and year.</p>
+<p><b>Cover image ✨</b> Describe an image in your own words and the agent draws it on the cover: <b>File › Draw Cover Image…</b>
+<kbd>␣ f c</kbd>, the <b>Draw Cover Image…</b> button on the Cover Page, or the ✨ hint that appears while the cover fills the view.
+The Ask Agent sheet opens on the cover's file with the request begun; finish the sentence (“a pond at dusk, three
+ripples, ink-wash style”) and send it. <kbd>⌘Z</kbd> takes it back.</p>
+<h3>Notes</h3>
+<p>Performance notes as plain paragraphs; a blank line starts a new one.</p>
+<h3>Legend</h3>
+<p>The Legend page lists the special symbols your score uses; tick one to add a row with its name, meaning and an engraved
+example. <b>Add from the Score</b> adds everything the legend doesn't explain yet.</p>
+<h3>Arranging the legend on the page</h3>
+<p>Turn on <b>Arrange on Page</b> (or <b>File › Arrange Legend</b> <kbd>␣ f a</kbd>, also offered as <b>✥</b> in the hint bar whenever
+the legend fills the view). Handles appear on the legend's pages, and the hint bar shows what each part does:</p>
+<table class="keys">
+  <tr><th>Drag</th><th>What it changes</th></tr>
+  <tr><td><kbd>✥</kbd> the table</td><td>moves the whole legend</td></tr>
+  <tr><td><kbd>⇹</kbd> a column edge</td><td>the meaning column's left edge sets the example column's width; its right edge the text width</td></tr>
+  <tr><td><kbd>↕</kbd> a row gap</td><td>the space under every row</td></tr>
+  <tr><td><kbd>⇤⇥</kbd> an example's edge</td><td>crops that example</td></tr>
+  <tr><td><kbd>⤡</kbd> an example's corner</td><td>scales it; with <kbd>⌥</kbd>, every example</td></tr>
+</table>
+<p>Edges snap to the margins, the page's centre and other rows; hold <kbd>⌘</kbd> while dragging to turn snapping off.
+Each drop is one undoable edit. <kbd>⎋</kbd> ends arranging.</p>
+
+<h2 id="collections">Pitch collections and cues</h2>
+<p><b>Collections</b> are the chords and scales the electronics use, written on an electronics staff as stemless notes from one moment.
+<kbd>k</kbd> inserts one at the selection; type its pitches <kbd>a</kbd>–<kbd>g</kbd>; <kbd>⌥←</kbd> <kbd>⌥→</kbd> move it in time,
+<kbd>⌥⇧↑</kbd> <kbd>⌥⇧↓</kbd> to another staff; <kbd>r</kbd> repeats it, <kbd>i</kbd> inverts it.</p>
+<p><b>Cues</b> are the numbered boxes that fire the electronics. <kbd>q</kbd> places the next cue where the selected music starts,
+renumbering later cues and the patch's handlers together. Click a cue to select it; <kbd>⌫</kbd> deletes it. <b>Go › Go to Cue…</b>
+jumps to one.</p>
+
+<h2 id="playback">Listening</h2>
+<ul>
+  <li><b>Play from Here</b> <kbd>⌘⇧P</kbd> plays the <em>mockup</em>: the instruments, rendered from the score's MIDI at its real tempo.</li>
+  <li><b>Play with Electronics</b> <kbd>⌘⌥P</kbd> plays the <em>mix</em>: the mockup with the patch rendered against it, every cue on time.</li>
+  <li>Either again, or <kbd>⎋</kbd>, stops. A playhead follows the music; <b>Follow Playback</b> <kbd>⌥⌘F</kbd> keeps it in view.</li>
+  <li><b>Hear Selected Notes</b> plays each note as you select it.</li>
+</ul>
+<p>The mockup and mix re-render by themselves after each engraving that changes the sound. Export them from the File menu as WAV or MP3.</p>
+
+<h2 id="supercollider">The SuperCollider patch</h2>
+<p>Each score can have a patch, <code>patch/score.scd</code>: your SuperCollider code plus a handler per cue
+(<code>~cue[\cue12] = { … }</code>). Pondside keeps the handlers in step with the score's cues and keeps the engine
+(<code>patch/dependencies/pondside.scd</code>) current. <b>File › Make Patch Pondside-Ready…</b> <kbd>␣ f m</kbd> brings in a patch written elsewhere.</p>
+<p>In the SuperCollider pane: <kbd>⌘↩</kbd> evaluates the block or selection, <kbd>⇧↩</kbd> a line, <kbd>⌘.</kbd> stops all sound,
+and <b>Boot Server</b> starts the server. <b>Look Up in Help</b> shows SuperCollider's help for the word at the caret.</p>
+<p>In the patch, <code>~mode = \mockup</code> plays the cues against the mockup on their own; <code>\live</code> listens to the
+microphone and waits for you to fire each cue with <code>~triggerCue.()</code>.</p>
+
+<h2 id="deploy">Performance apps</h2>
+<p><b>Deploy Patch…</b> <kbd>␣ s p</kbd> turns the patch and score into a standalone Mac app for the performance: it shows two
+systems of the score, a large cue number and the time, and fires the next cue on <kbd>Space</kbd> or <kbd>→</kbd>
+(<kbd>←</kbd> goes back one). It runs its own SuperCollider and needs no installation.</p>
+<ol>
+  <li>Name the GitHub repository. Pondside builds the app while a note bounces on the pond; the sheet stays open
+  and shows each stage.</li>
+  <li>The result appears in the same sheet. <b>Run Locally</b> to rehearse with it.</li>
+  <li><b>Publish Release</b> signs in to GitHub (in your browser), creates a public repository with the patch, a guide for
+  Windows and Linux, and a release with the app and its sounds, and adds the download link to the score's cover.</li>
+</ol>
+<p>Opening Deploy Patch again lists your saved builds: review, publish or build anew. The trash button deletes one build,
+<b>Delete All…</b> every build of this score. Deleting never touches a published release.</p>
+<h3>In the performance app</h3>
+<ul>
+  <li><kbd>Space</kbd> / <kbd>→</kbd> next cue, <kbd>←</kbd> previous cue, <kbd>⌘Q</kbd> quits, <kbd>⌃⌘F</kbd> full screen.</li>
+  <li>It asks for the microphone once. If the input and output run at different sample rates, it sets the input to match;
+  when macOS refuses (another app may be holding the device), it says so and offers to open <b>Audio MIDI Setup</b>,
+  where you set both to the same rate.</li>
+  <li>If something stops the patch, its alert holds SuperCollider's own messages.</li>
+</ul>
+
+<h2 id="history">Undo, history and safety</h2>
+<p>Pondside saves as you work; there is no Save command. Besides per-file undo, it keeps <b>checkpoints</b> of the project's text files
+every 30 seconds and on open and close, in a history of its own (never your git repository).
+<b>File › Revert to Checkpoint…</b> <kbd>␣ f h</kbd> brings files back as one undoable edit.</p>
+<p>If another program changes a file, Pondside reloads it. Files Pondside generates in the project (<code>lexicon.ily</code>,
+<code>front-matter.ily</code>, the patch's dependencies) are ordinary files you can read and edit.</p>
+
+<h2 id="lexicon">The Lexicon</h2>
+<p>The Lexicon is Pondside's library of notation and electronics: graphics, contemporary symbols and SuperCollider effects, each with
+an example and parameters. The Lexicon pane searches it, previews an entry and inserts it. Entries the score uses are written into
+<code>lexicon.ily</code> in the project. New entries the agent proposes wait for you to accept them.</p>
+
+<h2 id="export">Exporting</h2>
+<p><b>Export PDF…</b> <kbd>⌘E</kbd> engraves a PDF for performers. The mockup and the mix export as WAV or MP3 from the File menu.</p>
+
+<h2 id="settings">Settings and tools</h2>
+<ul>
+  <li><b>Settings</b> <kbd>⌘,</kbd>: the agent and its model, appearance, playback, the command-line tool.</li>
+  <li><b>File › LilyPond Version…</b> chooses which installed LilyPond engraves the score (Pondside supports 2.26).</li>
+  <li><b>Lights Out</b> dims the paper for night work; exports are never affected.</li>
+  <li>The <code>pondside</code> command-line tool (Pondside › Install Command-Line Tool…) checks, engraves and renders scores
+  from the terminal and serves Pondside's tools to agents over MCP.</li>
+</ul>
+
+<h2 id="trouble">Troubleshooting</h2>
+<table>
+  <tr><th>Symptom</th><th>What to do</th></tr>
+  <tr><td>The page shows an older engraving</td><td>LilyPond reported errors: <b>Next Error</b> in the status bar jumps to them.</td></tr>
+  <tr><td>No sound from Play with Electronics</td><td>Check the patch in the SuperCollider pane; the post window shows its errors.</td></tr>
+  <tr><td>The agent can't finish</td><td>An alert names the provider's problem; <b>Open Settings</b> to choose another model. The agent log (<kbd>⌘⌥A</kbd>) has details.</td></tr>
+  <tr><td>A performance app stops at “Preparing patch…”</td><td>Its alert shows SuperCollider's messages; a sample-rate mismatch opens Audio MIDI Setup.</td></tr>
+  <tr><td>A downloaded performance app won't open</td><td>Approve it in System Settings › Privacy &amp; Security.</td></tr>
+</table>
+
+<h2 id="all-keys">All commands and keys</h2>
+<p class="gloss">Generated from Pondside's command list, so it always matches this version.</p>
+<!--COMMANDS-->
+
+</main>
+<script>
+  const main = document.getElementById('manual'), toc = document.getElementById('toc');
+  const heads = [...main.querySelectorAll('h2')];
+  for (const h of heads) {
+    const a = document.createElement('a'); a.href = '#' + h.id; a.textContent = h.textContent; toc.appendChild(a);
+  }
+  const links = [...toc.querySelectorAll('a')];
+  const mark = () => {
+    let current = heads[0];
+    for (const h of heads) if (h.getBoundingClientRect().top < 120) current = h;
+    links.forEach(a => a.classList.toggle('here', a.getAttribute('href') === '#' + current.id));
+  };
+  document.addEventListener('scroll', mark, { passive: true }); mark();
+  // Search: hide sections without the words, and mark them where they appear.
+  const sections = heads.map((h, i) => {
+    const nodes = []; let n = h;
+    while (n && (n === h || n.tagName !== 'H2')) { nodes.push(n); n = n.nextElementSibling; }
+    return { head: h, nodes, link: links[i] };
+  });
+  const originals = new Map();
+  document.getElementById('search').addEventListener('input', e => {
+    const q = e.target.value.trim().toLowerCase();
+    for (const s of sections) {
+      for (const node of s.nodes) {
+        if (!originals.has(node)) originals.set(node, node.innerHTML);
+        node.innerHTML = originals.get(node);
+      }
+      const hit = !q || s.nodes.some(n => n.textContent.toLowerCase().includes(q));
+      s.nodes.forEach(n => n.classList.toggle('hidden', !hit));
+      s.link.classList.toggle('hidden', !hit);
+      if (q && hit) for (const node of s.nodes) highlight(node, q);
+    }
+  });
+  function highlight(node, q) {
+    const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+    const texts = []; while (walker.nextNode()) texts.push(walker.currentNode);
+    for (const t of texts) {
+      const i = t.data.toLowerCase().indexOf(q); if (i < 0) continue;
+      const m = document.createElement('mark'); const after = t.splitText(i); after.splitText(q.length);
+      m.textContent = after.data; after.replaceWith(m);
+    }
+  }
+</script>
+</body>
+</html>

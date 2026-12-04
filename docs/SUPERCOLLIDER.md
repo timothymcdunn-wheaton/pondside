@@ -624,16 +624,27 @@ editor and are not saved over the working patch.
 
 Edit → Ask Agent (Command-Shift-A) accepts a project-wide request or a
 selected `.ly` / `.scd` file. Score and patch conversations retain their
-respective MCP roles and receive the full contract reference.
+respective MCP roles and receive the full contract reference. Its Both tab
+runs the score's agent first and, once the change is engraved (new cue
+times), the patch's agent with the same request and the score agent's reply
+(`score_agent_reply` in its context); one ⌘Z restores both sides.
 
-SuperCollider → Deploy Patch asks for a new public GitHub repository name.
+SuperCollider → Deploy Patch (␣ s p) is one sheet
+(`PerformanceDeploymentSheet`) that stays open throughout: saved builds or
+a repository name, then a working page (a note bouncing on the pond,
+rippling at each landing; still under Reduce Motion) naming each stage
+`PerformanceDeployment.prepare` reports, then the review in the same window.
+Its first page deletes one saved build (trash) or all of them
+(`PerformanceDeployment.delete`: the build folder and the copy its player
+made in `Pondside Performances`; a published release is untouched).
 Preparation builds a small AppKit app
 using the same headless SuperCollider runtime as Pondside, vector score
-system cards and derived cue timing; its icon is Pondside's recoloured with a
+system cards and derived cue timing; its icon is Pondside's own, in its green and teal, with a
 play badge (`icons/PlayerIcon.png`, shipped as
 `Sources/PondsideUI/Performance/PlayerIcon.icns`). It prepares the app and separate
 `resources.zip` / `sounds.zip` release archives locally for review. The
-review offers Publish Release, Run Locally and Keep Local. Builds are saved
+review offers Publish Release, Run Locally and Done; publishing shows its
+stages on the same working page and returns to the review. Builds are saved
 under `~/Library/Application Support/Pondside/Deployments`; Deploy Patch
 lists saved builds so the same tested version can be published later.
 Publish Release opens GitHub's browser/device sign-in when needed, creates
@@ -684,6 +695,15 @@ m" over a hairline progress track. Two adjacent systems remain visible on
 off-white cards, ink unaltered, following the current cue and its elapsed
 score time, capped at the next manually triggered cue; an accent rule marks
 the sounding one.
+
+The player has the standard application and Window menus, so ⌘Q, ⌘H, ⌘W,
+⌘M and ⌃⌘F work. Before booting it brings the default input to the output's
+sample rate through Core Audio (else the output to the input's): scsynth
+refuses mismatched rates and won't change an input another app is using.
+When Core Audio refuses both, and when scsynth still reports a mismatch,
+an alert says what to do and opens Audio MIDI Setup. A failure shows one
+line in the header and the explanation in an alert, with SuperCollider's
+output in a scrolling log inside it, never drawn behind the score.
 
 Each release also serves performers without a Mac. `<Name>-patch.zip`
 holds the project files the app runs (the patch, its dependencies, the

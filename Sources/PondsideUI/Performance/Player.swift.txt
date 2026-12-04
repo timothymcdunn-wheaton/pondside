@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import CoreAudio
 import Darwin
 
 struct Manifest: Codable {
@@ -80,7 +81,11 @@ enum Palette {
         let dotColor = state == .ready ? Palette.accent : state == .failed ? Palette.error : Palette.warning
         dotColor.setFill()
         NSBezierPath(ovalIn: NSRect(x: left + 1, y: 63, width: 7, height: 7)).fill()
-        NSAttributedString(string: message, attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: Palette.secondaryText]).draw(at: NSPoint(x: left + 15, y: 58))
+        // One line only: a failure's details belong in its alert, never behind the score.
+        let line = message.split(separator: "\n").first.map(String.init) ?? ""
+        let style = NSMutableParagraphStyle(); style.lineBreakMode = .byTruncatingTail
+        NSAttributedString(string: line, attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: Palette.secondaryText, .paragraphStyle: style])
+            .draw(with: NSRect(x: left + 15, y: 58, width: max(80, bounds.width - left - 15 - inset - 120), height: 18), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
 
         // Title and cue count, trailing.
         let right = bounds.width - inset
@@ -163,17 +168,44 @@ enum Palette {
                 do {
                     try await prepare()
                     guard await AVCaptureDevice.requestAccess(for: .audio) else { throw Failure("Allow microphone access in System Settings → Privacy & Security → Microphone, then reopen the app.") }
+                    view.message = "Matching audio sample rates…"
+                    let rates = await Task.detached { AudioDevices.matchSampleRates() }.value
+                    if case .mismatch(let input, let output) = rates {
+                        fail("The audio input runs at \(AudioDevices.format(input)) and the output at \(AudioDevices.format(output)), and macOS refused to change either. Set both to the same rate in Audio MIDI Setup, then reopen the app.", audioSetup: true)
+                        return
+                    }
                     try boot()
                 }
                 catch { fail(error.localizedDescription) }
             }
         } catch { fail(error.localizedDescription) }
     }
-    func fail(_ message: String) {
-        view.message = message; view.state = .failed
+    /// A failure: one line in the header, the explanation in an alert, and
+    /// SuperCollider's output (when there is any) behind Show Log.
+    func fail(_ message: String, log details: String = "", audioSetup: Bool = false) {
+        guard !failed else { return }
+        failed = true
+        view.message = message.split(separator: "\n").first.map(String.init) ?? message; view.state = .failed
         let alert = NSAlert(); alert.messageText = "The performance patch could not start"; alert.informativeText = message
-        if let window { alert.beginSheetModal(for: window) } else { alert.runModal() }
+        if audioSetup { alert.addButton(withTitle: "Open Audio MIDI Setup") }
+        alert.addButton(withTitle: "OK")
+        if !details.isEmpty {
+            let scroll = NSTextView.scrollableTextView()
+            scroll.frame = NSRect(x: 0, y: 0, width: 460, height: 160)
+            let text = scroll.documentView as! NSTextView
+            text.isEditable = false; text.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+            text.string = details.trimmingCharacters(in: .whitespacesAndNewlines)
+            text.scrollToEndOfDocument(nil)
+            alert.accessoryView = scroll
+        }
+        let handler: (NSApplication.ModalResponse) -> Void = { response in
+            if audioSetup && response == .alertFirstButtonReturn {
+                NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Utilities/Audio MIDI Setup.app"))
+            }
+        }
+        if let window { alert.beginSheetModal(for: window, completionHandler: handler) } else { handler(alert.runModal()) }
     }
+    var failed = false
     func prepare() async throws {
         let fm = FileManager.default
         let support = applicationSupport.appendingPathComponent("Pondside Performances").appendingPathComponent(manifest.repository)
@@ -263,14 +295,19 @@ enum Palette {
         }
         p.terminationHandler = { [weak self] process in
             let status = process.terminationStatus
-            Task { @MainActor in self?.ready = false; self?.view.state = .failed; self?.view.message = "Audio engine stopped (\(status))" }
+            Task { @MainActor in
+                guard let self else { return }
+                self.ready = false
+                if self.quitting { return }
+                self.fail("The audio engine stopped (status \(status)).", log: self.log)
+            }
         }
         process = p; input = stdin.fileHandleForWriting
         try p.run()
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(90))
             guard let self, !ready else { return }
-            fail("Patch preparation did not finish.\n" + String(log.suffix(1800)))
+            fail("Patch preparation did not finish within 90 seconds.", log: String(log.suffix(6000)))
         }
     }
     func receive(_ text: String) {
@@ -287,6 +324,13 @@ enum Palette {
             if FileManager.default.fileExists(atPath: extensions.path) { pluginPaths.append(extensions) }
             let plugins = " s.options.ugenPluginsPath = [\(pluginPaths.map(sc).joined(separator: ", "))];"
             send("s = Server(\\pondsidePerformance, NetAddr(\"127.0.0.1\", \(serverPort))); Server.default = s;\(plugins) ~pondsideMode = \\live; \"\(literal)\".load;")
+        }
+        // scsynth refuses mismatched input and output rates; say what to do
+        // instead of waiting out the preparation timeout.
+        if output.contains("Mismatched sample rates") || output.contains("Setting sample rate failed") {
+            output = ""
+            fail("The audio input and output run at different sample rates. Set both to the same rate in Audio MIDI Setup, then reopen the app.", log: log, audioSetup: true)
+            return
         }
         if output.contains("PONDSIDE_PREPARED") {
             ready = true; view.state = .ready; view.message = "Space or → next cue  ·  ← previous cue"
@@ -329,7 +373,9 @@ enum Palette {
         view.systems = manifest.systems.dropFirst(first).prefix(2).compactMap { NSImage(contentsOf: resources.appendingPathComponent($0.file)) }
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    var quitting = false
     func applicationWillTerminate(_ notification: Notification) {
+        quitting = true
         timer?.invalidate(); send("s.quit; 0.exit;")
         let p = process
         DispatchQueue.global().asyncAfter(deadline: .now() + 2) { if p?.isRunning == true { p?.terminate() } }
@@ -400,9 +446,83 @@ func command(_ executable: String, _ arguments: [String]) throws -> String {
     guard process.terminationStatus == 0 else { throw Failure(String(decoding: data, as: UTF8.self)) }
     return String(decoding: data, as: UTF8.self)
 }
+/// The standard application and window menus: without a main menu an
+/// AppKit app built outside Xcode has no ⌘Q.
+@MainActor func installMainMenu(title: String) {
+    let main = NSMenu()
+    let appItem = NSMenuItem(); main.addItem(appItem)
+    let appMenu = NSMenu()
+    appMenu.addItem(withTitle: "Hide \(title)", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+    let others = appMenu.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+    others.keyEquivalentModifierMask = [.command, .option]
+    appMenu.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+    appMenu.addItem(.separator())
+    appMenu.addItem(withTitle: "Quit \(title)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    appItem.submenu = appMenu
+    let windowItem = NSMenuItem(); main.addItem(windowItem)
+    let windowMenu = NSMenu(title: "Window")
+    windowMenu.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+    windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+    let full = windowMenu.addItem(withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+    full.keyEquivalentModifierMask = [.command, .control]
+    windowItem.submenu = windowMenu
+    NSApp.mainMenu = main
+    NSApp.windowsMenu = windowMenu
+}
+
+/// The default input and output devices' sample rates. scsynth refuses to
+/// run them at different rates, and won't change an input another app is
+/// using; the player asks Core Audio itself, which may change it anyway.
+enum AudioDevices {
+    enum Result { case matched, noInput, mismatch(input: Double, output: Double) }
+    static func format(_ rate: Double) -> String { rate.truncatingRemainder(dividingBy: 1000) == 0 ? "\(Int(rate / 1000)) kHz" : String(format: "%.1f kHz", rate / 1000) }
+    static func device(_ selector: AudioObjectPropertySelector) -> AudioObjectID? {
+        var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var id = AudioObjectID(0), size = UInt32(MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &id) == noErr, id != 0 else { return nil }
+        return id
+    }
+    static func rate(_ device: AudioObjectID) -> Double? {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyNominalSampleRate, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var rate = Float64(0), size = UInt32(MemoryLayout<Float64>.size)
+        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &rate) == noErr, rate > 0 else { return nil }
+        return rate
+    }
+    static func supports(_ device: AudioObjectID, _ rate: Double) -> Bool {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyAvailableNominalSampleRates, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var size = UInt32(0)
+        guard AudioObjectGetPropertyDataSize(device, &address, 0, nil, &size) == noErr, size > 0 else { return true }
+        var ranges = [AudioValueRange](repeating: AudioValueRange(), count: Int(size) / MemoryLayout<AudioValueRange>.size)
+        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &ranges) == noErr else { return true }
+        return ranges.contains { $0.mMinimum - 0.5 <= rate && rate <= $0.mMaximum + 0.5 }
+    }
+    /// Sets the device's rate and waits (up to a second) for it to take effect.
+    static func set(_ device: AudioObjectID, to rate: Double) -> Bool {
+        guard supports(device, rate) else { return false }
+        var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyNominalSampleRate, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var value = Float64(rate)
+        guard AudioObjectSetPropertyData(device, &address, 0, nil, UInt32(MemoryLayout<Float64>.size), &value) == noErr else { return false }
+        for _ in 0..<20 {
+            if let now = self.rate(device), abs(now - rate) < 0.5 { return true }
+            usleep(50_000)
+        }
+        return false
+    }
+    /// Brings the input to the output's rate, or failing that the output to
+    /// the input's.
+    static func matchSampleRates() -> Result {
+        guard let input = device(kAudioHardwarePropertyDefaultInputDevice), let output = device(kAudioHardwarePropertyDefaultOutputDevice),
+              let inRate = rate(input), let outRate = rate(output) else { return .noInput }
+        if input == output || abs(inRate - outRate) < 0.5 { return .matched }
+        if set(input, to: outRate) || set(output, to: inRate) { return .matched }
+        return .mismatch(input: rate(input) ?? inRate, output: rate(output) ?? outRate)
+    }
+}
+
 let app = NSApplication.shared
 let delegate = Player()
 app.setActivationPolicy(.regular)
+installMainMenu(title: (Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String) ?? "Performance")
 app.delegate = delegate
 app.activate(ignoringOtherApps: true)
 app.run()

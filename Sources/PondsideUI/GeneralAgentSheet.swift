@@ -4,11 +4,19 @@ import AppKit
 /// The existing agents retain their own conversation, undo and contract checks.
 @MainActor
 final class GeneralAgentSheet: NSObject {
-    enum Target: Int { case score, patch }
+    /// `both`: the score's agent makes the LilyPond side, then the patch's
+    /// agent follows it in SuperCollider.
+    enum Target: Int { case score, patch, both }
     private let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 620, height: 430), styleMask: [.titled], backing: .buffered, defer: false)
-    private let target = NSSegmentedControl(labels: ["LilyPond", "SuperCollider"], trackingMode: .selectOne, target: nil, action: nil)
+    private let target = NSSegmentedControl(labels: ["LilyPond", "SuperCollider", "Both"], trackingMode: .selectOne, target: nil, action: nil)
     private let files = NSPopUpButton()
     private let request = NSTextView()
+    private let note = NSTextField(wrappingLabelWithString: "")
+    private static let notes = [
+        "Describe any change to the selected file or the project. The agent keeps the score's .ly contract.",
+        "Describe any change to the selected file or the project. The agent keeps the patch's SuperCollider performance contract.",
+        "The score's agent makes the LilyPond change first; the patch's agent then follows it in SuperCollider. One ⌘Z undoes both.",
+    ]
     private var scoreFiles: [URL] = []
     private var patchFiles: [URL] = []
     private var root = URL(fileURLWithPath: "/")
@@ -48,7 +56,7 @@ final class GeneralAgentSheet: NSObject {
         request.isRichText = false
         request.textContainerInset = NSSize(width: 8, height: 8)
         request.setAccessibilityLabel("Describe the requested project or file changes")
-        let note = NSTextField(wrappingLabelWithString: "Describe any change to the selected file or the project. The agent preserves its .ly or SuperCollider performance contract.")
+        note.stringValue = Self.notes[0]
         note.font = Theme.secondaryFont
         note.textColor = Theme.glassSecondaryText
         let send = NSButton(title: "Send Request", target: self, action: #selector(submit))
@@ -59,6 +67,11 @@ final class GeneralAgentSheet: NSObject {
         cancel.bezelStyle = .rounded
         cancel.keyEquivalent = "\u{1b}"
         target.selectedSegment = 0
+        // Fixed segment and menu widths: switching tabs never resizes the sheet.
+        for i in 0..<target.segmentCount { target.setWidth(104, forSegment: i) }
+        (files.cell as? NSPopUpButtonCell)?.lineBreakMode = .byTruncatingMiddle
+        files.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        files.setContentHuggingPriority(.defaultLow, for: .horizontal)
         target.target = self
         target.action = #selector(targetChanged)
         for view in [header, rule, target, files, well, note, send, cancel] {
@@ -66,6 +79,7 @@ final class GeneralAgentSheet: NSObject {
             content.addSubview(view)
         }
         NSLayoutConstraint.activate([
+            content.widthAnchor.constraint(equalToConstant: 620),
             header.topAnchor.constraint(equalTo: content.topAnchor, constant: 24),
             header.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 28),
             header.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -28),
@@ -92,20 +106,25 @@ final class GeneralAgentSheet: NSObject {
         ])
     }
 
-    func present(on window: NSWindow, root: URL, scores: [URL], patches: [URL], target initial: Target) {
+    func present(on window: NSWindow, root: URL, scores: [URL], patches: [URL], target initial: Target, file: URL? = nil, request text: String = "") {
         self.root = root
         scoreFiles = scores
         patchFiles = patches
         target.selectedSegment = initial.rawValue
-        request.string = ""
+        request.string = text
         targetChanged()
+        if let file, let item = files.itemArray.first(where: { ($0.representedObject as? URL)?.standardizedFileURL == file.standardizedFileURL }) {
+            files.select(item)
+        }
         window.beginSheet(panel)
         panel.makeFirstResponder(request)
     }
     @objc private func targetChanged() {
         files.removeAllItems()
         files.addItem(withTitle: "Whole project")
-        for file in target.selectedSegment == 0 ? scoreFiles : patchFiles {
+        note.stringValue = Self.notes[min(target.selectedSegment, Self.notes.count - 1)]
+        let list = [scoreFiles, patchFiles, scoreFiles + patchFiles][min(target.selectedSegment, 2)]
+        for file in list {
             let title = file.path.hasPrefix(root.path + "/") ? String(file.path.dropFirst(root.path.count + 1)) : file.lastPathComponent
             files.addItem(withTitle: title)
             files.lastItem?.representedObject = file

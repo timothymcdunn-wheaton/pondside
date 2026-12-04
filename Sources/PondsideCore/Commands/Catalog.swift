@@ -37,6 +37,9 @@ public enum CommandCatalog {
         CommandSpec("file.arrangeLegend", "Arrange Legend",
                     "Drag the legend's table, columns and row spacing on the page; crop and scale its examples",
                     category: "File", chords: ["fa"]),
+        CommandSpec("file.coverImage", "Draw Cover Image…",
+                    "Ask the agent to draw an image on the cover page; describe it in your own words",
+                    category: "File", chords: ["fc"]),
         CommandSpec("file.lilypond", "LilyPond Version…", "Choose which installed LilyPond engraves this score (saved in pondside.toml)",
                     category: "File", chords: ["fl"]),
         CommandSpec("file.migrateScore", "Make Score Pondside-Ready…",
@@ -298,6 +301,8 @@ public enum CommandCatalog {
     ]
 
     static let help: [CommandSpec] = [
+        CommandSpec("help.manual", "Pondside Manual", "The user manual: every feature, how to use it, and all keys",
+                    category: "Help", chords: ["hm"]),
         CommandSpec("help.palette", "Command Palette", "Find any command by typing a few letters", category: "Help",
                     chords: [" "], shortcut: KeyStroke("k", .command)),
         CommandSpec("help.context", "What Can I Do Here?", "Every action for the current selection, with its keys",

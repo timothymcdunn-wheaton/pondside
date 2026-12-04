@@ -266,6 +266,7 @@ final class PondsideAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
         case "view.followPlayback": toggleFollowPlayback(nil)
         case "view.hearNotes": toggleHearNotes(nil)
         case "help.about": showAbout(nil)
+        case "help.manual": ManualWindowController.shared.show()
         case "help.discoveries":
             guard let url = try? Discoveries.ensureGlobal() else { NSSound.beep(); return }
             NSWorkspace.shared.open(url)
@@ -410,7 +411,7 @@ final class PondsideAppDelegate: NSObject, NSApplicationDelegate, NSMenuItemVali
             item("Zoom", #selector(NSWindow.performZoom(_:)), ""),
             .separator(),
         ] + workspace.filter { $0.commandID?.rawValue.hasPrefix("workspace.preset") != true })
-        submenu("Help", [command("help.palette"), command("help.context"), command("help.keys"), command("help.discoveries")])
+        submenu("Help", [command("help.manual"), command("help.palette"), command("help.context"), command("help.keys"), command("help.discoveries")])
         return main
     }
 }

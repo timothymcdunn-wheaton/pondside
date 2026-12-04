@@ -84,6 +84,26 @@ public enum PerformanceDeployment {
             return receipt.prepared
         }.sorted { $0.tag > $1.tag }
     }
+    /// Removes a saved build: its folder in Pondside/Deployments and the
+    /// copy its player made when it ran here (`Pondside Performances`).
+    /// A published release on GitHub is not touched.
+    public static func delete(_ prepared: Prepared, applicationSupport: URL? = nil) throws {
+        let fm = FileManager.default
+        let support = applicationSupport ?? fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let library = prepared.folder.deletingLastPathComponent()
+        guard fm.fileExists(atPath: prepared.folder.appendingPathComponent(receiptName).path) else {
+            throw PatchContract.Failure("That folder is not a saved performance build.")
+        }
+        try fm.removeItem(at: prepared.folder)
+        let performances = support.appendingPathComponent("Pondside Performances")
+        let played = performances.appendingPathComponent(prepared.repository)
+        let version = played.appendingPathComponent(String(prepared.tag.dropFirst()))
+        if fm.fileExists(atPath: version.path) { try? fm.removeItem(at: version) }
+        for folder in [played, played.deletingLastPathComponent(), library]
+        where (try? fm.contentsOfDirectory(atPath: folder.path))?.filter({ !$0.hasPrefix(".") }).isEmpty == true {
+            try? fm.removeItem(at: folder)
+        }
+    }
     private static func save(_ prepared: Prepared, project: URL) throws {
         let receipt = Receipt(project: project.resolvingSymlinksInPath().standardizedFileURL.path, prepared: prepared)
         try JSONEncoder().encode(receipt).write(to: prepared.folder.appendingPathComponent(receiptName), options: .atomic)
@@ -137,7 +157,9 @@ public enum PerformanceDeployment {
     /// Copy only patch sources/data, raster-free system PDFs and the exact
     /// no-Qt runtime supplied to Pondside. Sounds become separate release assets.
     public static func prepare(project: URL, patch: URL, manifest: Manifest, systems: [String: Data], playerSource: URL, headlessApp: URL, destination: URL, swift: String, playerExecutable: URL? = nil, icon: URL? = nil,
-                               extensionRoots: [URL] = PerformanceExtensions.roots()) throws -> Prepared {
+                               extensionRoots: [URL] = PerformanceExtensions.roots(),
+                               progress: @Sendable (String) -> Void = { _ in }) throws -> Prepared {
+        progress("Checking the patch…")
         let project = project.resolvingSymlinksInPath().standardizedFileURL
         let patch = patch.resolvingSymlinksInPath().standardizedFileURL
         let destination = destination.resolvingSymlinksInPath().standardizedFileURL
@@ -162,6 +184,7 @@ public enum PerformanceDeployment {
         try fm.createDirectory(at: runtimeProject, withIntermediateDirectories: true)
         let patchFolder = patch.deletingLastPathComponent()
         guard patchFolder.path.hasPrefix(project.path + "/"), patch.path == project.appendingPathComponent(manifest.patch).path else { throw PatchContract.Failure("The patch must live inside the project.") }
+        progress("Copying the patch…")
         let dependencies = PatchMigration.dependencies(of: patch)
         for dependency in dependencies where !dependency.path.hasPrefix(patchFolder.path + "/") {
             guard dependency.path.hasPrefix(project.path + "/") else { throw PatchContract.Failure("Move required dependency into the project before deploying: \(dependency.path)") }
@@ -200,12 +223,14 @@ public enum PerformanceDeployment {
         for file in (try? fm.contentsOfDirectory(at: renderFolder, includingPropertiesForKeys: nil)) ?? [] where ["cues", "json"].contains(file.pathExtension) || file.lastPathComponent.hasSuffix(".collections.scd") {
             try fm.copyItem(at: file, to: cues.deletingLastPathComponent().appendingPathComponent(file.lastPathComponent))
         }
+        progress("Adding the score…")
         for system in manifest.systems {
             guard let data = systems[system.file], system.file.hasPrefix("systems/"), !system.file.split(separator: "/").contains("..") else { throw PatchContract.Failure("Missing score system \(system.file)") }
             let file = resources.appendingPathComponent(system.file)
             try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: file)
         }
+        progress("Adding SuperCollider…")
         try fm.copyItem(at: headlessApp, to: resources.appendingPathComponent("SuperCollider.app"))
         // The extensions the patch's classes come from, with their plugins:
         // the player compiles and loads these, never the performer's own.
@@ -218,6 +243,7 @@ public enum PerformanceDeployment {
         for file in (try? fm.contentsOfDirectory(at: licenses, includingPropertiesForKeys: nil)) ?? [] where file.lastPathComponent.lowercased().contains("license") || file.lastPathComponent.lowercased().contains("copying") {
             try fm.copyItem(at: file, to: resources.appendingPathComponent(file.lastPathComponent))
         }
+        progress("Packing the sounds…")
         let inventory = ["resources.zip": try zipSounds(patchFolder.appendingPathComponent("resources"), to: assets.appendingPathComponent("resources.zip")),
                          "sounds.zip": try zipSounds(PatchContract.sharedSounds, to: assets.appendingPathComponent("sounds.zip"), selecting: sharedSoundSelection(patch: patch))]
         try encoder.encode(inventory).write(to: resources.appendingPathComponent("sound-inventory.json"))
@@ -244,6 +270,7 @@ public enum PerformanceDeployment {
         """
         try rebuild.write(to: destination.appendingPathComponent("build.sh"), atomically: true, encoding: .utf8)
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: destination.appendingPathComponent("build.sh").path)
+        progress(playerExecutable == nil ? "Compiling the player…" : "Assembling the app…")
         if let playerExecutable {
             try fm.copyItem(at: playerExecutable, to: macOS.appendingPathComponent(name))
         } else {
@@ -254,7 +281,9 @@ public enum PerformanceDeployment {
             #endif
             _ = try command(swift, ["-target", target, "-swift-version", "6", "-O", sources.appendingPathComponent("main.swift").path, "-o", macOS.appendingPathComponent(name).path])
         }
+        progress("Signing the app…")
         _ = try command("/usr/bin/codesign", ["--force", "--deep", "--sign", "-", app.path])
+        progress("Archiving the release…")
         let assetName = name + ".zip"
         _ = try command("/usr/bin/ditto", ["-c", "-k", "--keepParent", app.path, assets.appendingPathComponent(assetName).path])
         // The same patch for a plain SuperCollider installation on any

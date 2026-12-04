@@ -1688,6 +1688,26 @@ handles on the legend's pages; ⎋ ends it.
   moves to the rows, so the handles sit where the last drop left them and a
   second drag adds to it instead of repeating or losing the first.
 
+### Hints for the legend and the cover (2026-12-04)
+
+- **Arranging** replaces the hint bar with what each part does under a
+  drag, as icons: ✥ table, ⇹ column edge, ↕ row gap, ⇤⇥ crop, ⤡ scale
+  (⌥ all), ⌘ no snap, ⎋ done. With the legend mostly in view, the bar
+  offers ␣ f a "✥ drag the legend".
+- **Cover image.** File › Draw Cover Image… (␣ f c) opens Ask Agent on
+  `front-matter.ily` with the request begun ("Draw a cover image on the
+  cover page…"); the lilypond skill says where the drawing goes. It is
+  offered as ✨ in the hint bar while the cover fills the view, and as a
+  button on Score Setup's Cover Page.
+
+### User manual (2026-12-04)
+
+Help › Pondside Manual (␣ h m) opens `PondsideUI/Manual/manual.html` in a
+window of its own (WKWebView, Pondside's palette, a contents sidebar with
+search). Its last chapter, every command and its keys, is written from
+`CommandCatalog.standard` when it opens, so it can't drift from the keys.
+Change the manual's prose with the feature it describes.
+
 ### Panel (HIG)
 
 - **Pattern.** A utility panel, not a sheet, because people change a staff
@@ -2268,9 +2288,13 @@ revisions are checked again before submission. Mode availability uses a
 cheap CST target check, deferring notation XML/layout until that mode opens.
 
 Ask Agent is an explicit document sheet, appropriate for a deliberate
-project request with target/file choices. It is separate from the transient
-lens. Deploy Patch also uses explicit sheets: name the repository, prepare
-reviewable local artifacts, then publish. Neither sheet opens during note
+project request with target/file choices (LilyPond, SuperCollider, or Both:
+the score's agent, then the patch's agent following it, one undo for the
+two). Its segments and file menu have fixed widths, so switching tabs never
+resizes the sheet. It is separate from the transient lens. Deploy Patch is
+one sheet that stays open from choosing a build to its result (HIG: a
+progress page, not a status-bar flash that ends before the result appears):
+name the repository, watch it build, then review and publish in place. Neither sheet opens during note
 entry. The exported player uses opaque dark chrome and vector score cards,
 with two systems visible and a large number-only cue badge. It has no
 frequent scrolling animation or translucent score surface, so Reduce Motion
@@ -2280,7 +2304,8 @@ controls retain accessibility labels; the score remains uncoloured.
 Saved performance builds are explicit export artifacts, retained under
 Pondside/Deployments with a receipt and publication checkpoints. The review
 sheet offers local testing, publication or keeping the build for later;
-opening Deploy Patch again offers saved builds before making a new one.
+opening Deploy Patch again offers saved builds before making a new one,
+and deletes one or all of them after a destructive confirmation.
 This follows HIG explicit-action sheets without adding confirmation to
 ordinary editing. Finder opens only through an explicit reveal control.
 The local and released player share a per-launch sound-inventory check.

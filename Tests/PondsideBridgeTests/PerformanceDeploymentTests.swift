@@ -123,6 +123,47 @@ final class PerformanceDeploymentTests: XCTestCase {
 
     }
 
+    func testDeletingASavedBuildRemovesItAndThePlayersCopyOnly() throws {
+        let fm = FileManager.default
+        let temporary = fm.temporaryDirectory.appendingPathComponent("pondside-deploy-delete-" + UUID().uuidString)
+        defer { try? fm.removeItem(at: temporary) }
+        let project = temporary.appendingPathComponent("project")
+        let builds = temporary.appendingPathComponent("builds")
+        let support = temporary.appendingPathComponent("support")
+        try fm.createDirectory(at: project, withIntermediateDirectories: true)
+        func makeBuild(_ tag: String) throws -> PerformanceDeployment.Prepared {
+            let folder = try PerformanceDeployment.nextBuild(for: project, in: builds)
+            let app = folder.appendingPathComponent("Piece.app")
+            try fm.createDirectory(at: app, withIntermediateDirectories: true)
+            try fm.createDirectory(at: folder.appendingPathComponent("Assets"), withIntermediateDirectories: true)
+            try Data().write(to: folder.appendingPathComponent("Assets/Piece.zip"))
+            let prepared = PerformanceDeployment.Prepared(folder: folder, app: app, repository: "someone/piece", assetName: "Piece.zip", tag: tag)
+            let receipt: [String: Any] = ["project": project.resolvingSymlinksInPath().standardizedFileURL.path,
+                                          "prepared": try JSONSerialization.jsonObject(with: JSONEncoder().encode(prepared))]
+            try JSONSerialization.data(withJSONObject: receipt).write(to: folder.appendingPathComponent("deployment.json"))
+            // What the player made when it ran here.
+            try fm.createDirectory(at: support.appendingPathComponent("Pondside Performances/someone/piece/" + tag.dropFirst()), withIntermediateDirectories: true)
+            return prepared
+        }
+        let first = try makeBuild("v1"), second = try makeBuild("v2")
+        XCTAssertEqual(PerformanceDeployment.savedBuilds(for: project, in: builds).count, 2)
+        try PerformanceDeployment.delete(first, applicationSupport: support)
+        XCTAssertFalse(fm.fileExists(atPath: first.folder.path))
+        XCTAssertFalse(fm.fileExists(atPath: support.appendingPathComponent("Pondside Performances/someone/piece/1").path))
+        XCTAssertTrue(fm.fileExists(atPath: support.appendingPathComponent("Pondside Performances/someone/piece/2").path))
+        XCTAssertEqual(PerformanceDeployment.savedBuilds(for: project, in: builds).map(\.tag), ["v2"])
+        try PerformanceDeployment.delete(second, applicationSupport: support)
+        XCTAssertTrue(PerformanceDeployment.savedBuilds(for: project, in: builds).isEmpty)
+        XCTAssertFalse(fm.fileExists(atPath: PerformanceDeployment.library(for: project, in: builds).path), "an empty library goes too")
+        XCTAssertTrue(fm.fileExists(atPath: support.appendingPathComponent("Pondside Performances").path))
+        // A folder without a receipt is never deleted.
+        let stray = temporary.appendingPathComponent("not-a-build")
+        try fm.createDirectory(at: stray, withIntermediateDirectories: true)
+        let fake = PerformanceDeployment.Prepared(folder: stray, app: stray.appendingPathComponent("X.app"), repository: "a/b", assetName: "X.zip", tag: "v3")
+        XCTAssertThrowsError(try PerformanceDeployment.delete(fake, applicationSupport: support))
+        XCTAssertTrue(fm.fileExists(atPath: stray.path))
+    }
+
     func testSharedSoundInventoryIncludesOnlyReferencedFilesOrFolders() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("pondside-shared-sounds-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
